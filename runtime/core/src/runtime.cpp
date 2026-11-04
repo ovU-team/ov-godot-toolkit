@@ -1,0 +1,290 @@
+#include "native_core/runtime.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <unordered_map>
+
+namespace native_core {
+
+double &Vec3::operator[](std::size_t axis) {
+    if (axis == 0) return x;
+    if (axis == 1) return y;
+    if (axis == 2) return z;
+    throw std::out_of_range("Vec3 axis");
+}
+double Vec3::operator[](std::size_t axis) const {
+    if (axis == 0) return x;
+    if (axis == 1) return y;
+    if (axis == 2) return z;
+    throw std::out_of_range("Vec3 axis");
+}
+Vec3 &Vec3::operator+=(Vec3 rhs) { x += rhs.x; y += rhs.y; z += rhs.z; return *this; }
+Vec3 &Vec3::operator-=(Vec3 rhs) { x -= rhs.x; y -= rhs.y; z -= rhs.z; return *this; }
+Vec3 operator+(Vec3 lhs, Vec3 rhs) { return lhs += rhs; }
+Vec3 operator-(Vec3 lhs, Vec3 rhs) { return lhs -= rhs; }
+Vec3 operator*(Vec3 value, double scalar) { return {value.x * scalar, value.y * scalar, value.z * scalar}; }
+Vec3 operator/(Vec3 value, double scalar) { return {value.x / scalar, value.y / scalar, value.z / scalar}; }
+bool operator==(Vec3 lhs, Vec3 rhs) { return lhs.x == rhs.x && lhs.y == rhs.y && lhs.z == rhs.z; }
+double dot(Vec3 lhs, Vec3 rhs) { return lhs.x * rhs.x + lhs.y * rhs.y + lhs.z * rhs.z; }
+double length(Vec3 value) { return std::sqrt(dot(value, value)); }
+Vec3 limit_length(Vec3 value, double maximum) {
+    const double magnitude = length(value);
+    return magnitude > maximum && magnitude > 0.0 ? value * (maximum / magnitude) : value;
+}
+Vec3 slide(Vec3 value, Vec3 unit_normal) {
+    const double into = dot(value, unit_normal);
+    return into < 0.0 ? value - unit_normal * into : value;
+}
+
+void TimingScheduler::advance(std::int64_t elapsed_us) {
+    if (elapsed_us < 0) throw std::invalid_argument("elapsed time must be nonnegative");
+    if (elapsed_us > std::numeric_limits<std::int64_t>::max() - elapsed_us_)
+        throw std::overflow_error("elapsed clock overflow");
+    elapsed_us_ += elapsed_us;
+}
+std::uint64_t TimingScheduler::pending(Clock clock) const {
+    const auto index = static_cast<std::size_t>(clock);
+    if (index >= periods.size()) throw std::out_of_range("clock");
+    const auto due = static_cast<std::uint64_t>(elapsed_us_ / periods[index]);
+    return due - issued_[index];
+}
+std::uint64_t TimingScheduler::drain(Clock clock, std::uint64_t maximum) {
+    const auto index = static_cast<std::size_t>(clock);
+    const auto count = std::min(pending(clock), maximum);
+    issued_[index] += count;
+    return count;
+}
+std::int64_t TimingScheduler::next_deadline_us(Clock clock) const {
+    const auto index = static_cast<std::size_t>(clock);
+    if (index >= periods.size()) throw std::out_of_range("clock");
+    return static_cast<std::int64_t>(issued_[index] + 1) * periods[index];
+}
+
+PreparedMotion prepare_motion(const MovementState &state, Vec3 intent,
+                              bool jump, double seconds, bool rooted,
+                              bool static_grounded,
+                              const MovementParameters &p) {
+    Vec3 planar{state.velocity.x, 0.0, state.velocity.z};
+    Vec3 acceleration{intent.x - planar.x, 0.0, intent.z - planar.z};
+    double acceleration_limit = p.run_acceleration * seconds;
+    if (!rooted) {
+        acceleration = acceleration * p.air_control;
+        acceleration_limit *= p.air_acceleration_scale;
+    }
+    planar += limit_length(acceleration, acceleration_limit);
+
+    const double horizontal_speed = length(planar);
+    if (horizontal_speed > p.resist_speed) {
+        const double capped = std::min(horizontal_speed, p.max_resist_speed);
+        planar = planar * ((capped - p.resist_factor * seconds * (capped - p.resist_speed)) / horizontal_speed);
+    }
+
+    double vy = state.vertical_velocity;
+    bool launched = false;
+    if (jump && rooted && state.vertical_velocity <= 0.0) {
+        vy = p.jump_velocity;
+        launched = true;
+    } else if (static_grounded) {
+        vy = 0.0;
+    } else {
+        vy = std::max(vy - p.gravity * seconds, -p.max_fall_speed);
+    }
+    if (vy > p.resist_speed) {
+        vy = std::min(vy, p.max_resist_speed);
+        vy -= p.resist_factor * seconds * (vy - p.resist_speed);
+    }
+    return {{planar.x, vy, planar.z}, launched};
+}
+
+QueryResult resolve_static_motion(Vec3 origin, Vec3 displacement,
+                                  bool grounded, const StaticQuery &query) {
+    QueryResult direct = query(origin, displacement, grounded);
+    if (direct.ok || (direct.error != "static_object_collision" && direct.error != "terrain_step_exceeded"))
+        return direct;
+    Vec3 position = origin;
+    bool on_ground = grounded;
+    for (std::size_t axis : {1U, 0U, 2U}) {
+        Vec3 component{};
+        component[axis] = displacement[axis];
+        QueryResult part = query(position, component, on_ground);
+        if (part.ok) {
+            position = part.position;
+            on_ground = part.grounded;
+        } else if (part.error != "static_object_collision" && part.error != "terrain_step_exceeded") {
+            return part;
+        }
+    }
+    return {true, {}, position, on_ground};
+}
+
+double contact_tolerance(Vec3 first, Vec3 second) {
+    const double extent = std::max({std::abs(first.x), std::abs(first.y), std::abs(first.z),
+                                    std::abs(second.x), std::abs(second.y), std::abs(second.z)});
+    return std::max(contact_epsilon, extent * 0.00000011920928955078125);
+}
+
+SweepHit sweep_relative_components(const std::array<double, 3> &offset,
+                                   const std::array<double, 3> &motion,
+                                   double tolerance) {
+    bool initial_overlap = true;
+    for (std::size_t axis = 0; axis < 3; ++axis)
+        initial_overlap = initial_overlap && std::abs(offset[axis]) < player_size[axis] - tolerance;
+    if (initial_overlap) return {false, true, 0.0, {}};
+
+    double entry = -std::numeric_limits<double>::infinity();
+    double exit = std::numeric_limits<double>::infinity();
+    std::array<double, 3> near{};
+    std::array<bool, 3> active{};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (motion[axis] == 0.0) {
+            if (std::abs(offset[axis]) >= player_size[axis]) return {false, false, 0.0, {}};
+            continue;
+        }
+        double first = (-player_size[axis] - offset[axis]) / motion[axis];
+        double last = (player_size[axis] - offset[axis]) / motion[axis];
+        if (first > last) std::swap(first, last);
+        near[axis] = first;
+        active[axis] = true;
+        entry = std::max(entry, first);
+        exit = std::min(exit, last);
+    }
+    if (entry >= exit || exit <= 0.0) return {false, false, 0.0, {}};
+    if (entry > 1.0) {
+        for (std::size_t axis = 0; axis < 3; ++axis)
+            if (active[axis] && (near[axis] - 1.0) * std::abs(motion[axis]) > tolerance)
+                return {false, false, 0.0, {}};
+    }
+    std::vector<Vec3> normals;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (!active[axis] || std::abs((entry - near[axis]) * motion[axis]) > tolerance) continue;
+        if (entry < 0.0 && std::abs(near[axis] * motion[axis]) > tolerance) continue;
+        Vec3 normal{};
+        normal[axis] = motion[axis] > 0.0 ? -1.0 : 1.0;
+        normals.push_back(normal);
+    }
+    if (normals.empty()) return {false, false, 0.0, {}};
+    return {true, false, std::clamp(entry, 0.0, 1.0), std::move(normals)};
+}
+SweepHit sweep_relative(Vec3 first, Vec3 first_motion, Vec3 second,
+                        Vec3 second_motion, double tolerance) {
+    tolerance = std::max(tolerance, contact_tolerance(first, second));
+    return sweep_relative_components({first.x - second.x, first.y - second.y, first.z - second.z},
+                                     {first_motion.x - second_motion.x,
+                                      first_motion.y - second_motion.y,
+                                      first_motion.z - second_motion.z}, tolerance);
+}
+
+std::vector<ActorRequest> clip_contact_motion(
+    const std::vector<ActorRequest> &requests, const std::vector<ContactEdge> &contacts) {
+    std::unordered_map<std::string, Vec3> low, high;
+    for (const auto &request : requests) {
+        low[request.id] = {std::min(request.motion.x, 0.0), std::min(request.motion.y, 0.0), std::min(request.motion.z, 0.0)};
+        high[request.id] = {std::max(request.motion.x, 0.0), std::max(request.motion.y, 0.0), std::max(request.motion.z, 0.0)};
+    }
+    for (std::size_t pass = 0; pass + 1 < requests.size(); ++pass) {
+        auto next_low = low;
+        auto next_high = high;
+        for (const auto &edge : contacts) {
+            auto &upper = next_high.at(edge.negative);
+            auto &lower = next_low.at(edge.positive);
+            upper[edge.axis] = std::min(upper[edge.axis], high.at(edge.positive)[edge.axis]);
+            lower[edge.axis] = std::max(lower[edge.axis], low.at(edge.negative)[edge.axis]);
+        }
+        low.swap(next_low);
+        high.swap(next_high);
+    }
+    std::vector<ActorRequest> result;
+    result.reserve(requests.size());
+    for (const auto &request : requests) {
+        Vec3 motion = request.motion;
+        for (std::size_t axis = 0; axis < 3; ++axis)
+            motion[axis] = std::clamp(motion[axis], low.at(request.id)[axis], high.at(request.id)[axis]);
+        result.push_back({request.id, motion});
+    }
+    return result;
+}
+
+std::string select_support(Vec3 position, const std::vector<SupportCandidate> &candidates,
+                           const std::string &prior) {
+    std::string selected;
+    for (const auto &candidate : candidates) {
+        const Vec3 feet = candidate.feet;
+        if (std::abs(position.y - feet.y - player_size.y) > 0.001 ||
+            std::abs(position.x - feet.x) >= player_size.x ||
+            std::abs(position.z - feet.z) >= player_size.z) continue;
+        if (candidate.id == prior) return candidate.id;
+        if (selected.empty() || candidate.id < selected) selected = candidate.id;
+    }
+    return selected;
+}
+
+namespace {
+struct BoxHit { bool hit{}; double fraction{}; Vec3 normal{}; };
+BoxHit sweep_box(Vec3 origin, Vec3 motion, Vec3 lower, Vec3 upper) {
+    double entry = -std::numeric_limits<double>::infinity();
+    double exit = std::numeric_limits<double>::infinity();
+    Vec3 normal{};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (std::abs(motion[axis]) < contact_epsilon) {
+            if (origin[axis] <= lower[axis] + contact_epsilon || origin[axis] >= upper[axis] - contact_epsilon)
+                return {};
+            continue;
+        }
+        double near = (lower[axis] - origin[axis]) / motion[axis];
+        double far = (upper[axis] - origin[axis]) / motion[axis];
+        if (near > far) std::swap(near, far);
+        if (near > entry) {
+            entry = near;
+            normal = {};
+            normal[axis] = motion[axis] > 0.0 ? -1.0 : 1.0;
+        }
+        exit = std::min(exit, far);
+        if (entry > exit) return {};
+    }
+    if (entry < -contact_epsilon || entry >= 1.0 || exit < 0.0) return {};
+    return {true, std::max(0.0, entry), normal};
+}
+}
+
+BoxMoveResult move_player_box(Vec3 origin, Vec3 displacement,
+                              const std::vector<Vec3> &other_feet) {
+    Vec3 position = origin;
+    Vec3 remaining = displacement;
+    bool grounded = false, ceiling = false;
+    for (int plane = 0; plane < 4; ++plane) {
+        double fraction = 1.0;
+        Vec3 normal{};
+        for (Vec3 feet : other_feet) {
+            Vec3 lower = feet - player_size;
+            lower.y = feet.y - player_size.y;
+            const Vec3 upper = feet + player_size;
+            const BoxHit hit = sweep_box(position, remaining, lower, upper);
+            if (hit.hit && hit.fraction < fraction) { fraction = hit.fraction; normal = hit.normal; }
+        }
+        position += remaining * fraction;
+        if (normal == Vec3{}) break;
+        grounded = grounded || normal.y > 0.7;
+        ceiling = ceiling || normal.y < -0.7;
+        position += normal * contact_epsilon;
+        remaining = slide(remaining * (1.0 - fraction), normal);
+    }
+    return {position, grounded, ceiling};
+}
+
+std::vector<ActorStepResult> advance_sequential(
+    std::vector<ActorStep> &actors, double seconds, const SequentialStep &step) {
+    if (!(seconds > 0.0) || !std::isfinite(seconds)) throw std::invalid_argument("seconds must be finite and positive");
+    if (!step) throw std::invalid_argument("sequential step callback is required");
+    std::vector<ActorStepResult> results;
+    results.reserve(actors.size());
+    for (std::size_t index = 0; index < actors.size(); ++index) {
+        const ActorStepResult result = step(actors[index], actors, seconds);
+        results.push_back(result);
+        if (result.ok) actors[index].state = result.state;
+    }
+    return results;
+}
+
+} // namespace native_core
