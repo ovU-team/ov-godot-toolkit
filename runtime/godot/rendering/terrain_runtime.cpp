@@ -1,0 +1,158 @@
+#include "terrain_runtime.hpp"
+#include "terrain_mesh.hpp"
+#include "source_terrain_samples.hpp"
+#include <godot_cpp/classes/camera3d.hpp>
+#include <godot_cpp/classes/collision_shape3d.hpp>
+#include <godot_cpp/classes/concave_polygon_shape3d.hpp>
+#include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/json.hpp>
+#include <godot_cpp/classes/resource_loader.hpp>
+#include <godot_cpp/classes/resource_saver.hpp>
+#include <godot_cpp/classes/image_texture.hpp>
+#include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/classes/texture2d.hpp>
+#include <godot_cpp/classes/os.hpp>
+#include <godot_cpp/classes/scene_tree.hpp>
+#include <godot_cpp/classes/shape3d.hpp>
+#include <godot_cpp/classes/time.hpp>
+#include <godot_cpp/classes/thread.hpp>
+#include <godot_cpp/classes/texture2d.hpp>
+#include <godot_cpp/classes/viewport.hpp>
+#include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
+#include <cmath>
+#include <limits>
+#include <initializer_list>
+#include <utility>
+
+namespace godot {
+namespace {
+constexpr const char *SOURCE_SHADER = "res://addons/ov_toolkit/resources/shaders/source_terrain.gdshader";
+constexpr const char *TERRAIN_EXTENSION = "res://addons/terrain_3d/terrain.gdextension";
+constexpr const char *TRIANGULATION = "torque_level0_split45_when_x_xor_y_even";
+Dictionary make_dict(std::initializer_list<std::pair<String, Variant>> pairs) { Dictionary d; for (const auto &p : pairs) d[p.first] = p.second; return d; }
+void error(const String &s) { UtilityFunctions::push_error(s); }
+Dictionary as_dict(const Variant &v) { return v.get_type() == Variant::DICTIONARY ? Dictionary(v) : Dictionary(); }
+Array as_array(const Variant &v, const Array &fallback = Array()) { return v.get_type() == Variant::ARRAY ? Array(v) : fallback; }
+String get_string(const Dictionary &d, const StringName &k) { return String(d.get(k, "")); }
+Object *as_object(const Variant &v) { return v.get_type() == Variant::OBJECT ? v.operator Object *() : nullptr; }
+}
+Ref<OVSourceTerrainSamples> OVTerrainRuntime::get_source_samples() const { return source_samples; }
+void OVTerrainRuntime::_bind_methods() {
+    ClassDB::bind_method(D_METHOD("get_source_samples"), &OVTerrainRuntime::get_source_samples);
+    ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "_source_samples", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "", "get_source_samples");
+    ClassDB::bind_method(D_METHOD("terrain3d_available"), &OVTerrainRuntime::terrain3d_available);
+    ClassDB::bind_method(D_METHOD("get_surface_height", "world_position"), &OVTerrainRuntime::get_surface_height);
+    ClassDB::bind_method(D_METHOD("load_now"), &OVTerrainRuntime::load_now);
+    ClassDB::bind_method(D_METHOD("get_load_report"), &OVTerrainRuntime::get_load_report);
+    ClassDB::bind_method(D_METHOD("get_terrain"), &OVTerrainRuntime::get_terrain);
+    ClassDB::bind_method(D_METHOD("get_collision_adapter"), &OVTerrainRuntime::get_collision_adapter);
+    ClassDB::bind_method(D_METHOD("get_source_surface"), &OVTerrainRuntime::get_source_surface);
+    ClassDB::bind_method(D_METHOD("get_world_id"), &OVTerrainRuntime::get_world_id);
+    ClassDB::bind_method(D_METHOD("set_world_id", "value"), &OVTerrainRuntime::set_world_id);
+    ClassDB::bind_method(D_METHOD("get_terrain_resource_path"), &OVTerrainRuntime::get_terrain_resource_path);
+    ClassDB::bind_method(D_METHOD("set_terrain_resource_path", "value"), &OVTerrainRuntime::set_terrain_resource_path);
+    ClassDB::bind_method(D_METHOD("get_world_root_path"), &OVTerrainRuntime::get_world_root_path);
+    ClassDB::bind_method(D_METHOD("set_world_root_path", "value"), &OVTerrainRuntime::set_world_root_path);
+    ClassDB::bind_method(D_METHOD("get_render_surface"), &OVTerrainRuntime::get_render_surface);
+    ClassDB::bind_method(D_METHOD("set_render_surface", "value"), &OVTerrainRuntime::set_render_surface);
+    ClassDB::bind_method(D_METHOD("get_terrain3d_class_name"), &OVTerrainRuntime::get_terrain3d_class_name);
+    ClassDB::bind_method(D_METHOD("set_terrain3d_class_name", "value"), &OVTerrainRuntime::set_terrain3d_class_name);
+    ADD_PROPERTY(PropertyInfo(Variant::STRING, "world_id"), "set_world_id", "get_world_id");
+    ADD_PROPERTY(PropertyInfo(Variant::STRING, "terrain_resource_path", PROPERTY_HINT_FILE, "*.json"), "set_terrain_resource_path", "get_terrain_resource_path");
+    ADD_PROPERTY(PropertyInfo(Variant::STRING, "world_root_path", PROPERTY_HINT_DIR), "set_world_root_path", "get_world_root_path");
+    ADD_PROPERTY(PropertyInfo(Variant::STRING, "render_surface", PROPERTY_HINT_ENUM, "source_mesh,terrain3d"), "set_render_surface", "get_render_surface");
+    ADD_PROPERTY(PropertyInfo(Variant::STRING, "terrain3d_class_name"), "set_terrain3d_class_name", "get_terrain3d_class_name");
+    ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "load_report"), "", "get_load_report");
+    ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "terrain", PROPERTY_HINT_NODE_TYPE, "Node3D"), "", "get_terrain");
+    ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "collision_adapter", PROPERTY_HINT_NODE_TYPE, "StaticBody3D"), "", "get_collision_adapter");
+    ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "source_surface", PROPERTY_HINT_NODE_TYPE, "MeshInstance3D"), "", "get_source_surface");
+    ADD_SIGNAL(MethodInfo("terrain_loaded", PropertyInfo(Variant::DICTIONARY, "report")));
+}
+void OVTerrainRuntime::_ready() { load_terrain(); }
+
+bool OVTerrainRuntime::terrain3d_available() {
+    if (!ClassDB::class_exists(terrain3d_class_name) && !OS::get_singleton()->has_feature("web") && ResourceLoader::get_singleton()->exists(TERRAIN_EXTENSION)) ResourceLoader::get_singleton()->load(TERRAIN_EXTENSION);
+    return ClassDB::class_exists(terrain3d_class_name) && ClassDB::class_exists("Terrain3DAssets");
+}
+PackedByteArray OVTerrainRuntime::read_bytes(const String &path) {
+    Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ);
+    return f.is_valid() ? f->get_buffer(f->get_length()) : PackedByteArray();
+}
+Node3D *OVTerrainRuntime::find_camera() const {
+    const TypedArray<Node> nodes = get_tree()->get_nodes_in_group("sli007_terrain_camera");
+    for (int64_t i=0;i<nodes.size();++i) if (Camera3D *cam = Object::cast_to<Camera3D>(nodes[i])) return cam;
+    Viewport *vp = get_viewport(); return vp ? vp->get_camera_3d() : nullptr;
+}
+Array OVTerrainRuntime::region_ranges(Object *data) {
+    Array out; if (!data) return out;
+    const Array locations = data->call("get_region_locations");
+    for (int64_t i=0;i<locations.size();++i) {
+        const Vector2i loc = locations[i]; Object *region = as_object(data->call("get_region",loc)); if (!region) continue;
+        const Vector2 range = region->call("get_height_range");
+        out.append(make_dict({{"location",Array::make(loc.x,loc.y)},{"range",Array::make(range.x,range.y)}}));
+    }
+    return out;
+}
+Ref<ShaderMaterial> OVTerrainRuntime::build_source_material(const Dictionary &metadata, const TypedArray<Texture2D> &textures, double uv_scale, String &status) {
+    Ref<ShaderMaterial> material; material.instantiate();
+    Ref<Resource> shader_res = ResourceLoader::get_singleton()->load(SOURCE_SHADER,"Shader");
+    if (shader_res.is_valid()) material->set("shader",shader_res);
+    for (int64_t i=0;i<textures.size();++i) material->set_shader_parameter("layer_"+String::num_int64(i),textures[i]);
+    material->set_shader_parameter("layer_tile_meters",1.0/(uv_scale*0.5));
+    const Dictionary alpha = as_dict(metadata.get("alpha_planes",Dictionary()));
+    const PackedByteArray bytes = read_bytes(world_root_path.path_join(get_string(alpha,"path")));
+    if (bytes.size()!=source_width*source_depth*8) { UtilityFunctions::push_warning("SLI-007 alpha planes unavailable; source surface uses layer 0 only"); status="missing"; return material; }
+    const TypedArray<ImageTexture> packed = OVTerrainMesh::alpha_textures(bytes,source_width,source_depth);
+    if (packed.size()==2) { material->set_shader_parameter("alpha_0123",packed[0]); material->set_shader_parameter("alpha_4567",packed[1]); status="loaded"; }
+    else status="missing";
+    return material;
+}
+bool OVTerrainRuntime::load_terrain3d(const Dictionary &metadata,const Ref<Image>&height,const Ref<Image>&control,const TypedArray<Texture2D>&textures,double uv_scale,int64_t region_size,bool show_native,Dictionary &report) {
+    Ref<Resource> assets=ClassDB::instantiate("Terrain3DAssets"), material=ClassDB::instantiate("Terrain3DMaterial"); Object *instance=ClassDB::instantiate(terrain3d_class_name);
+    if (assets.is_null()||!instance||material.is_null()) { report["diagnostics"]=Array::make(make_dict({{"level","warning"},{"code","terrain3d_instantiation_failed"},{"message","Terrain3D classes registered but resources could not be instantiated."}})); return false; }
+    Array rows=as_array(metadata.get("materials",Array()));
+    for(int64_t i=0;i<rows.size();++i){ Dictionary row=as_dict(rows[i]); Ref<Resource> asset=ClassDB::instantiate("Terrain3DTextureAsset"); if(asset.is_null()) continue;
+        int64_t index=row.get("index",-1); asset->set("id",index); asset->set("name",row.get("name","Terrain layer")); asset->call("set_albedo_texture",textures[i]); asset->call("set_uv_scale",uv_scale); assets->call("set_texture",index,asset); }
+    material->call("enable_shader_override",true); Ref<Resource> shader=ResourceLoader::get_singleton()->load("res://addons/terrain_3d/extras/shaders/lightweight.gdshader"); material->call("set_shader_override",shader);
+    instance->set("name","Terrain3D"); instance->set("material",material); instance->call("set_free_editor_textures",false); instance->call("set_collision_mode",0);
+    terrain=Object::cast_to<Node3D>(instance); if(!terrain) return false; add_child(terrain);
+    const Dictionary adapt=as_dict(metadata.get("origin_adaptation",Dictionary())); instance->set("region_size",region_size); instance->set("vertex_spacing",adapt.get("source_square_size",8.0)); instance->set("assets",assets); instance->set("show_checkered",false); instance->set("show_control_texture",false);
+    Node3D *camera=find_camera(); if(camera) instance->call("set_camera",camera);
+    Array maps; maps.resize(3); maps[0]=height; maps[1]=control; Array pos=as_array(adapt.get("target_grid_origin",Array::make(-2048.0,0.0,-2048.0))); Vector3 import(pos[0],pos[1],pos[2]);
+    Object *data=as_object(instance->get("data")); if(!data) return false; data->call("import_images",maps,import,0.0,1.0); data->call("calc_height_range",true); instance->set("visible",show_native);
+    Array locations; Array source_locs=data->call("get_region_locations"); for(int64_t i=0;i<source_locs.size();++i){Vector2i v=source_locs[i];locations.append(Array::make(v.x,v.y));}
+    Vector2 range=data->call("get_height_range"); Array diagnostics=Array::make(make_dict({{"level","warning"},{"code","native_collision_blocked"},{"message","Terrain3D native collision remains disabled; source-derived Torque-split ConcavePolygonShape3D adapter is active."}}));
+    if(!show_native)diagnostics.append(make_dict({{"level","info"},{"code","terrain3d_render_hidden"},{"message","Terrain3D clipmap triangulation differs from Torque's per-square split; the source mesh is the visible surface and Terrain3D stays loaded for data queries."}}));
+    Array source_range=as_array(metadata.get("source_height_range",Array())); if(source_range.size()==2&&(!Math::is_equal_approx(double(range.x),double(source_range[0]))||!Math::is_equal_approx(double(range.y),double(source_range[1]))) ) diagnostics.append(make_dict({{"level","failed_gate"},{"code","native_height_range_mismatch"},{"message","Pinned Terrain3D global range accumulator retains zero for all-positive source heights. Native global range and native collision remain blocked; region range and source adapter are checked separately."},{"source_range",source_range},{"native_range",Array::make(range.x,range.y)}}));
+    report["terrain3d_version"]=terrain->call("get_version"); report["recorded_material_assets"]=assets->call("get_texture_count"); report["region_count"]=data->call("get_region_count"); report["height_map_count"]=Array(data->call("get_height_maps")).size(); report["control_map_count"]=Array(data->call("get_control_maps")).size(); report["import_origin"]=Array::make(import.x,import.y,import.z); report["region_size"]=instance->get("region_size"); report["region_locations"]=locations; report["camera_bound_before_import"]=camera!=nullptr; report["collision_mode"]=instance->call("get_collision_mode"); report["free_editor_textures"]=instance->call("get_free_editor_textures"); report["terrain3d_visible"]=terrain->is_visible(); report["region_ranges"]=region_ranges(data); report["height_range"]=Array::make(range.x,range.y); report["diagnostics"]=diagnostics; return true;
+}
+void OVTerrainRuntime::load_terrain() {
+    if (!Thread::is_main_thread()) { error("terrain_resource_thread_invalid"); return; }
+    if(terrain_resource_path.is_empty()||world_root_path.is_empty()){error("SLI-007 terrain scene is missing resource paths");return;}
+    Ref<FileAccess> file=FileAccess::open(terrain_resource_path,FileAccess::READ); if(file.is_null()){error("Cannot open SLI-007 terrain resource: "+terrain_resource_path);return;}
+    Dictionary metadata=as_dict(JSON::parse_string(file->get_as_text())); if(metadata.is_empty()){error("SLI-007 terrain metadata is malformed");return;}
+    Dictionary height_meta=as_dict(metadata.get("height",Dictionary())),control_meta=as_dict(metadata.get("control_map",Dictionary())),adapt=as_dict(metadata.get("origin_adaptation",Dictionary()));
+    int64_t w=control_meta.get("width",0),h=control_meta.get("height",0),region=adapt.get("region_size",0); if(w!=512||h!=512||region!=256){error("SLI-007 runtime requires 512x512 source-adapted import data");return;}
+    PackedByteArray hb=read_bytes(world_root_path.path_join(get_string(height_meta,"path"))),cb=read_bytes(world_root_path.path_join(get_string(control_meta,"path"))); if(hb.size()!=w*h*4||cb.size()!=w*h*4){error("SLI-007 RF maps have unexpected byte lengths");return;}
+    Ref<Image> hi=Image::create_from_data(w,h,false,Image::FORMAT_RF,hb),ci=Image::create_from_data(w,h,false,Image::FORMAT_RF,cb);
+    Array rows=as_array(metadata.get("materials",Array())); if(rows.size()!=8){error("SLI-007 expects exactly eight recovered material assets");return;}
+    double uv=as_dict(metadata.get("source_material_settings",Dictionary())).get("terrain_layer_uv_scale",0.03125); TypedArray<Texture2D> textures;
+    for(int64_t i=0;i<rows.size();++i){Dictionary row=as_dict(rows[i]),tm=as_dict(row.get("texture",Dictionary())); String path=terrain_resource_path.get_base_dir().path_join(get_string(tm,"resource_path")); Ref<Resource> res=ResourceLoader::get_singleton()->load(path); Ref<Texture2D> tex=res; if(tex.is_null()){error("Cannot load recovered terrain Texture2D resource: "+path);return;} textures.push_back(tex);}
+    bool has=terrain3d_available(); String surface=render_surface; Array diagnostics;
+    if(!has){diagnostics.append(make_dict({{"level","warning"},{"code","terrain3d_unavailable"},{"message","Terrain3D GDExtension did not register ("+terrain3d_class_name+"); source mesh and Torque-split collider are active without native data queries."}})); if(render_surface=="terrain3d"){surface="source_mesh";diagnostics.append(make_dict({{"level","warning"},{"code","terrain3d_render_fallback"},{"message","render_surface terrain3d requested but Terrain3D is unavailable; showing the source mesh."}}));}}
+    int64_t start=Time::get_singleton()->get_ticks_usec(); Array dims=as_array(metadata.get("source_dimensions",Array::make(256,256))); source_width=dims[0];source_depth=dims[1];source_spacing=adapt.get("source_square_size",8.0);Array go=as_array(adapt.get("source_grid_origin",Array::make(-1024.0,-1024.0)));Vector2 origin(go[0],go[1]);
+    PackedFloat32Array heights=OVTerrainMesh::source_heights(hi,source_width,source_depth); if(heights.size()!=source_width*source_depth){error("SLI-007 source height image does not cover converted terrain footprint");return;}
+    source_samples.instantiate(); if(!source_samples->bind(heights,Vector2i(source_width,source_depth),origin,source_spacing)){error("SLI-007 source terrain sampler frame is invalid");return;}
+    Dictionary built=OVTerrainMesh::build(heights,source_width,source_depth,origin,source_spacing); if(!built.has("mesh")||!built.has("faces")){error("SLI-007 source terrain mesh preparation failed");return;} double build_msec=double(Time::get_singleton()->get_ticks_usec()-start)/1000.0;
+    Ref<ConcavePolygonShape3D> generic; generic.instantiate(); generic->set_backface_collision_enabled(false); generic->set_faces(built["faces"]);
+    collision_adapter=memnew(StaticBody3D);collision_adapter->set_name("SourceTerrainCollisionAdapter");collision_adapter->set_meta("source_collision",true);collision_adapter->set_meta("triangulation",TRIANGULATION);CollisionShape3D *cs=memnew(CollisionShape3D);cs->set_name("SourceTorqueSplitShape");cs->set_shape(generic);collision_adapter->add_child(cs);add_child(collision_adapter);
+    String alpha="not_loaded",surface_status="disabled";if(surface=="source_mesh"){Ref<ShaderMaterial> mat=build_source_material(metadata,textures,uv,alpha);source_surface=memnew(MeshInstance3D);source_surface->set_name("SourceTerrainSurface");source_surface->set_mesh(built["mesh"]);source_surface->set_material_override(mat);add_child(source_surface);surface_status="torque_split_mesh";}
+    Dictionary native;if(has){if(!load_terrain3d(metadata,hi,ci,textures,uv,region,surface=="terrain3d",native))diagnostics.append(make_dict({{"level","warning"},{"code","terrain3d_import_failed"},{"message","Terrain3D could not import source terrain."}}));else diagnostics.append_array(as_array(native.get("diagnostics",Array())));}
+    Array expected=as_array(adapt.get("expected_regions",Array::make(Array::make(-1,-1),Array::make(0,-1),Array::make(-1,0),Array::make(0,0))));
+    load_report=make_dict({{"status","loaded"},{"world_id",world_id},{"terrain3d",has?"loaded":"unavailable"},{"terrain3d_version",native.get("terrain3d_version","")},{"recorded_material_assets",native.get("recorded_material_assets",0)},{"terrain_layer_uv_scale",uv},{"region_count",native.get("region_count",0)},{"height_map_count",native.get("height_map_count",0)},{"control_map_count",native.get("control_map_count",0)},{"control_dimensions",Array::make(ci->get_width(),ci->get_height())},{"import_origin",native.get("import_origin",Array())},{"vertex_spacing",source_spacing},{"region_size",native.get("region_size",region)},{"expected_region_coordinates",expected},{"region_locations",native.get("region_locations",Array())},{"camera_bound_before_import",native.get("camera_bound_before_import",false)},{"collision_mode",native.get("collision_mode",-1)},{"free_editor_textures",native.get("free_editor_textures",false)},{"collision_adapter",make_dict({{"status","source_heightmap"},{"shape","ConcavePolygonShape3D"},{"triangulation",TRIANGULATION},{"triangle_count",built["triangle_count"]},{"node_path",String(collision_adapter->get_path())},{"map_width",source_width},{"map_depth",source_depth},{"vertex_spacing",source_spacing}})},{"render_surface",surface},{"requested_render_surface",render_surface},{"terrain3d_visible",native.get("terrain3d_visible",false)},{"source_surface",make_dict({{"status",surface_status},{"node_path",source_surface?String(source_surface->get_path()):String()},{"triangulation",TRIANGULATION},{"triangle_count",built["triangle_count"]},{"vertex_count",built["vertex_count"]},{"alpha_planes",alpha},{"material","source_alpha_planes_normalized_blend_manual_approximation"},{"build_msec",build_msec}})},{"region_ranges",native.get("region_ranges",Array())},{"height_range",native.get("height_range",metadata.get("source_height_range",Array()))},{"diagnostics",diagnostics}});
+    emit_signal("terrain_loaded",load_report);
+}
+double OVTerrainRuntime::get_surface_height(const Vector3 &p) const { return source_samples.is_valid()?source_samples->height_at(p.x,p.z):std::numeric_limits<double>::quiet_NaN(); }
+} // namespace godot
