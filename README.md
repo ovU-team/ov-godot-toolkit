@@ -96,7 +96,10 @@ Build the GDExtension (the build never fetches godot-cpp; the paths are required
 cmake -S . -B build -DOV_GODOT_CPP_DIR=<godot-cpp checkout> -DOV_EXTENSION_API=<extension_api.json>
 cmake --build build -j
 ```
-The library is written to `build/addon/bin/libov_toolkit.<ext>`.
+The library is written to `build/addon/bin/libov_toolkit.<ext>`. The build also
+writes `build/addon/protocol_constants.json`, generated from
+`runtime/core/include/native_core/protocol_constants.hpp`; the package carries it
+and the backend reads it at build time.
 
 Package it (the library must be copied or renamed to the platform file name,
 for example `libov_toolkit.macos.arm64.dylib`; platforms are listed in
@@ -105,7 +108,8 @@ for example `libov_toolkit.macos.arm64.dylib`; platforms are listed in
 python3 tools/native/package_runtime.py build --output <new dir> --version "$(cat VERSION)" \
   --source-identity sha256:<64 hex> --source-commit <full commit> \
   --dependency-lock tools/native/dependencies.json \
-  --library macos.arm64=<renamed library> --resources runtime/resources
+  --library macos.arm64=<renamed library> --resources runtime/resources \
+  --protocol-constants build/addon/protocol_constants.json
 python3 tools/native/package_runtime.py verify <new dir>/addons/ov_toolkit
 ```
 Library bytes depend on the compiler and build settings, so a rebuilt package

@@ -29,6 +29,14 @@ if(OV_CORE_SOURCES)
   target_include_directories(ov_core PUBLIC "${OV_CORE_DIR}/include")
 endif()
 
+add_executable(ov_protocol_constants_gen tools/native/protocol_constants_gen.cpp)
+target_include_directories(ov_protocol_constants_gen PRIVATE "${OV_CORE_DIR}/include")
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/addon/protocol_constants.json"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/addon"
+  COMMAND ov_protocol_constants_gen "${OV_SOFTWARE_VERSION}" "${CMAKE_BINARY_DIR}/addon/protocol_constants.json"
+  DEPENDS ov_protocol_constants_gen VERBATIM)
+add_custom_target(ov_protocol_constants ALL DEPENDS "${CMAKE_BINARY_DIR}/addon/protocol_constants.json")
+
 if(OV_BUILD_EXTENSION)
   if(NOT EXISTS "${OV_GODOT_CPP_DIR}/CMakeLists.txt" OR NOT EXISTS "${OV_EXTENSION_API}")
     message(FATAL_ERROR "Provide pinned OV_GODOT_CPP_DIR and OV_EXTENSION_API; no implicit network fetch")
