@@ -69,7 +69,7 @@ void OVLegacyProtocol::_bind_methods() {
     ClassDB::bind_static_method("OVLegacyProtocol", D_METHOD("motion_identity_error", "body", "session_epoch", "world_epoch"), &OVLegacyProtocol::motion_identity_error);
 }
 
-String OVLegacyProtocol::motion_policy() { return "onv.fixed-motion.v1"; }
+String OVLegacyProtocol::motion_policy() { return native_core::protocol::motion_policy; }
 
 PackedByteArray OVLegacyProtocol::encode_packet(const String &kind, const Dictionary &body) {
     if (!allowed_type(kind)) return PackedByteArray();

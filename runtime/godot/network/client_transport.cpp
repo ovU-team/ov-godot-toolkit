@@ -11,7 +11,7 @@
 
 namespace godot {
 namespace {
-constexpr int64_t kMaxPacketBytes = 16384;
+constexpr int64_t kMaxPacketBytes = native_core::protocol::max_packet_bytes;
 constexpr int64_t kWebSocketBufferBytes = kMaxPacketBytes * 4;
 
 Dictionary make_dictionary(std::initializer_list<std::pair<Variant, Variant>> entries) {

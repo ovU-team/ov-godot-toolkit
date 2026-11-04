@@ -1,5 +1,6 @@
 #pragma once
 
+#include <native_core/protocol_constants.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/classes/stream_peer_tcp.hpp>
 #include <godot_cpp/classes/tcp_server.hpp>
@@ -37,7 +38,7 @@ class OVWebSocketEndpoint : public RefCounted {
     Ref<TCPServer> listener;
     std::vector<PeerRecord> peers;
     int64_t max_peers = 32;
-    int64_t max_packet_bytes = 16384;
+    int64_t max_packet_bytes = native_core::protocol::max_packet_bytes;
     int64_t max_messages_per_peer = 16;
     int64_t handshake_timeout_msec = 10000;
     String failure;

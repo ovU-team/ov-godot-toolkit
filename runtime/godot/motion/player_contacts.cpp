@@ -1,6 +1,7 @@
 #include "player_contacts.hpp"
 
 #include <godot_cpp/core/class_db.hpp>
+#include <native_core/protocol_constants.hpp>
 
 #include <algorithm>
 #include <array>
@@ -9,8 +10,9 @@
 
 namespace godot {
 namespace {
-constexpr Vector3 box_size(0.42, 1.8, 0.42);
-constexpr double epsilon = 0.00001;
+constexpr Vector3 box_size(native_core::protocol::player_contact_size_x, native_core::protocol::player_contact_size_y,
+                           native_core::protocol::player_contact_size_z);
+constexpr double epsilon = native_core::protocol::player_contact_epsilon;
 struct Edge { String negative; String positive; int axis{}; };
 struct ContactPair { String a; String b; int index{}; double tolerance{}; };
 struct Hit { bool hit{}; bool overlap{}; double fraction{}; Array normals; };

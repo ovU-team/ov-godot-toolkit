@@ -13,7 +13,7 @@
 
 namespace godot {
 namespace {
-constexpr int64_t kHeader = 20, kMaxControl = OVLegacyProtocol::MAX_PACKET_BYTES, kMaxHot = 352;
+constexpr int64_t kHeader = 20, kMaxControl = OVLegacyProtocol::MAX_PACKET_BYTES, kMaxHot = native_core::protocol::max_hot_packet_bytes;
 constexpr int64_t kMaxSafe = 9007199254740991LL, kU32 = 4294967295LL;
 constexpr double kFloat32Max = 3.402823e38;
 struct Opcode { const char *name; uint8_t code; };

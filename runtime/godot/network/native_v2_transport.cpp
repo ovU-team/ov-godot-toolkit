@@ -22,7 +22,7 @@ constexpr int64_t kViolationWindowUs = 10000000;
 constexpr int64_t kViolationLimit = 8;
 constexpr int64_t kMaxCommandsPerBatch = 16;
 constexpr int64_t kMaxBatchDurationUs = 200000;
-constexpr int64_t kCommandDurationUs = 32000;
+constexpr int64_t kCommandDurationUs = native_core::protocol::input_interval_us;
 constexpr int64_t kControlChannel = 0;
 constexpr int64_t kInputChannel = 1;
 constexpr int64_t kSnapshotChannel = 2;
@@ -557,8 +557,8 @@ Dictionary OVNativeV2WebSocketTransport::connect_url(const String &url) {
         Dictionary result; result["ok"] = false; result["error"] = "secure_websocket_required"; return result;
     }
     socket.instantiate();
-    socket->set_inbound_buffer_size(16384 * 4);
-    socket->set_outbound_buffer_size(16384 * 4);
+    socket->set_inbound_buffer_size(native_core::protocol::max_packet_bytes * 4);
+    socket->set_outbound_buffer_size(native_core::protocol::max_packet_bytes * 4);
     socket->set_max_queued_packets(MAX_POLL_EVENTS);
     if (socket->connect_to_url(url) != OK) {
         close();

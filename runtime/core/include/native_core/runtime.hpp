@@ -1,5 +1,7 @@
 #pragma once
 
+#include "protocol_constants.hpp"
+
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -48,7 +50,7 @@ class TimingScheduler {
 public:
     enum class Clock : std::size_t { Simulation, ClientSend, ServerSend, Count };
     static constexpr std::int64_t simulation_period_us = 32000;
-    static constexpr std::int64_t client_send_period_us = 32000;
+    static constexpr std::int64_t client_send_period_us = protocol::input_interval_us;
     static constexpr std::int64_t server_send_period_us = 78000;
 
     void advance(std::int64_t elapsed_us);
@@ -112,8 +114,9 @@ using StaticQuery = std::function<QueryResult(Vec3, Vec3, bool)>;
 QueryResult resolve_static_motion(Vec3 origin, Vec3 displacement,
                                   bool grounded, const StaticQuery &query);
 
-inline constexpr Vec3 player_size{0.42, 1.8, 0.42};
-inline constexpr double contact_epsilon = 0.00001;
+inline constexpr Vec3 player_size{protocol::player_contact_size_x, protocol::player_contact_size_y,
+                                  protocol::player_contact_size_z};
+inline constexpr double contact_epsilon = protocol::player_contact_epsilon;
 double contact_tolerance(Vec3 first, Vec3 second);
 
 struct SweepHit {

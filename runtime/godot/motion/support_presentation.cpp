@@ -3,6 +3,7 @@
 #include "motion_support.hpp"
 
 #include <godot_cpp/core/class_db.hpp>
+#include <native_core/protocol_constants.hpp>
 #include <godot_cpp/variant/quaternion.hpp>
 
 #include <algorithm>
@@ -71,7 +72,7 @@ Dictionary OVSupportPresentation::connect_poses(Node3D *body, const String &loca
         String id = physical_ids[i], support = supports.get(id, String());
         if (support.is_empty() || !physical.has(support) || !rendered.has(id) || !rendered.has(support)) continue;
         Vector3 position = physical[id], feet = physical[support];
-        if (std::abs(position.y - feet.y - 1.8) > 0.001 || std::abs(position.x - feet.x) >= 0.42 || std::abs(position.z - feet.z) >= 0.42) continue;
+        if (std::abs(position.y - feet.y - native_core::protocol::player_contact_size_y) > 0.001 || std::abs(position.x - feet.x) >= native_core::protocol::player_contact_size_x || std::abs(position.z - feet.z) >= native_core::protocol::player_contact_size_z) continue;
         Array own = edges[id], theirs = edges[support]; own.push_back(support); theirs.push_back(id); edges[id] = own; edges[support] = theirs;
     }
     Dictionary result = rendered.duplicate(); Dictionary visited;

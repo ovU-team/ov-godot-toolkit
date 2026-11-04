@@ -3,6 +3,7 @@
 #include "client_transport.hpp"
 #include "native_peer_state.hpp"
 
+#include <native_core/protocol_constants.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/classes/web_socket_peer.hpp>
@@ -44,7 +45,7 @@ protected:
     void transport_failure_native(const String &reason, Array &packets);
 
 public:
-    static constexpr int64_t NATIVE_CHANNELS = 3;
+    static constexpr int64_t NATIVE_CHANNELS = native_core::protocol::native_channels;
     static constexpr int64_t FLAG_RELIABLE = 1;
     static constexpr int64_t CONNECT_TIMEOUT_MS = 10000;
     static constexpr int64_t MAX_POLL_EVENTS = 64;
