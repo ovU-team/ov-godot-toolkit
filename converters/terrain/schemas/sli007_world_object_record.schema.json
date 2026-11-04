@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "onverse://schemas/world-object-record/v1",
+  "title": "WorldObjectRecord",
+  "type": "object",
+  "required": ["world_id", "object_id", "source_file", "source_span", "source_hash", "class", "disposition", "transform", "bounds", "asset_id", "chunk_key", "collision_profile", "permission_area_id", "diagnostics"],
+  "properties": {
+    "world_id": {"type": "string", "minLength": 1},
+    "object_id": {"type": "string", "pattern": "^[a-f0-9]{20,64}$"},
+    "source_file": {"type": "string", "minLength": 1},
+    "source_span": {"type": "object", "required": ["start_line", "end_line", "sha256"], "properties": {"start_line": {"type": "integer", "minimum": 1}, "end_line": {"type": "integer", "minimum": 1}, "start_offset": {"type": "integer", "minimum": 0}, "end_offset": {"type": "integer", "minimum": 0}, "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}}, "additionalProperties": false},
+    "source_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "class": {"type": "string", "minLength": 1},
+    "disposition": {"enum": ["converted", "converted_source_metadata", "converted_candidate", "unsupported", "blocked"]},
+    "transform": {"type": "object", "required": ["position", "rotation", "scale"], "properties": {"position": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}, "rotation": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}}, "scale": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}}, "additionalProperties": false},
+    "bounds": {"type": ["object", "null"]},
+    "asset_id": {"type": ["string", "null"]},
+    "chunk_key": {"type": "string", "minLength": 1},
+    "collision_profile": {"enum": ["none", "source", "generated", "blocked", "unknown"]},
+    "permission_area_id": {"type": ["string", "null"]},
+    "diagnostics": {"type": "array", "items": {"type": "object"}}
+  },
+  "additionalProperties": true
+}

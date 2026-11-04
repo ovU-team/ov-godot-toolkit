@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "onverse://schemas/conversion-version-manifest/v1",
+  "title": "TGE Conversion Version Manifest",
+  "type": "object",
+  "required": ["schema_version", "version_id", "source_root", "source_root_sha256", "engine_dialect", "entrypoints", "dependency_profile", "profiles"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "version_id": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"},
+    "source_root": {"type": "string", "minLength": 1},
+    "source_root_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "engine_dialect": {"type": "string", "minLength": 1},
+    "entrypoints": {"type": "array", "items": {"type": "string"}},
+    "dependency_profile": {"type": "string", "minLength": 1},
+    "profiles": {"type": "object", "additionalProperties": {"type": "object"}},
+    "files": {"type": "array", "items": {"type": "object", "required": ["path", "sha256", "size"], "properties": {"path": {"type": "string"}, "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}, "size": {"type": "integer", "minimum": 0}}, "additionalProperties": false}},
+    "notes": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}
