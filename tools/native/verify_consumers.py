@@ -83,10 +83,12 @@ def inspect_package(addon: Path, manifest_sha256: str, platform: str) -> dict[st
     if hashlib.sha256(raw).hexdigest() != manifest_sha256:
         raise VerificationError("runtime manifest SHA-256 does not match the requested pin")
     required_fields = {"files", "godot", "platforms", "precision", "schema", "source_identity", "version"}
-    if not isinstance(manifest, dict) or set(manifest) != required_fields:
+    if not isinstance(manifest, dict) or not required_fields <= set(manifest) <= required_fields | {"source_commit"}:
         raise VerificationError("runtime manifest fields do not match ov.runtime-package/v1")
     if manifest.get("schema") != "ov.runtime-package/v1":
         raise VerificationError("runtime manifest schema is unsupported")
+    if "source_commit" in manifest and not re.fullmatch(r"[0-9a-f]{40}", str(manifest["source_commit"])):
+        raise VerificationError("runtime manifest source commit is invalid")
     if manifest.get("version") != EXPECTED_RUNTIME_VERSION:
         raise VerificationError("runtime package version does not match the TGO-022 pin")
     if manifest.get("precision") != EXPECTED_PRECISION:

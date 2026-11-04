@@ -43,9 +43,11 @@ def validate_library(platform: str, library: Path) -> None:
 
 
 def package(output: Path, version: str, libraries: dict[str, Path], source_identity: str,
-            dependency_lock: Path, resources: Path | None = None) -> dict:
+            dependency_lock: Path, resources: Path | None = None, source_commit: str = "") -> dict:
     if not version.strip() or not re.fullmatch(r"sha256:[0-9a-f]{64}", source_identity) or not libraries:
         raise ValueError("version, exact source identity and at least one library are required")
+    if not re.fullmatch(r"[0-9a-f]{40}", source_commit):
+        raise ValueError("the full 40-digit source commit is required")
     if any(key not in PLATFORMS for key in libraries):
         raise ValueError("unsupported platform identifier")
     for platform, library in libraries.items():
@@ -86,7 +88,7 @@ def package(output: Path, version: str, libraries: dict[str, Path], source_ident
     (addon / "dependencies.json").write_bytes(dependency_bytes)
     entries["dependencies.json"] = sha(addon / "dependencies.json")
     manifest = {"schema": "ov.runtime-package/v1", "version": version,
-                "source_identity": source_identity, "godot": lock["godot"],
+                "source_identity": source_identity, "source_commit": source_commit, "godot": lock["godot"],
                 "precision": lock["precision"], "platforms": sorted(libraries), "files": entries}
     (addon / "manifest.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
     return manifest
@@ -128,6 +130,7 @@ def main() -> None:
     build.add_argument("--output", type=Path, required=True)
     build.add_argument("--version", required=True)
     build.add_argument("--source-identity", required=True)
+    build.add_argument("--source-commit", required=True, help="full Git commit the libraries were built from")
     build.add_argument("--dependency-lock", type=Path, required=True)
     build.add_argument("--library", action="append", required=True, help="platform=path")
     build.add_argument("--resources", type=Path)
@@ -144,7 +147,7 @@ def main() -> None:
                 raise ValueError("duplicate platform")
             libraries[key] = Path(value)
         result = package(args.output, args.version, libraries, args.source_identity,
-                         args.dependency_lock, args.resources)
+                         args.dependency_lock, args.resources, args.source_commit)
     print(json.dumps({"schema": result["schema"], "platforms": result["platforms"],
                       "version": result["version"], "files": len(result["files"])}, indent=2))
 
