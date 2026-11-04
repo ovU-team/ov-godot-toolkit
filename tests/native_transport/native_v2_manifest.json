@@ -1,0 +1,58 @@
+{
+  "schema": "onverse.native-v2-transport-fixture.v1",
+  "classes": [
+    "OVNativePeerState",
+    "OVNativeV2Transport",
+    "OVNativeV2WebSocketTransport"
+  ],
+  "owned_sources": [
+    "runtime/godot/network/native_peer_state.hpp",
+    "runtime/godot/network/native_peer_state.cpp",
+    "runtime/godot/network/native_v2_transport.hpp",
+    "runtime/godot/network/native_v2_transport.cpp",
+    "tests/native_transport/native_v2_peer_state.gd",
+    "tests/native_transport/native_v2_codec_admission.gd",
+    "tests/native_transport/reference/native_peer_state.gd",
+    "tests/native_transport/reference/sli010_protocol.gd",
+    "tests/native_transport/reference/native_codec.gd",
+    "tests/native_transport/native_v2_manifest.json"
+  ],
+  "read_only_reference_sources_repository": "client backend project (external, read-only); paths are relative to its root",
+  "read_only_reference_sources": [
+    {
+      "path": "net/native_peer_state.gd",
+      "sha256": "301c860eb8469f2f40839cf5cdf93b44a890871875d38b17b3e197a09df797c7"
+    },
+    {
+      "path": "net/sli010_client_adapter.gd",
+      "sha256": "bb1c6a49c96eed9ec0f98f6e85b65feb89c897b661c75fb7edaa9a9f943ee41e"
+    },
+    {
+      "path": "net/websocket_client_adapter.gd",
+      "sha256": "ce05a041d04a7a76a1961de70a66dd692187b4eb6de4324e43dbe44de58c38fe"
+    },
+    {
+      "path": "net/sli010_protocol.gd",
+      "sha256": "b59ba6fd0647c203f9509dc3b0241f7c3e320153ed3ecd2df14ddecb022cda37"
+    },
+    {
+      "path": "net/native_codec.gd",
+      "sha256": "18875e9ec53f5dc00d176ae33c4c0bf52e2856f34ff43778c78e62da2778d960"
+    }
+  ],
+  "reference_copy": "tests/native_transport/reference/native_peer_state.gd",
+  "timing": {
+    "command_duration_us": 32000,
+    "snapshot_publication_us": 78000,
+    "inherited_partial_snapshot_lifetime_us": 153847
+  },
+  "validation": {
+    "cpp_syntax_only": "passed",
+    "gdscript_runtime": "pending root registration and shared extension rebuild"
+  },
+  "websocket_lineage": "OVNativeV2WebSocketTransport is separate from source-compatible OVWebSocketTransport.",
+  "known_limits": [
+    "JSON action packets are not supported by OVLegacyProtocol allowed-type set; binary native-v2 action path remains available.",
+    "Product matching-lineage runtime integration remains pending root registration and rebuild."
+  ]
+}
