@@ -13,6 +13,13 @@ class OVLegacyProtocol : public RefCounted {
 protected:
     static void _bind_methods();
 public:
+    static constexpr int64_t VERSION = 1;
+    static constexpr int64_t MOTION_REVISION = 1;
+    static constexpr int64_t MAX_PACKET_BYTES = 16384;
+    /** Space an overlay-event window must leave free inside a MAX_PACKET_BYTES packet. */
+    static constexpr int64_t OVERLAY_PACKET_RESERVE_BYTES = 512;
+
+    static String motion_policy();
     static PackedByteArray encode_packet(const String &kind, const Dictionary &body);
     static int64_t encoded_size(const String &kind, const Dictionary &body);
     static Dictionary decode_packet(const PackedByteArray &bytes);

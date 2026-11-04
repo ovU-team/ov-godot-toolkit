@@ -1,4 +1,5 @@
 #include "ov_native_codec.hpp"
+#include "ov_legacy_protocol.hpp"
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/array.hpp>
@@ -12,7 +13,7 @@
 
 namespace godot {
 namespace {
-constexpr int64_t kHeader = 20, kMaxControl = 16384, kMaxHot = 352;
+constexpr int64_t kHeader = 20, kMaxControl = OVLegacyProtocol::MAX_PACKET_BYTES, kMaxHot = 352;
 constexpr int64_t kMaxSafe = 9007199254740991LL, kU32 = 4294967295LL;
 constexpr double kFloat32Max = 3.402823e38;
 struct Opcode { const char *name; uint8_t code; };

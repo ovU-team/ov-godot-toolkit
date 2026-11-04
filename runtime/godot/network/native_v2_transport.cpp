@@ -79,6 +79,7 @@ int64_t command_duration(int64_t index) {
 } // namespace
 
 void OVNativeV2Transport::_bind_methods() {
+    BIND_CONSTANT(NATIVE_CHANNELS);
     ClassDB::bind_method(D_METHOD("connect_pinned", "address", "port", "certificate_path"), &OVNativeV2Transport::connect_pinned);
     ClassDB::bind_method(D_METHOD("connect_pinned_certificate", "address", "port", "certificate", "server_name"), &OVNativeV2Transport::connect_pinned_certificate);
     ClassDB::bind_method(D_METHOD("reconnect_backend_session", "address", "port", "certificate_path", "credential"), &OVNativeV2Transport::reconnect_backend_session);

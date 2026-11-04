@@ -9,9 +9,9 @@
 
 namespace godot {
 namespace {
-constexpr int64_t kVersion = 1;
-constexpr int64_t kMotionRevision = 1;
-constexpr int64_t kMaxPacketBytes = 16384;
+constexpr int64_t kVersion = OVLegacyProtocol::VERSION;
+constexpr int64_t kMotionRevision = OVLegacyProtocol::MOTION_REVISION;
+constexpr int64_t kMaxPacketBytes = OVLegacyProtocol::MAX_PACKET_BYTES;
 
 bool allowed_type(const String &kind) {
     static const char *types[] = {"auth", "join", "world_ready", "input", "travel",
@@ -58,11 +58,18 @@ Dictionary protocol_error(const char *error) {
 } // namespace
 
 void OVLegacyProtocol::_bind_methods() {
+    BIND_CONSTANT(VERSION);
+    BIND_CONSTANT(MOTION_REVISION);
+    BIND_CONSTANT(MAX_PACKET_BYTES);
+    BIND_CONSTANT(OVERLAY_PACKET_RESERVE_BYTES);
+    ClassDB::bind_static_method("OVLegacyProtocol", D_METHOD("motion_policy"), &OVLegacyProtocol::motion_policy);
     ClassDB::bind_static_method("OVLegacyProtocol", D_METHOD("encode_packet", "kind", "body"), &OVLegacyProtocol::encode_packet);
     ClassDB::bind_static_method("OVLegacyProtocol", D_METHOD("encoded_size", "kind", "body"), &OVLegacyProtocol::encoded_size);
     ClassDB::bind_static_method("OVLegacyProtocol", D_METHOD("decode_packet", "bytes"), &OVLegacyProtocol::decode_packet);
     ClassDB::bind_static_method("OVLegacyProtocol", D_METHOD("motion_identity_error", "body", "session_epoch", "world_epoch"), &OVLegacyProtocol::motion_identity_error);
 }
+
+String OVLegacyProtocol::motion_policy() { return "onv.fixed-motion.v1"; }
 
 PackedByteArray OVLegacyProtocol::encode_packet(const String &kind, const Dictionary &body) {
     if (!allowed_type(kind)) return PackedByteArray();
