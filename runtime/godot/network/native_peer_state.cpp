@@ -2,7 +2,7 @@
 #include <godot_cpp/variant/quaternion.hpp>
 
 #include "ov_native_codec.hpp"
-#include "../motion/motion_adapters.hpp"
+#include "../motion/motion_state.hpp"
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/array.hpp>
