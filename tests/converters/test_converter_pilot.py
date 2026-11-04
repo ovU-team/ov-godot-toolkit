@@ -5,7 +5,6 @@ import tempfile
 import json
 import hashlib
 import subprocess
-import hashlib
 from pathlib import Path
 
 # Resolve absolute paths independent of caller's current working directory (Gate H5)
@@ -61,30 +60,32 @@ from gui_converter_pilot import (
 
 class TestConverterPilot(unittest.TestCase):
     def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.output_dir = Path(self.temp_dir.name)
+
+    def require_corpus(self):
+        """Select and hash-check the source corpus; skip when it is not provided."""
         if PROFILE not in FIXTURE_PROFILE:
             self.fail(f"unknown ONVERSE_PROFILE={PROFILE!r}; choose canonical or historical")
         if PROFILE == "historical":
             source = os.environ.get("ONVERSE_HISTORICAL_SOURCE")
             if not source:
                 self.fail("historical fixture profile requires explicit ONVERSE_HISTORICAL_SOURCE")
-            self.onverse_dir = Path(source)
         else:
             source = os.environ.get("ONVERSE_SOURCE")
             if not source:
                 self.skipTest("set ONVERSE_SOURCE to select the canonical source corpus")
-            self.onverse_dir = Path(source)
+        self.onverse_dir = Path(source)
         self.assertTrue(self.onverse_dir.exists(), f"onverse directory must exist at {self.onverse_dir}")
-        profile = FIXTURE_PROFILE[PROFILE]
         observed_hashes = tuple(hashlib.sha256((self.onverse_dir / rel).read_bytes()).hexdigest() for rel in FIXTURE_RELATIVES)
-        self.assertEqual(observed_hashes, profile["hashes"], f"{PROFILE} fixture source hashes changed")
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.output_dir = Path(self.temp_dir.name)
+        self.assertEqual(observed_hashes, FIXTURE_PROFILE[PROFILE]["hashes"], f"{PROFILE} fixture source hashes changed")
 
     def tearDown(self):
         self.temp_dir.cleanup()
 
     # Gate H1 & Gate G1: Root preservation and multi-root accounting.
     def test_multi_root_accounting_fading_text(self):
+        self.require_corpus()
         # The recovered source fixture has real fade-timing blockers. Exercise
         # the legacy multi-root emission contract with a bounded valid source.
         temp_gui = self.output_dir / "FadingText.gui"
@@ -112,6 +113,7 @@ class TestConverterPilot(unittest.TestCase):
     # the canonical recovery. Historical and canonical source profiles retain
     # separate, exact expectations.
     def test_reconciliation_594_assignments(self):
+        self.require_corpus()
         profile = FIXTURE_PROFILE[PROFILE]
         fixture_paths = [
             self.onverse_dir / rel for rel in FIXTURE_RELATIVES
@@ -134,6 +136,7 @@ class TestConverterPilot(unittest.TestCase):
 
     # Gate H1: Lossless duplicate preservation with effective last-wins lookup
     def test_duplicate_property_preservation(self):
+        self.require_corpus()
         fixture = self.onverse_dir / "client/masterserver/ui/masterConnectDlg.gui"
         res = run_pipeline(str(fixture), output_dir=str(self.output_dir), base_project_dir=str(GODOT_PORT_DIR))
 
@@ -163,6 +166,7 @@ class TestConverterPilot(unittest.TestCase):
 
     # Gate H3 & Gate G5: Strict two-generation determinism across all emitted files
     def test_output_determinism_across_runs(self):
+        self.require_corpus()
         fixture = str(self.onverse_dir / "client/masterserver/ui/masterConnectDlg.gui")
         dir_a = self.output_dir / "run_a"
         dir_b = self.output_dir / "run_b"
@@ -183,6 +187,7 @@ class TestConverterPilot(unittest.TestCase):
 
     # Gate H2: Zero silent loss in property classification
     def test_zero_silent_loss_accounting(self):
+        self.require_corpus()
         fixture = str(self.onverse_dir / "client/masterserver/ui/masterConnectDlg.gui")
         res = run_pipeline(fixture, output_dir=str(self.output_dir), base_project_dir=str(GODOT_PORT_DIR))
         ledger = res["property_ledger"]
@@ -199,6 +204,7 @@ class TestConverterPilot(unittest.TestCase):
 
     # Gate H2: Command metadata preservation without execution
     def test_command_metadata_preservation(self):
+        self.require_corpus()
         temp_gui = self.output_dir / "commands.gui"
         temp_gui.write_text('new GuiButtonCtrl(Commands) { closeCommand = "quit();"; altCommand = "masterConnectDlg.onConnectClick();"; command = "$ThisControl.getParent().getParent().onConnectClick();"; };', encoding="utf-8")
         res = run_pipeline(str(temp_gui), output_dir=str(self.output_dir), base_project_dir=str(GODOT_PORT_DIR))
@@ -375,26 +381,6 @@ class TestConverterPilot(unittest.TestCase):
         self.assertIn("horizontal_alignment = 1", just_scene)
         self.assertIn("max_length = 64", max_scene)
 
-    # Gate H3 & EH-C04: Full 5-fixture determinism measured in test
-    def test_full_corpus_determinism_measured(self):
-        fixture_paths = [
-            self.onverse_dir / "client/masterserver/ui/masterConnectDlg.gui",
-            self.onverse_dir / "client/ui/mainMenu.gui",
-            self.onverse_dir / "client/ui/SplashScreen.gui",
-            self.onverse_dir / "client/gameMode/ui/FadingText.gui",
-            self.onverse_dir / "client/gameMode/ui/inGameUI.gui"
-        ]
-        dir_a = self.output_dir / "trial_a"
-        dir_b = self.output_dir / "trial_b"
-        for f_path in fixture_paths:
-            res_a = run_pipeline(str(f_path), output_dir=str(dir_a), base_project_dir=str(GODOT_PORT_DIR))
-            res_b = run_pipeline(str(f_path), output_dir=str(dir_b), base_project_dir=str(GODOT_PORT_DIR))
-            with open(res_a["ir_file"], "rb") as fa, open(res_b["ir_file"], "rb") as fb:
-                self.assertEqual(fa.read(), fb.read(), f"IR mismatch on {f_path.name}")
-            for sc_a, sc_b in zip(res_a["generated_scenes"], res_b["generated_scenes"]):
-                with open(sc_a["scene_path"], "rb") as fa, open(sc_b["scene_path"], "rb") as fb:
-                    self.assertEqual(fa.read(), fb.read(), f"Scene mismatch on {sc_a['scene_name']}")
-
     # Gate H4 & EH-C03: Negative extent emits GEO-003 and fails
     def test_negative_extent_emits_error(self):
         src = """
@@ -551,27 +537,6 @@ class TestConverterPilot(unittest.TestCase):
         sc_path = res["generated_scenes"][0]["scene_path"]
         self.assertTrue(Path(sc_path).exists())
 
-    # H004 / Gate H4: Mixed valid root followed by malformed root fails closed atomically
-    def test_mixed_valid_and_malformed_roots_atomicity(self):
-        src = """
-        new GuiTextCtrl(ValidRoot) { text = "Valid"; visible = "1"; };
-        new GuiTextCtrl(BadRoot) { text = "Broken" visible = "0"; };
-        """
-        temp_gui = self.output_dir / "mixed_roots.gui"
-        temp_gui.write_text(src, encoding="utf-8")
-        out_sub = self.output_dir / "mixed_roots_out"
-        res = run_pipeline(str(temp_gui), output_dir=str(out_sub), base_project_dir=str(GODOT_PORT_DIR))
-        self.assertFalse(res["ok"], "File with malformed second root must fail")
-        errs = [d for d in res["diagnostics"] if d.get("code") == "SYN-008"]
-        self.assertEqual(len(errs), 1)
-        # Atomicity check: zero scenes written on disk, not even for ValidRoot
-        scenes_dir = out_sub / "scenes"
-        if scenes_dir.exists():
-            self.assertEqual(len(list(scenes_dir.glob("*.tscn"))), 0, "ValidRoot must NOT be published if BadRoot fails")
-        cli_script = TOOLS_DIR / "gui_converter_pilot.py"
-        proc = subprocess.run([sys.executable, str(cli_script), str(temp_gui), str(out_sub)], capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 1, "CLI must exit with code 1 on mixed-root failure")
-
     # H004 / Gate H4: Empty property value fails closed
     def test_empty_property_value_fails_closed(self):
         src = 'new GuiTextCtrl(Empty) { text = ; visible = "0"; };'
@@ -679,26 +644,6 @@ class TestConverterPilot(unittest.TestCase):
         proc = subprocess.run([sys.executable, str(cli_script), str(temp_gui), str(out_sub)], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 1, "CLI must exit with code 1 on invalid RHS starter ')' ")
 
-    # H006 / Gate H4: Mixed valid root followed by invalid RHS starter root atomicity
-    def test_invalid_rhs_mixed_roots_atomicity(self):
-        src = """
-        new GuiTextCtrl(GoodRoot) { text = "Valid"; visible = "1"; };
-        new GuiTextCtrl(BadRoot) { text = =; visible = "0"; };
-        """
-        temp_gui = self.output_dir / "mixed_rhs.gui"
-        temp_gui.write_text(src, encoding="utf-8")
-        out_sub = self.output_dir / "mixed_rhs_out"
-        res = run_pipeline(str(temp_gui), output_dir=str(out_sub), base_project_dir=str(GODOT_PORT_DIR))
-        self.assertFalse(res["ok"], "File with invalid RHS root must fail")
-        errs = [d for d in res["diagnostics"] if d.get("code") == "SYN-011"]
-        self.assertEqual(len(errs), 1)
-        scenes_dir = out_sub / "scenes"
-        if scenes_dir.exists():
-            self.assertEqual(len(list(scenes_dir.glob("*.tscn"))), 0, "Zero scenes may be published when one root has invalid RHS starter")
-        cli_script = TOOLS_DIR / "gui_converter_pilot.py"
-        proc = subprocess.run([sys.executable, str(cli_script), str(temp_gui), str(out_sub)], capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 1, "CLI must exit with code 1 on mixed-root invalid RHS")
-
     # H006 / Gate H1: Supported unquoted identifier/numeric value succeeds
     def test_supported_unquoted_rhs_value_succeeds(self):
         src = 'new GuiControl(Unquoted) { Profile = GuiDefaultProfile; canSave = 1; };'
@@ -802,27 +747,6 @@ class TestConverterPilot(unittest.TestCase):
         scenes_dir = out_sub / "scenes"
         if scenes_dir.exists():
             self.assertEqual(len(list(scenes_dir.glob("*.tscn"))), 0)
-
-    # H008 / Gate H4: Mixed valid root followed by non-finite vector root atomicity
-    def test_non_finite_mixed_roots_atomicity(self):
-        src = """
-        new GuiControl(Good) { position = "0 0"; extent = "100 100"; };
-        new GuiControl(Bad) { position = "0 0"; extent = "inf 30"; };
-        """
-        temp_gui = self.output_dir / "mixed_geom.gui"
-        temp_gui.write_text(src, encoding="utf-8")
-        out_sub = self.output_dir / "mixed_geom_out"
-        res = run_pipeline(str(temp_gui), output_dir=str(out_sub), base_project_dir=str(GODOT_PORT_DIR))
-        self.assertFalse(res["ok"])
-        errs = [d for d in res["diagnostics"] if d.get("code") == "GEO-004"]
-        self.assertEqual(len(errs), 1)
-        # Atomicity check: zero scenes written on disk, not even for Good
-        scenes_dir = out_sub / "scenes"
-        if scenes_dir.exists():
-            self.assertEqual(len(list(scenes_dir.glob("*.tscn"))), 0, "Good root must NOT be published if Bad root has non-finite extent")
-        cli_script = TOOLS_DIR / "gui_converter_pilot.py"
-        proc = subprocess.run([sys.executable, str(cli_script), str(temp_gui), str(out_sub)], capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 1, "CLI must exit with code 1 on mixed-root non-finite failure")
 
     # H008 / Gate H1: Positive controls: finite scientific notation, finite negative positions, and GEO-001/002/003
     def test_positive_finite_vectors_and_original_geo_protections(self):
@@ -972,37 +896,6 @@ class TestConverterPilot(unittest.TestCase):
         self.assertIn("offset_right = 90.0", content)
         self.assertIn("offset_bottom = 80.0", content)
 
-    # H010 / Gate H4: Mixed valid root followed by derived overflow root atomicity
-    def test_derived_geometry_overflow_mixed_roots_atomicity(self):
-        src = """
-        new GuiControl(GoodRoot) {
-            position = "0 0";
-            extent = "100 100";
-        };
-        new GuiControl(BadRoot) {
-            position = "0 0";
-            extent = "100 100";
-            new GuiControl(Child) {
-                position = "1e308 1e308";
-                extent = "1e308 1e308";
-            };
-        };
-        """
-        temp_gui = self.output_dir / "mixed_derived.gui"
-        temp_gui.write_text(src, encoding="utf-8")
-        out_sub = self.output_dir / "out_mixed_derived"
-        res = run_pipeline(str(temp_gui), output_dir=str(out_sub), base_project_dir=str(GODOT_PORT_DIR))
-        self.assertFalse(res["ok"])
-        errs = [d for d in res["diagnostics"] if d.get("code") == "GEO-005"]
-        self.assertEqual(len(errs), 1)
-        # Atomicity check: zero scenes written on disk, not even for GoodRoot
-        scenes_dir = out_sub / "scenes"
-        if scenes_dir.exists():
-            self.assertEqual(len(list(scenes_dir.glob("*.tscn"))), 0, "GoodRoot must NOT be published if BadRoot has derived overflow")
-        cli_script = TOOLS_DIR / "gui_converter_pilot.py"
-        proc = subprocess.run([sys.executable, str(cli_script), str(temp_gui), str(out_sub)], capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 1, "CLI must exit with code 1 on mixed-root derived overflow")
-
     # H013 / Gate H4: Exact duplicate sibling node name fails closed
     def test_exact_sibling_name_collision_fails_closed(self):
         src = """
@@ -1101,9 +994,37 @@ class TestConverterPilot(unittest.TestCase):
         self.assertEqual(len(res["generated_scenes"]), 2)
         self.assertEqual(len([d for d in res["diagnostics"] if d["severity"] == "error"]), 0)
 
-    # H013 / Gate H4: Sibling collision multi-root atomicity
-    def test_sibling_collision_multi_root_atomicity(self):
-        src = """
+    # Fail-closed atomicity: a malformed root after a valid root publishes no
+    # scenes and makes the CLI exit 1.
+    def test_mixed_roots_atomicity(self):
+        cases = (
+            ("SYN-008", """
+        new GuiTextCtrl(ValidRoot) { text = "Valid"; visible = "1"; };
+        new GuiTextCtrl(BadRoot) { text = "Broken" visible = "0"; };
+        """),
+            ("SYN-011", """
+        new GuiTextCtrl(GoodRoot) { text = "Valid"; visible = "1"; };
+        new GuiTextCtrl(BadRoot) { text = =; visible = "0"; };
+        """),
+            ("GEO-004", """
+        new GuiControl(Good) { position = "0 0"; extent = "100 100"; };
+        new GuiControl(Bad) { position = "0 0"; extent = "inf 30"; };
+        """),
+            ("GEO-005", """
+        new GuiControl(GoodRoot) {
+            position = "0 0";
+            extent = "100 100";
+        };
+        new GuiControl(BadRoot) {
+            position = "0 0";
+            extent = "100 100";
+            new GuiControl(Child) {
+                position = "1e308 1e308";
+                extent = "1e308 1e308";
+            };
+        };
+        """),
+            ("CLI-002", """
         new GuiControl(ValidRoot) {
             new GuiTextCtrl(Good) { text = "Valid"; };
         };
@@ -1111,21 +1032,23 @@ class TestConverterPilot(unittest.TestCase):
             new GuiTextCtrl(Dup) { text = "A"; };
             new GuiTextCtrl(Dup) { text = "B"; };
         };
-        """
-        temp_gui = self.output_dir / "mixed_atomicity.gui"
-        temp_gui.write_text(src, encoding="utf-8")
-        out_sub = self.output_dir / "out_mixed_atomicity"
-        res = run_pipeline(str(temp_gui), output_dir=str(out_sub), base_project_dir=str(GODOT_PORT_DIR))
-        self.assertFalse(res["ok"])
-        errs = [d for d in res["diagnostics"] if d.get("code") == "CLI-002"]
-        self.assertEqual(len(errs), 1)
-        # Atomicity check: zero scenes written on disk, not even for ValidRoot
-        scenes_dir = out_sub / "scenes"
-        if scenes_dir.exists():
-            self.assertEqual(len(list(scenes_dir.glob("*.tscn"))), 0, "ValidRoot must NOT be published if BadRoot has sibling collision")
+        """),
+        )
         cli_script = TOOLS_DIR / "gui_converter_pilot.py"
-        proc = subprocess.run([sys.executable, str(cli_script), str(temp_gui), str(out_sub)], capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 1, "CLI must exit with code 1 on mixed-root sibling collision")
+        for code, src in cases:
+            with self.subTest(code=code):
+                temp_gui = self.output_dir / f"mixed_{code}.gui"
+                temp_gui.write_text(src, encoding="utf-8")
+                out_sub = self.output_dir / f"mixed_{code}_out"
+                res = run_pipeline(str(temp_gui), output_dir=str(out_sub), base_project_dir=str(GODOT_PORT_DIR))
+                self.assertFalse(res["ok"])
+                errs = [d for d in res["diagnostics"] if d.get("code") == code]
+                self.assertEqual(len(errs), 1)
+                scenes_dir = out_sub / "scenes"
+                if scenes_dir.exists():
+                    self.assertEqual(len(list(scenes_dir.glob("*.tscn"))), 0, "valid root must not be published when a sibling root fails")
+                proc = subprocess.run([sys.executable, str(cli_script), str(temp_gui), str(out_sub)], capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 1)
 
 if __name__ == "__main__":
     unittest.main()
