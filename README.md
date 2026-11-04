@@ -66,19 +66,76 @@ Gitignored working directories (`generated/`, `ovNow/`, `onverse/`, `sources/`, 
 
 ### Prerequisites
 
-- **Godot Engine:** Godot 4.7.x (pinned in `tools/native/dependencies.json`)
-- **Python:** Python 3.10+ (for running converter tools and test suites)
+- **Godot Engine:** Godot 4.7.2 on `PATH` as `godot` (pinned in `tools/native/dependencies.json`).
+- **Python:** Python 3.10+ (converter tools and Python test suites).
+- **Native build only:** CMake 3.24+, a C++20 compiler (Clang or GCC), a
+  [godot-cpp](https://github.com/godotengine/godot-cpp) checkout at the commit
+  pinned in `tools/native/dependencies.json`, and an `extension_api.json`
+  dumped by the pinned Godot. No sibling repositories are needed.
 
 ### Running Unit & Pipeline Tests
 
-Python pipeline tests:
+Python pipeline tests (no build needed):
 ```bash
 python3 -m unittest discover -s tests -t . -p "test_*.py"
 ```
 
 Tests that need recovered or converted content skip with a reason unless the matching environment variable (for example `ONVERSE_SOURCE_ROOT`, `ONVERSE_SOURCE`, `SLI005_FIXTURES`, `SLI008_FIXTURES`, `OV_GENERATED_ROOT`) is set. Tests that exercise DTS conversion also need dtslib (see License).
 
-Native build and consumer tests: see `CMakeLists.txt` and `tools/native/`.
+### Native build and tests
+
+Produce the API dump and compare its SHA-256 with `extension_api_sha256` in
+`tools/native/dependencies.json`:
+```bash
+godot --headless --dump-extension-api   # writes extension_api.json in the current directory
+shasum -a 256 extension_api.json
+```
+
+Build the GDExtension (the build never fetches godot-cpp; the paths are required):
+```bash
+cmake -S . -B build -DOV_GODOT_CPP_DIR=<godot-cpp checkout> -DOV_EXTENSION_API=<extension_api.json>
+cmake --build build -j
+```
+The library is written to `build/addon/bin/libov_toolkit.<ext>`.
+
+Package it (the library must be copied or renamed to the platform file name,
+for example `libov_toolkit.macos.arm64.dylib`; platforms are listed in
+`tools/native/package_runtime.py`):
+```bash
+python3 tools/native/package_runtime.py build --output <new dir> --version "$(cat VERSION)" \
+  --source-identity sha256:<64 hex> --source-commit <full commit> \
+  --dependency-lock tools/native/dependencies.json \
+  --library macos.arm64=<renamed library> --resources runtime/resources
+python3 tools/native/package_runtime.py verify <new dir>/addons/ov_toolkit
+```
+Library bytes depend on the compiler and build settings, so a rebuilt package
+generally has a different manifest SHA-256 than the one consumers pin.
+Consumers (and `tools/native/verify_consumers.py`, which also needs absolute
+`--addon`, `--examples-root` and `--godot` paths) accept only their pinned
+manifest hash and source identity.
+
+Engine-independent C++ checks build without Godot:
+```bash
+c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/runtime_test.cpp -o runtime_test && ./runtime_test
+c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/ordered_workers_test.cpp -o ordered_workers_test && ./ordered_workers_test
+```
+
+Godot-side native tests (`tests/native*/test_*.gd`) run headless in a project
+that has the packaged `addons/ov_toolkit` and a `project.godot`, for example
+the repository root with the package copied in:
+```bash
+godot --headless --import
+godot --headless --script res://tests/native/test_core_binding.gd
+```
+`tests/native_rendering/test_terrain_runtime.gd` and
+`tests/native_transport/test_websocket_endpoint.gd` must instead run through
+`tools/native/run_fixture.py`, which supplies an isolated fixture directory
+(the WebSocket test also needs `OV_WEBSOCKET_PORT` set to a free unprivileged
+loopback port):
+```bash
+OV_WEBSOCKET_PORT=45871 python3 tools/native/run_fixture.py --project "$PWD" \
+  --script res://tests/native_transport/test_websocket_endpoint.gd --log <log file>
+```
 
 ---
 
