@@ -23,7 +23,8 @@ inline constexpr std::int64_t native_channels = 3;
 /// Client input send period and the duration one input command covers.
 inline constexpr std::int64_t input_interval_us = 32000;
 
-/// Player contact half-extents shared by the core and the Godot binding.
+/// Player contact box: full width (x), height (y) and depth (z) in metres; two boxes
+/// overlap when their centres are closer than these sizes on every axis.
 inline constexpr double player_contact_size_x = 0.42;
 inline constexpr double player_contact_size_y = 1.8;
 inline constexpr double player_contact_size_z = 0.42;
