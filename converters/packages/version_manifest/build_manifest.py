@@ -403,20 +403,6 @@ def collect_converter_records(generated_root: Path) -> list[dict[str, Any]]:
         for key in ("gui_sources", "area_gui_sources"):
             for row in doc.get(key, []):
                 add("SLI-002", p, row.get("file"), row.get("source_sha256"))
-    # SLI-001 GUI converter pins its canonical fixture hashes in its test.
-    test = g.parent / "tests" / "test_converter_pilot.py"
-    if test.is_file():
-        import ast
-        relatives = hashes = None
-        for node in ast.parse(test.read_text(encoding="utf-8")).body:
-            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
-                if node.targets[0].id == "FIXTURE_RELATIVES":
-                    relatives = ast.literal_eval(node.value)
-                elif node.targets[0].id == "FIXTURE_PROFILE":
-                    hashes = ast.literal_eval(node.value).get("canonical", {}).get("hashes")
-        if relatives and hashes and len(relatives) == len(hashes):
-            for rel, digest in zip(relatives, hashes):
-                out.append({"slice": "SLI-001", "artifact": "../tests/test_converter_pilot.py", "reference": "onverse/" + rel, "sha256": digest})
     return out
 
 
