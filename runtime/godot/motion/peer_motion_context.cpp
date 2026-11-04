@@ -47,11 +47,18 @@ Dictionary OVPeerMotionContext::snapshot() const {
     }
     Dictionary result; result["positions"] = positions.duplicate(); result["ids"] = ids.duplicate(); result["states"] = values; result["seconds"] = seconds; result["state_tick"] = state_tick; return result;
 }
-void OVPeerMotionContext::restore(const Dictionary &checkpoint) {
+Dictionary OVPeerMotionContext::restore(const Dictionary &checkpoint) {
+    Array restored_states; Array saved = checkpoint.get("states", Array());
+    for (int i = 0; i < saved.size(); ++i) {
+        Ref<OVMotionState> state; state.instantiate();
+        Dictionary result = state->restore(saved[i]);
+        if (!bool(result.get("ok", false))) return result;
+        restored_states.push_back(state);
+    }
     positions = checkpoint.get("positions", Array()).operator Array().duplicate(); ids = checkpoint.get("ids", Array()).operator Array().duplicate();
-    states.clear(); Array saved = checkpoint.get("states", Array());
-    for (int i = 0; i < saved.size(); ++i) { Ref<OVMotionState> state; state.instantiate(); state->restore(saved[i]); states.push_back(state); }
+    states = restored_states;
     seconds = checkpoint.get("seconds", 0.0); state_tick = checkpoint.get("state_tick", int64_t(-1));
+    Dictionary ok; ok["ok"] = true; return ok;
 }
 
 } // namespace godot

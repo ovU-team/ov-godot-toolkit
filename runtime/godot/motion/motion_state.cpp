@@ -58,15 +58,25 @@ Dictionary OVMotionState::snapshot() const {
     values["position"] = position; values["velocity"] = velocity;
     values["vertical_velocity"] = vertical_velocity; values["grounded"] = grounded;
     values["static_grounded"] = static_grounded; values["player_grounded"] = player_grounded;
-    values["ceiling"] = ceiling;
+    values["ceiling"] = ceiling; values["contact_time"] = contact_time;
+    values["support_session_id"] = support_session_id;
     return values;
 }
-void OVMotionState::restore(const Dictionary &v) {
-    position = v.get("position", Vector3()); velocity = v.get("velocity", Vector3());
-    vertical_velocity = v.get("vertical_velocity", 0.0); grounded = v.get("grounded", false);
-    static_grounded = v.get("static_grounded", false); player_grounded = v.get("player_grounded", false);
-    ceiling = v.get("ceiling", false); contact_time = v.get("contact_time", 0.0);
-    support_session_id = v.get("support_session_id", String());
+Dictionary OVMotionState::restore(const Dictionary &v) {
+    for (const char *field : {"position", "velocity", "vertical_velocity", "grounded", "static_grounded",
+                              "player_grounded", "ceiling", "contact_time", "support_session_id"}) {
+        if (!v.has(field)) {
+            Dictionary error = motion_error("motion_snapshot_field_missing");
+            error["field"] = String(field);
+            return error;
+        }
+    }
+    position = v["position"]; velocity = v["velocity"];
+    vertical_velocity = v["vertical_velocity"]; grounded = v["grounded"];
+    static_grounded = v["static_grounded"]; player_grounded = v["player_grounded"];
+    ceiling = v["ceiling"]; contact_time = v["contact_time"];
+    support_session_id = v["support_session_id"];
+    Dictionary ok; ok["ok"] = true; return ok;
 }
 
 void OVAuthoritativeCheckpoint::_bind_methods() {

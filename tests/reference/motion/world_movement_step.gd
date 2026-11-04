@@ -133,6 +133,8 @@ static func advance(states: Dictionary, commands: Dictionary, queries: Dictionar
 			var velocity: Vector3 = cache[id]
 			velocity.y = 0.0
 			cache[id] = velocity
+		next.contact_time = (states[id] as MovementState).contact_time
+		next.support_session_id = support if next.player_grounded else ""
 		next_states[id] = next
 		support_ids[id] = support if next.player_grounded else ""
 	return {"ok": true, "states": next_states, "prepared": cache, "support_ids": support_ids, "launched": launched, "events": solved["events"], "impact_velocities": requests}

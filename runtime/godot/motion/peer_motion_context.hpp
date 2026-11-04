@@ -24,7 +24,8 @@ public:
     void commit(const Array &new_positions, const Array &new_states, double duration);
     void clear();
     Dictionary snapshot() const;
-    void restore(const Dictionary &checkpoint);
+    /** Returns {"ok": true} or the first rejected state's error; a rejected checkpoint leaves the context unchanged. */
+    Dictionary restore(const Dictionary &checkpoint);
     void set_positions(const Array &value) { positions = value; }
     void set_ids(const Array &value) { ids = value; }
     void set_states(const Array &value) { states = value; }

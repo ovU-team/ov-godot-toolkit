@@ -78,7 +78,7 @@ func _run() -> void:
 	_check(committed.get("ok", false) and committed.get("applied", false), "baseline_snapshot_committed")
 	_check(not model.call("accepts_identity", stale_epoch), "committed_session_epoch_change_rejected")
 
-	var state_values: Dictionary = {"position": Vector3(1, 2, 3), "velocity": Vector3(4, 5, 6), "vertical_velocity": -2.0, "grounded": true, "static_grounded": false, "player_grounded": true, "ceiling": false}
+	var state_values: Dictionary = {"position": Vector3(1, 2, 3), "velocity": Vector3(4, 5, 6), "vertical_velocity": -2.0, "grounded": true, "static_grounded": false, "player_grounded": true, "ceiling": false, "contact_time": 0.25, "support_session_id": "support-a"}
 	native_state.call("restore", state_values)
 	_check(native_state.call("snapshot") == state_values, "motion_state_round_trip_exact")
 	var peer_positions: Array[Vector3] = [Vector3(1, 0, 0)]

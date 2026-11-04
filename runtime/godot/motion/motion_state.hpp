@@ -42,7 +42,8 @@ public:
     String get_support_session_id() const { return support_session_id; }
     void set_support_session_id(const String &value) { support_session_id = value; }
     Dictionary snapshot() const;
-    void restore(const Dictionary &values);
+    /** Returns {"ok": true}, or motion_snapshot_field_missing with the field name; a rejected snapshot leaves the state unchanged. */
+    Dictionary restore(const Dictionary &values);
 };
 
 /** Validates wire identity and values before producing a native checkpoint. */
