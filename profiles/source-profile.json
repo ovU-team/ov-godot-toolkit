@@ -1,0 +1,89 @@
+{
+  "schema": "tgo.ui-source-profile/v1",
+  "id": "onverse-recovered-26rect",
+  "profile_files": [
+    "client/ui/defaultProfiles.cs",
+    "client/gameMode/ui/profiles.cs",
+    "client/locationsystem/ui/directory/directoryGUI.cs"
+  ],
+  "window": {
+    "rectangle_count": 26,
+    "active_title": [
+      15,
+      16,
+      17
+    ],
+    "inactive_title": [
+      18,
+      19,
+      20
+    ],
+    "borders": [
+      21,
+      22,
+      23,
+      24,
+      25
+    ],
+    "glyph_states": [
+      "normal",
+      "hover",
+      "pressed"
+    ]
+  },
+  "slider": {
+    "profile_names": [
+      "GuiSliderProfile"
+    ],
+    "rectangle_count": 5
+  },
+  "scroll": {
+    "rectangle_count": 39,
+    "vertical": [
+      0,
+      3,
+      15,
+      6,
+      9,
+      12
+    ],
+    "horizontal": [
+      18,
+      21,
+      33,
+      24,
+      27,
+      30
+    ],
+    "states": [
+      "normal",
+      "highlight",
+      "disabled"
+    ]
+  },
+  "binary_evidence": {
+    "sha256": "c632e467385130f1ad0bb91f7d973619f6eb0bb0a4056a8f7253c2fe18d3f92f",
+    "construct_bitmap_array": "0x530280..0x530539",
+    "window_render": "0x53d0a0..0x53d8af"
+  },
+  "input_bindings": [
+    {
+      "path": "client/ui/defaultProfiles.cs",
+      "sha256": "3b4ba06bc42bf0cd553e6cc97cf53d2475606201ac70998105181114ac082c34",
+      "status": "verified_file_hash"
+    },
+    {
+      "path": "client/gameMode/ui/profiles.cs",
+      "sha256": "f66ebb5a5808a9e39ae3846223da15d67edc5172d44cf9267303e31e89671b62",
+      "status": "verified_file_hash"
+    },
+    {
+      "path": "client/locationsystem/ui/directory/directoryGUI.cs",
+      "sha256": "be4a901a34819c000ef1030ced5cc948ed2097d8fbaf84ddf25b7e35474f9388",
+      "status": "verified_file_hash"
+    }
+  ],
+  "verification_status": "source_file_hashes_verified_for_selected_corpus",
+  "note": "The three exact source-profile paths and hashes were checked in the selected Onverse source corpus. Native runtime comparison remains unverified; the binary evidence hash above is inherited source metadata.",
+  "input_root": "ONVERSE_SOURCE_ROOT (explicit conversion input)"
+}
