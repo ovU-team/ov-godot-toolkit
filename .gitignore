@@ -1,0 +1,48 @@
+# OS and editor
+.DS_Store
+**/.DS_Store
+._*
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*~
+*.bak
+
+# Godot
+.godot/
+*.import
+*.translation
+*.pck
+*.wasm
+
+# Native build output (CMake writes addon/bin under the build directory)
+build/
+addon/bin/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Fetched dependencies (see converters/dependencies.json and THIRD_PARTY.md)
+/third_party/
+
+# Converter output, recovered corpora and evidence (never part of this repository)
+generated/
+ovNow/
+onverse/
+sources/
+evidence/
+.qa/
+.webp-qa/
+
+# Large or ephemeral artifacts
+*.mp4
+*.jxl
+*.log
+.ownership
