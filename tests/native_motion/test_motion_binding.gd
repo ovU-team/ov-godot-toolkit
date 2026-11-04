@@ -1,0 +1,204 @@
+extends SceneTree
+
+const SourceCheckpoint = preload("res://tests/reference/motion/authoritative_checkpoint.gd")
+const SourceState = preload("res://tests/reference/motion/movement_state.gd")
+const SourceStep = preload("res://tests/reference/motion/movement_step.gd")
+const SourceWorld = preload("res://tests/reference/motion/world_movement_step.gd")
+
+class ReplayBody extends Node3D:
+	var checkpoint: Dictionary = {}
+	var static_query: Callable
+
+	func capture_motion_checkpoint() -> Dictionary:
+		return checkpoint.duplicate(true)
+
+	func restore_motion_checkpoint(value: Dictionary) -> Dictionary:
+		if value.get("collision_revision") != "fixture":
+			return {"ok": false, "error": "motion_collision_revision_mismatch"}
+		checkpoint = value.duplicate(true)
+		global_position = checkpoint.get("position", Vector3.ZERO)
+		return {"ok": true}
+
+	func replay_motion(_command: Dictionary) -> Dictionary:
+		return {"ok": true}
+
+var checks: int = 0
+var failures: int = 0
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _run() -> void:
+	var native_checkpoint: RefCounted = ClassDB.instantiate("OVAuthoritativeCheckpoint") as RefCounted
+	var native_state: RefCounted = ClassDB.instantiate("OVMotionState") as RefCounted
+	var native_peer: RefCounted = ClassDB.instantiate("OVPeerMotionContext") as RefCounted
+	var native_replay: RefCounted = ClassDB.instantiate("OVPredictionReplay") as RefCounted
+	_check(native_checkpoint != null and native_state != null and native_peer != null and native_replay != null, "native_motion_classes_registered")
+	if native_checkpoint == null or native_state == null or native_peer == null or native_replay == null:
+		_finish()
+		return
+
+	var template: Dictionary = {"configuration": [4.0], "position": Vector3.ZERO, "contact_time": 0.25, "jump_requested": true}
+	var snapshot: Dictionary = _wire(4, "epoch-a", 1, {"sequence": 2, "step_index": 0, "seconds": 0.01, "complete": false})
+	var source: Dictionary = SourceCheckpoint.parse(snapshot, snapshot["players"][0], template)
+	var native: Dictionary = native_checkpoint.call("parse", snapshot, snapshot["players"][0], template)
+	_check(native == source, "checkpoint_parse_exact_source_differential")
+	var json_snapshot: Dictionary = JSON.parse_string(JSON.stringify(snapshot))
+	var json_parsed: Dictionary = native_checkpoint.call("parse", json_snapshot, json_snapshot["players"][0], template)
+	_check(json_parsed.get("ok", false), "checkpoint_accepts_exact_json_revision")
+	json_snapshot["motion_revision"] = true
+	_check(native_checkpoint.call("snapshot_identity_error", json_snapshot) == "motion_upgrade_required", "checkpoint_rejects_boolean_revision")
+	_check(template["position"] == Vector3.ZERO and template["jump_requested"], "checkpoint_template_untouched")
+
+	var invalid_rotation: Dictionary = _wire(5, "epoch-a", 2, _complete(2))
+	invalid_rotation["players"][0]["rotation"] = [0.0, 0.0, 0.0, 0.0]
+	var source_rotation_error: Dictionary = SourceCheckpoint.parse(invalid_rotation, invalid_rotation["players"][0], template)
+	var native_rotation_error: Dictionary = native_checkpoint.call("parse", invalid_rotation, invalid_rotation["players"][0], template)
+	_check(native_rotation_error == source_rotation_error and native_rotation_error["error"] == "authoritative_rotation_invalid", "invalid_rotation_exact_source_differential")
+
+	var stale_epoch: Dictionary = snapshot.duplicate(true)
+	stale_epoch["session_epoch"] = "epoch-b"
+	var body: ReplayBody = ReplayBody.new()
+	root.add_child(body)
+	body.checkpoint = template.duplicate(true)
+	body.checkpoint["collision_revision"] = "fixture"
+	body.static_query = Callable(self, "_floor")
+	var model: Object = native_replay
+	var accepted: Dictionary = model.call("validate_snapshot", snapshot, snapshot["players"][0], body)
+	model.call("record", {"seconds": 0.02, "jump": false}, template)
+	model.call("mark_sent", 2)
+	var before: Dictionary = body.checkpoint
+	var bad_cursor_wire: Dictionary = _wire(5, "epoch-a", 2, {"sequence": 2, "step_index": 15, "seconds": 0.0, "complete": false})
+	var bad_cursor: Dictionary = model.call("validate_snapshot", bad_cursor_wire, bad_cursor_wire["players"][0], body)
+	_check(accepted["ok"] and accepted["applied"], "new_snapshot_cursor_admitted")
+	_check(not bad_cursor["ok"] and bad_cursor["error"] == "input_cursor_out_of_range", "partial_cursor_range_rejected")
+	_check(body.checkpoint == before and model.get("last_state_tick") == -1, "rejected_snapshot_does_not_mutate_body_or_history")
+	_check(model.call("accepts_identity", stale_epoch), "validation_without_commit_does_not_bind_identity")
+	var committed: Dictionary = model.call("apply_snapshot", snapshot, snapshot["players"][0], body)
+	_check(committed.get("ok", false) and committed.get("applied", false), "baseline_snapshot_committed")
+	_check(not model.call("accepts_identity", stale_epoch), "committed_session_epoch_change_rejected")
+
+	var state_values: Dictionary = {"position": Vector3(1, 2, 3), "velocity": Vector3(4, 5, 6), "vertical_velocity": -2.0, "grounded": true, "static_grounded": false, "player_grounded": true, "ceiling": false}
+	native_state.call("restore", state_values)
+	_check(native_state.call("snapshot") == state_values, "motion_state_round_trip_exact")
+	var peer_positions: Array[Vector3] = [Vector3(1, 0, 0)]
+	var peer_ids: Array[String] = ["peer-a"]
+	var peer_states: Array = [native_state]
+	native_peer.call("replace", peer_positions, peer_ids, peer_states, 7)
+	_check(native_peer.call("remaining") == 0.2, "peer_horizon_starts_at_full_budget")
+	native_peer.call("commit", peer_positions, peer_states, 0.125)
+	_check(native_peer.call("remaining") == 0.2 - 0.125, "peer_horizon_consumes_command_duration")
+	native_peer.call("replace", [], [], [], 6)
+	_check(native_peer.call("get_state_tick") == 7, "stale_peer_epoch_tick_is_ignored")
+	var peer_copy: Dictionary = native_peer.call("snapshot")
+	var restored_peer: RefCounted = ClassDB.instantiate("OVPeerMotionContext") as RefCounted
+	restored_peer.call("restore", peer_copy)
+	_check(restored_peer.call("snapshot") == peer_copy, "peer_context_checkpoint_round_trip")
+
+	var presentation: RefCounted = ClassDB.instantiate("OVSupportPresentation") as RefCounted
+	var motion: Dictionary = {"samples": [{"time": 1.0, "position": Vector3.ZERO, "rotation": Quaternion.IDENTITY, "velocity": Vector3(2, 0, 0)}, {"time": 2.0, "position": Vector3(2, 0, 0), "rotation": Quaternion.IDENTITY, "velocity": Vector3(2, 0, 0)}]}
+	var sampled: Dictionary = presentation.call("sample", motion, 1.5, 0.0, Vector3.ZERO)
+	_check(sampled["position"] == Vector3(1, 0, 0) and sampled["velocity"] == Vector3(2, 0, 0), "support_presentation_interpolation")
+
+	var world: RefCounted = ClassDB.instantiate("OVWorldMovementStep") as RefCounted
+	var unsupported: Dictionary = world.call("advance", {}, {}, {}, 0.032, {})
+	_check(unsupported.get("ok", false), "empty_world_step_completes")
+	_test_world_steps(world)
+	_test_single_mover()
+	body.free()
+	_finish()
+
+func _wire(tick: int, session: String, resolved: int, cursor: Dictionary) -> Dictionary:
+	return {"state_tick": tick, "motion_revision": 1, "session_epoch": session, "world_epoch": 1, "world_id": "Hub2012", "collision_revision": "fixture", "players": [{"position": [1.0, 2.0, 3.0], "velocity": [4.0, 5.0, 6.0], "rotation": [0.0, 0.0, 0.0, 1.0], "vertical_velocity": -2.0, "grounded": true, "sequence": resolved, "contact_state": {"static_grounded": false, "player_grounded": true, "ceiling": false, "support_session_id": "peer-a"}, "input_cursor": cursor}]}
+
+func _complete(sequence: int) -> Dictionary:
+	return {"sequence": sequence, "step_index": 0, "seconds": 0.0, "complete": true}
+
+func _floor(origin: Vector3, motion: Vector3, _grounded: bool) -> Dictionary:
+	return {"ok": true, "position": origin + motion, "grounded": false}
+
+func _ground(origin: Vector3, motion: Vector3, _grounded: bool) -> Dictionary:
+	var target: Vector3 = origin + motion
+	var grounded: bool = target.y <= 0.0
+	if grounded:
+		target.y = 0.0
+	return {"ok": true, "position": target, "grounded": grounded}
+
+func _test_world_steps(world: Object) -> void:
+	for positions: Array in [[Vector3.ZERO], [Vector3(0, 2, 0)], [Vector3.ZERO, Vector3(1, 0, 0)], [Vector3.ZERO, Vector3(0, 1.8, 0)]]:
+		for jump: bool in [false, true]:
+			var original: Dictionary = {}
+			var native: Dictionary = {}
+			var commands: Dictionary = {}
+			var queries: Dictionary = {}
+			for index: int in positions.size():
+				var id: String = "actor-%d" % index
+				var state = SourceState.new()
+				state.position = positions[index]
+				state.grounded = state.position.y == 0.0
+				state.static_grounded = state.grounded
+				original[id] = state
+				var native_state = ClassDB.instantiate("OVMotionState")
+				native_state.restore(state.snapshot())
+				native[id] = native_state
+				commands[id] = {"interval_start": true, "interval_seconds": 0.032, "intent": Vector3(4, 0, 0), "jump": jump}
+				queries[id] = Callable(self, "_ground")
+			var expected: Dictionary = SourceWorld.advance(original, commands, queries, 0.032, {})
+			var actual: Dictionary = world.call("advance", native, commands, queries, 0.032, {})
+			_check(actual.get("ok", false) == expected.get("ok", false), "world_step_status_matches")
+			if not expected.get("ok", false) or not actual.get("ok", false):
+				_check(actual == expected, "world_step_error_matches")
+				continue
+			for id: String in original:
+				_check(actual.states[id].snapshot() == expected.states[id].snapshot(), "world_step_state_exact_" + id)
+				_check(original[id].snapshot() == native[id].snapshot(), "world_step_inputs_untouched_" + id)
+			for key: String in ["prepared", "support_ids", "launched", "events", "impact_velocities"]:
+				_check(actual.get(key) == expected.get(key), "world_step_result_exact_" + key)
+
+func _test_single_mover() -> void:
+	for horizon: float in [0.0, 0.013, 0.032, INF]:
+		for contextual: bool in [false, true]:
+			for jump: bool in [false, true]:
+				var state: RefCounted = SourceState.new()
+				state.grounded = true
+				state.static_grounded = true
+				var native_state: RefCounted = ClassDB.instantiate("OVMotionState")
+				native_state.restore(state.snapshot())
+				var peer: RefCounted = SourceState.new()
+				peer.position = Vector3(0.9, 0, 0)
+				peer.velocity = Vector3(2, 0, 0)
+				var native_peer: RefCounted = ClassDB.instantiate("OVMotionState")
+				native_peer.restore(peer.snapshot())
+				var context: Array[SourceState] = []
+				var native_context: Array = []
+				if contextual:
+					context.append(peer)
+					native_context.append(native_peer)
+				var others: Array[Vector3] = [peer.position]
+				var source_step: RefCounted = SourceStep.new()
+				var native_step: RefCounted = ClassDB.instantiate("OVMovementStep")
+				var expected: Dictionary = source_step.advance(state, Vector3(4, 0, 0), jump, 0.032, others, Callable(self, "_ground"), context, horizon)
+				var actual: Dictionary = native_step.advance(native_state, Vector3(4, 0, 0), jump, 0.032, others, Callable(self, "_ground"), native_context, horizon)
+				_check(actual.get("ok") == expected.get("ok"), "single_mover_status_exact")
+				if actual.get("ok", false) and expected.get("ok", false):
+					_check(actual.state.snapshot() == expected.state.snapshot(), "single_mover_state_exact")
+					for key: String in ["jumped", "impact_velocity", "seconds", "intent_velocity", "was_grounded"]:
+						_check(actual[key] == expected[key], "single_mover_result_exact_" + key)
+					_check(Array(actual.peer_positions) == Array(expected.peer_positions), "single_mover_peer_positions_exact")
+					_check(actual.peer_states[0].snapshot() == expected.peer_states[0].snapshot(), "single_mover_peer_states_exact")
+				else:
+					_check(actual == expected, "single_mover_failure_exact")
+				_check(state.snapshot() == native_state.snapshot(), "single_mover_input_unchanged")
+				_check(peer.snapshot() == native_peer.snapshot(), "single_mover_peer_input_unchanged")
+
+func _check(condition: bool, label: String) -> void:
+	checks += 1
+	if not condition:
+		failures += 1
+		push_error("NATIVE_MOTION_ASSERTION_FAILED " + label)
+
+func _finish() -> void:
+	print(JSON.stringify({"scope": "native_motion_checkpoint_prediction", "checks": checks, "failures": failures, "ok": failures == 0}))
+	if failures == 0:
+		print("NATIVE_MOTION_BINDING_OK")
+	quit(0 if failures == 0 else 1)
