@@ -34,7 +34,7 @@ func _fixture_path(label: String) -> String:
 
 func _run() -> void:
     var reference_lifecycle = load("res://tests/native_content/reference_loading_lifecycle.gd")
-    var reference_terrain = load("res://tests/native_content/reference_source_terrain_samples.gd")
+    var reference_terrain = load("res://tests/native_static/reference/source_terrain_samples.gd")
     var reference_stream = load("res://tests/native_content/reference_sli009_stream_runtime.gd")
     if reference_lifecycle == null or reference_terrain == null or reference_stream == null:
         push_error("native content differential references failed to load")
@@ -134,7 +134,7 @@ func _compare_terrain_samples() -> void:
     var dimensions := Vector2i(3, 3)
     var origin := Vector2(-1.0, -1.0)
     var spacing := 2.0
-    var reference = load("res://tests/native_content/reference_source_terrain_samples.gd").new(heights, dimensions, origin, spacing)
+    var reference = load("res://tests/native_static/reference/source_terrain_samples.gd").new(heights, dimensions, origin, spacing)
     var native: Object = ClassDB.instantiate("OVSourceTerrainSamples")
     _expect(native.bind(heights, dimensions, origin, spacing), "native terrain frame rejected valid input")
     for point: Vector2 in [Vector2(-1.0, 1.0), Vector2(0.0, 0.0), Vector2(1.0, -1.0), Vector2(2.0, 0.0), Vector2(NAN, 0.0)]:
