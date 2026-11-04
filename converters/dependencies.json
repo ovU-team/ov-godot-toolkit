@@ -1,0 +1,10 @@
+{
+  "schema": "ov.converter-dependencies/v1",
+  "dtslib": {
+    "repository": "https://github.com/henrikhasell/io_scene_dts.git",
+    "commit": "5add0eb60d8ed16b80dcbff32f746701a47ce787",
+    "subdirectory": "dtslib",
+    "license": "GPL-3.0",
+    "checkout": "third_party/io_scene_dts"
+  }
+}

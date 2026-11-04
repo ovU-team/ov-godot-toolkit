@@ -1,0 +1,30 @@
+Dif (HiGuyMB/dif) attribution
+=============================
+
+converters/interiors/dif/reader.py is a Python port of the InteriorResource (.dif) read path
+from Dif by HiGuy Smith (HiGuyMB), https://github.com/HiGuyMB/dif, licensed
+under the BSD 3-Clause license reproduced in LICENSE in this directory.
+
+Reference revision: master at commit 818a7d95cb2153d80e16cbdd7463385707da8b9a
+("Support custom interiors with transparent surface flags"). Files consulted:
+src/dif/objects/interior.cpp, src/dif/objects/dif.cpp, src/dif/base/io.cpp,
+include/dif/base/io.h, include/dif/base/types.h, include/dif/objects/*.h, and
+the trigger, interiorPathFollower, forceField, aiSpecialNode, vehicleCollision
+and gameEntity readers. No C++ source is vendored.
+
+How this reference was chosen: the Blender importers SimplyEpic5/io_dif (a fork
+of RandomityGuy/io_dif) and its reader library hxDIF point back to this Dif
+library. Those projects carry no license, so none of their code was copied or
+ported; only HiGuyMB/dif was used.
+
+Where the port departs from the reference, the Onverse client binary
+(onverse.bin) is the authority:
+- Only the TGE interior layout (version <= 14 bound at 0x8526444, read by
+  Interior::read at 0x82f4c50) is accepted; the TGEA/MBG fallback heuristics are
+  not ported.
+- Vehicle collision is read only when its flag equals 1 (0x8305536); game
+  entities only when their flag equals 2 (0x8305562), followed by one extra
+  U32 (0x83056d6).
+- The surface-flag 0x20 extra bytes added in 818a7d95 are not read: no
+  shipped Onverse surface carries that flag (observed flags: 0, 4, 16, 20).
+- Embedded PNGs are skipped by walking big-endian PNG chunk lengths.
