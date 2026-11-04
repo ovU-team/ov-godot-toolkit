@@ -6,8 +6,8 @@ func _initialize() -> void:
 func _run() -> void:
 	const AVATAR_SCENE := "res://generated/sli010/avatar/avatar.tscn"
 	if not ResourceLoader.exists(AVATAR_SCENE):
-		print("SKIP: converted avatar scene %s is not present; run the SLI-010 avatar converter into this project first" % AVATAR_SCENE)
-		quit(0)
+		push_error("converted avatar scene %s is not present; run the SLI-010 avatar converter into this project first" % AVATAR_SCENE)
+		quit(1)
 		return
 	var packed: PackedScene = load(AVATAR_SCENE) as PackedScene
 	var avatar: Node3D = packed.instantiate() as Node3D
