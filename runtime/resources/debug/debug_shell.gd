@@ -101,6 +101,8 @@ var _tabs: Dictionary = {}
 var _value_widths: Dictionary = {}
 var _fits: bool = true
 var _ui_scale: float = 1.0
+## Host canvas stretch the panel layer cancels, so panel text is rasterised at physical pixels.
+var _pixel_ratio: float = 1.0
 var _layout_queued: bool = false
 var _placed: Array[Rect2] = []
 var _placed_labels: Array[Dictionary] = []
@@ -296,9 +298,13 @@ func layout_fits() -> bool:
 func panel_rects() -> Dictionary:
 	var extras: Array[Rect2] = []
 	for panel: Control in _extras:
-		extras.append(Rect2(panel.position, panel.size))
-	return {"column": Rect2(_column.position, _column.size) if _column else Rect2(),
-		"strip": Rect2(_strip.position, _strip.size) if _strip else Rect2(), "extras": extras}
+		extras.append(_canvas_rect(panel))
+	return {"column": _canvas_rect(_column) if _column else Rect2(),
+		"strip": _canvas_rect(_strip) if _strip else Rect2(), "extras": extras}
+
+# A panel's rectangle in the host viewport's canvas coordinates.
+func _canvas_rect(panel: Control) -> Rect2:
+	return Rect2(panel.position / _pixel_ratio, panel.size / _pixel_ratio)
 
 ## The shell's 2D layer, for tests and captures.
 func panel_layer() -> CanvasLayer:
@@ -334,15 +340,17 @@ func canvas_pixel_ratio() -> float:
 		return 1.0
 	return maxf(minf(window.size.x / visible.x, window.size.y / visible.y), 0.01)
 
-## Scale that gives base sizes their physical size in canvas pixels.
+## Scale that gives base sizes their physical size in canvas pixels (world labels).
 func requested_ui_scale() -> float:
 	return effective_display_scale() / canvas_pixel_ratio()
 
-## Scale the panels were built at: requested_ui_scale(), or less when they did not fit.
+## Scale the panels were built at, in physical pixels: the display scale, or less
+## when they did not fit. The panel layer cancels the host's canvas stretch, so
+## panel text is drawn at its final pixel size instead of being stretched.
 func ui_scale() -> float:
 	return _ui_scale
 
-## Panel font size in canvas pixels.
+## Panel font size in physical pixels.
 func panel_font_size() -> int:
 	return Style.font_size(_ui_scale)
 
@@ -411,7 +419,7 @@ func _begin_world_labels() -> void:
 	if not panels_visible:
 		return
 	for panel: Control in _panels():
-		_placed.append(Rect2(panel.position, panel.size))
+		_placed.append(_canvas_rect(panel))
 
 func _redraw_world() -> void:
 	if not is_inside_tree():
@@ -463,12 +471,15 @@ func _layout_now() -> void:
 		_layout()
 
 func _area() -> Rect2:
-	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
-	return Rect2(Vector2(Style.GAP, reserved_top + Style.GAP), viewport_size - Vector2(Style.GAP * 2.0, reserved_top + Style.GAP * 2.0))
+	var viewport_size: Vector2 = get_viewport().get_visible_rect().size * _pixel_ratio
+	var top: float = reserved_top * _pixel_ratio
+	return Rect2(Vector2(Style.GAP, top + Style.GAP), viewport_size - Vector2(Style.GAP * 2.0, top + Style.GAP * 2.0))
 
 func _layout() -> void:
 	_layout_queued = false
-	var requested: float = requested_ui_scale()
+	_pixel_ratio = canvas_pixel_ratio()
+	_layer.transform = Transform2D.IDENTITY.scaled(Vector2.ONE / _pixel_ratio)
+	var requested: float = effective_display_scale()
 	var floor_scale: float = minf(requested, 1.0)
 	var scale: float = requested
 	while true:
