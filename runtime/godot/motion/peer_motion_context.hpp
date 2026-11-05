@@ -3,6 +3,7 @@
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <native_core/motion_diagnostics.hpp>
 
 namespace godot {
 
@@ -14,6 +15,8 @@ class OVPeerMotionContext : public RefCounted {
     Array states;
     double seconds = 0.0;
     int64_t state_tick = -1;
+    native_core::PeerContextDiagnostics diagnostics;
+    void record_peers(bool received);
 protected:
     static void _bind_methods();
 public:
@@ -34,6 +37,9 @@ public:
     Array get_states() const { return states; }
     double get_seconds() const { return seconds; }
     int64_t get_state_tick() const { return state_tick; }
+    /** Last received state, extrapolated position and prediction time of each
+     * peer (peer_diagnostics_dictionary). Written by replace() and commit(). */
+    Dictionary get_diagnostics() const;
 };
 
 } // namespace godot

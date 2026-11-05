@@ -1,4 +1,5 @@
 #include "prediction_replay.hpp"
+#include "motion_diagnostics.hpp"
 #include "motion_state.hpp"
 #include "motion_support.hpp"
 
@@ -40,13 +41,18 @@ void OVPredictionReplay::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_last_state_tick"), &OVPredictionReplay::get_last_state_tick);
     ClassDB::bind_method(D_METHOD("get_last_resolved_sequence"), &OVPredictionReplay::get_last_resolved_sequence);
     ClassDB::bind_method(D_METHOD("get_diagnostic"), &OVPredictionReplay::get_diagnostic);
+    ClassDB::bind_method(D_METHOD("get_reconciliation_diagnostics"), &OVPredictionReplay::get_reconciliation_diagnostics);
     ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "records"), "", "get_records");
     ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "pending_snapshot"), "", "get_pending_snapshot");
     ADD_PROPERTY(PropertyInfo(Variant::INT, "last_state_tick"), "", "get_last_state_tick");
     ADD_PROPERTY(PropertyInfo(Variant::INT, "last_resolved_sequence"), "", "get_last_resolved_sequence");
     ADD_PROPERTY(PropertyInfo(Variant::STRING, "diagnostic"), "", "get_diagnostic");
 }
+Dictionary OVPredictionReplay::get_reconciliation_diagnostics() const {
+    return reconciliation_diagnostics_dictionary(reconciliation);
+}
 void OVPredictionReplay::clear() {
+    reconciliation = {};
     records.clear(); pending_snapshot.clear(); identity.clear(); last_state_tick = -1;
     last_resolved_sequence = -1; diagnostic = ""; history_evicted = false;
     last_cursor.clear(); last_cursor["sequence"] = 0; last_cursor["step_index"] = 0;
@@ -166,10 +172,22 @@ Dictionary OVPredictionReplay::reconcile(Node3D *body, const Dictionary &checkpo
         Variant prior = original.get("position", Vector3());
         return body->get_global_position() - Vector3(prior);
     };
+    native_core::ReconciliationDiagnostics trace;
+    trace.state_tick.record(state_tick);
+    trace.predicted_position.record(diagnostic_vector(original.get("position", Vector3())));
+    trace.authority_position.record(diagnostic_vector(baseline.get("position", body->get_global_position())));
+    std::vector<native_core::Vec3> path{diagnostic_vector(body->get_global_position())};
+    auto finish_trace = [&](int64_t replayed) {
+        trace.corrected_position.record(diagnostic_vector(body->get_global_position()));
+        trace.correction.record(diagnostic_vector(correction()));
+        trace.replayed_ticks.record(replayed); trace.replay_path.record(path);
+        reconciliation = trace;
+    };
     if (!known || history_evicted || !compatible) {
         records.clear(); history_evicted = false;
         diagnostic = compatible ? "prediction_baseline_resynchronized" : "prediction_history_revision_changed";
         last_state_tick = state_tick; last_resolved_sequence = resolved_sequence; last_cursor = cursor.duplicate(true);
+        finish_trace(0);
         Dictionary result; result["ok"] = true; result["applied"] = true; result["replayed"] = 0; result["baseline"] = true; result["correction"] = correction(); return result;
     }
     Array pending;
@@ -193,12 +211,15 @@ Dictionary OVPredictionReplay::reconcile(Node3D *body, const Dictionary &checkpo
             Array rollback_args; rollback_args.push_back(baseline); body->callv("restore_motion_checkpoint", rollback_args);
             records.clear(); diagnostic = String("prediction_replay_rejected:") + String(replayed.get("error", "unknown"));
             last_state_tick = state_tick; last_resolved_sequence = resolved_sequence; last_cursor = cursor.duplicate(true);
+            path.resize(1); finish_trace(0);
             Dictionary result; result["ok"] = true; result["applied"] = true; result["replayed"] = 0; result["baseline"] = true; result["correction"] = correction(); return result;
         }
         frame["checkpoint"] = body->call("capture_motion_checkpoint"); pending.push_back(frame);
+        path.push_back(diagnostic_vector(body->get_global_position()));
     }
     records = pending; diagnostic = ""; last_state_tick = state_tick;
     last_resolved_sequence = resolved_sequence; last_cursor = cursor.duplicate(true);
+    finish_trace(pending.size());
     Dictionary result; result["ok"] = true; result["applied"] = true; result["replayed"] = pending.size(); result["baseline"] = false; result["correction"] = correction(); return result;
 }
 

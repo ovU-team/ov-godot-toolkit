@@ -5,6 +5,7 @@
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/string.hpp>
+#include <native_core/motion_diagnostics.hpp>
 
 namespace godot {
 
@@ -19,6 +20,7 @@ class OVPredictionReplay : public RefCounted {
     String diagnostic;
     bool history_evicted = false;
     Dictionary last_cursor;
+    native_core::ReconciliationDiagnostics reconciliation;
     String cursor_error(const Dictionary &cursor) const;
 protected:
     static void _bind_methods();
@@ -43,6 +45,9 @@ public:
     int64_t get_last_state_tick() const { return last_state_tick; }
     int64_t get_last_resolved_sequence() const { return last_resolved_sequence; }
     String get_diagnostic() const { return diagnostic; }
+    /** Predicted, authority and corrected positions and the replayed path of
+     * the most recent applied reconciliation (reconciliation_diagnostics_dictionary). */
+    Dictionary get_reconciliation_diagnostics() const;
 };
 
 } // namespace godot

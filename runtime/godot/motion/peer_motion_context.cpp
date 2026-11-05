@@ -1,4 +1,5 @@
 #include "peer_motion_context.hpp"
+#include "motion_diagnostics.hpp"
 #include "motion_state.hpp"
 
 #include <godot_cpp/core/class_db.hpp>
@@ -22,6 +23,7 @@ void OVPeerMotionContext::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_ids"), &OVPeerMotionContext::get_ids);
     ClassDB::bind_method(D_METHOD("get_states"), &OVPeerMotionContext::get_states);
     ClassDB::bind_method(D_METHOD("get_seconds"), &OVPeerMotionContext::get_seconds);
+    ClassDB::bind_method(D_METHOD("get_diagnostics"), &OVPeerMotionContext::get_diagnostics);
     ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "positions"), "set_positions", "get_positions");
     ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "ids"), "set_ids", "get_ids");
     ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "states"), "set_states", "get_states");
@@ -32,12 +34,31 @@ double OVPeerMotionContext::remaining() const { return std::max(0.0, MAX_EXTRAPO
 void OVPeerMotionContext::replace(const Array &p, const Array &i, const Array &s, int64_t tick) {
     if (tick <= state_tick) return;
     positions = p.duplicate(); ids = i.duplicate(); states = s.duplicate(); seconds = 0.0; state_tick = tick;
+    record_peers(true);
 }
 void OVPeerMotionContext::commit(const Array &p, const Array &s, double duration) {
     positions = p;
     if (!states.is_empty()) { states = s; seconds = std::min(MAX_EXTRAPOLATION, seconds + duration); }
+    record_peers(false);
 }
-void OVPeerMotionContext::clear() { positions.clear(); ids.clear(); states.clear(); seconds = 0.0; state_tick = -1; }
+void OVPeerMotionContext::clear() { positions.clear(); ids.clear(); states.clear(); seconds = 0.0; state_tick = -1; diagnostics = {}; }
+void OVPeerMotionContext::record_peers(bool received) {
+    if (received) diagnostics = {};
+    constexpr double period = native_core::TimingScheduler::simulation_period_us / 1'000'000.0;
+    for (int i = 0; i < positions.size(); ++i) {
+        String id = i < ids.size() ? String(ids[i]) : "peer:" + String::num_int64(i);
+        auto &peer = diagnostics.peer(diagnostic_string(id));
+        Vector3 position = positions[i];
+        if (received) {
+            peer.received_position.record(diagnostic_vector(position)); peer.received_tick.record(state_tick);
+            OVMotionState *state = i < states.size() ? Object::cast_to<OVMotionState>(states[i]) : nullptr;
+            if (state) peer.received_velocity.record(diagnostic_vector(state->get_velocity()));
+        }
+        peer.extrapolated_position.record(diagnostic_vector(position));
+        peer.prediction_seconds.record(seconds); peer.prediction_ticks.record(seconds / period);
+    }
+}
+Dictionary OVPeerMotionContext::get_diagnostics() const { return peer_diagnostics_dictionary(diagnostics); }
 Dictionary OVPeerMotionContext::snapshot() const {
     Array values;
     for (int i = 0; i < states.size(); ++i) {
