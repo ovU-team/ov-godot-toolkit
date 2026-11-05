@@ -1,8 +1,9 @@
 extends SceneTree
-## UNB-022 formula gate: on every tick of the run scenario, each number the
-## formula panel shows equals the core's recorded diagnostics for that tick, the
-## panel is off until toggled, each rule cites its 2015 addresses, and world
-## labels do not overlap.
+## UNB-022 / UNB-025 formula gate: on every tick of the run scenario, each
+## number the formula panel and the Movement visuals show equals the core's
+## recorded diagnostics for that tick (bars, markers, winner and clamped state
+## included), the panel is off until toggled, each rule and visual caption cites
+## its 2015 addresses, and world labels do not overlap.
 
 const Scenarios = preload("res://tests/motion_debug/motion_scenarios.gd")
 const DebugView = preload("res://addons/ov_toolkit/resources/motion/motion_debug_view.gd")
@@ -13,6 +14,8 @@ var failures: int = 0
 var placeholder: RegEx = RegEx.create_from_string("\\{([a-z_]+)(?:\\.([a-z]+))?(?::([^}]*))?\\}")
 var negative_zero: RegEx = RegEx.create_from_string("^-0(\\.0+)?$")
 var number: RegEx = RegEx.create_from_string("-?\\d+(?:\\.\\d+)?")
+const VISUAL_ENTRIES: Array[String] = ["unb014.run_speed", "unb014.run_clamp"]
+const VISUAL_KEYS: Array[String] = ["run_forward_speed", "run_side_speed", "run_speed", "run_speed_axis", "run_demand", "acceleration_limit", "run_clamped"]
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -37,6 +40,11 @@ func _run() -> void:
 	view.show_frame({"scenario": "run", "tick": 0, "local_id": "local", "actors": {}})
 	_check(view.formula_rows().is_empty(), "no_rows_while_off")
 	view.show_formulas = true
+	var movement: Node3D = view.shell().call("get_category", "movement")
+	for entry_id: String in VISUAL_ENTRIES:
+		movement.call("set_caption_expanded", entry_id, true)
+	await process_frame
+	await process_frame
 	var ticks: int = 0
 	var seen_clamped: Array[bool] = []
 	for index: int in runner.length():
@@ -49,6 +57,7 @@ func _run() -> void:
 		ticks += 1
 		var diagnostics: Dictionary = frame["actors"]["local"]["diagnostics"]
 		_check_panel(view, diagnostics, ticks)
+		_check_visuals(movement, diagnostics, view.formula_rows(), ticks)
 		_check_label_overlap(view, camera, ticks)
 		seen_clamped.append(bool(diagnostics["run_clamped"]["value"]))
 	_check(ticks == Scenarios.LENGTHS["run"], "run_scenario_completes")
@@ -97,6 +106,48 @@ func _check_panel(view: Node3D, d: Dictionary, tick: int) -> void:
 			_check(row["lines"][line_index] == expected, "line_equals_recorded_%s_%d_tick_%d" % [entry["id"], line_index, tick])
 			_check(shown.has(expected), "line_is_on_screen_%s_%d_tick_%d" % [entry["id"], line_index, tick])
 
+# Every number and state the visuals show, and every bar, marker and highlight,
+# against the tick's recorded diagnostics.
+func _check_visuals(movement: Node3D, d: Dictionary, rows: Array[Dictionary], tick: int) -> void:
+	var suffix: String = "_tick_%d" % tick
+	var bindings: Array[Dictionary] = movement.call("visual_bindings")
+	var keys: Array[String] = []
+	for binding: Dictionary in bindings:
+		keys.append(binding["key"])
+		var label: Label = binding["node"]
+		var expected: String = _recorded_text(d, binding["key"], binding["component"], binding["spec"])
+		_check(label.is_visible_in_tree() and label.text == expected and binding["text"] == expected, "visual_value_equals_recorded_%s%s" % [binding["key"], suffix])
+		var value: Variant = d[binding["key"]]["value"]
+		if value is float:
+			_check(absf(float(label.text) - value) <= 0.005 + 1e-9, "visual_number_matches_recording_%s%s" % [binding["key"], suffix])
+	_check(keys == VISUAL_KEYS, "visuals_show_every_rule_value" + suffix)
+	var widgets: Dictionary = movement.call("visual_widgets")
+	var axis: String = d["run_speed_axis"]["value"]
+	var cap: float = d["run_speed"]["value"]
+	for name: String in ["forward", "side"]:
+		var bar: Control = widgets[name + "_bar"]
+		var recorded: float = d["run_%s_speed" % name]["value"]
+		_check(bar.value == recorded and is_equal_approx(bar.fraction(), clampf(recorded / bar.span, 0.0, 1.0)), "%s_bar_is_recorded_candidate%s" % [name, suffix])
+		_check(bar.marker == cap, "%s_bar_marks_recorded_cap%s" % [name, suffix])
+		var winner: bool = axis == name or (name == "forward" and axis == "backward")
+		_check(bar.highlighted == winner, "%s_bar_highlight_is_recorded_winner%s" % [name, suffix])
+	var forward_name: String = "forward" if Vector3(d["run_move"]["value"]).y > 0.0 else "back"
+	_check(widgets["forward_name"].text == forward_name, "forward_bar_named_by_recorded_move" + suffix)
+	var gauge: Control = widgets["clamp_bar"]
+	var limit: float = d["acceleration_limit"]["value"]
+	_check(gauge.value == d["run_demand"]["value"] and gauge.marker == limit and is_equal_approx(gauge.span, limit * 2.0), "clamp_gauge_is_recorded_demand_and_limit" + suffix)
+	_check(gauge.highlighted == bool(d["run_clamped"]["value"]), "clamp_gauge_shows_recorded_clamp" + suffix)
+	for entry_id: String in VISUAL_ENTRIES:
+		var caption: Dictionary = movement.call("caption", entry_id)
+		var entry: Dictionary = {}
+		for candidate: Dictionary in Formulas.ENTRIES:
+			if candidate["id"] == entry_id:
+				entry = candidate
+		_check(String(caption["button"].text).contains(entry["address"]), "caption_cites_address_%s%s" % [entry_id, suffix])
+		for row: Dictionary in rows:
+			if row["id"] == entry_id:
+				_check(caption["detail"].is_visible_in_tree() and caption["detail"].text == row["lines"][0], "expanded_caption_is_formula_line_%s%s" % [entry_id, suffix])
+
 # The shown number is the recorded value rounded to the placeholder's precision.
 func _check_number(d: Dictionary, match: RegExMatch, text: String, label: String) -> void:
 	var value: Variant = d[match.get_string(1)]["value"]
@@ -131,8 +182,8 @@ func _collect_text(node: Node, into: Array[String]) -> void:
 func _check_label_overlap(view: Node3D, camera: Camera3D, tick: int) -> void:
 	var rects: Array[Rect2] = []
 	var texts: Array[String] = []
-	for child: Node in view.get_children():
-		if child is Label3D and (child as Label3D).visible:
+	for child: Node in view.find_children("*", "Label3D", true, false):
+		if (child as Label3D).is_visible_in_tree():
 			var label: Label3D = child
 			var screen: Vector2 = camera.unproject_position(label.global_position)
 			var size: Vector2 = view.estimated_label_size(label.text)

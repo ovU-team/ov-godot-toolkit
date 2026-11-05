@@ -1,9 +1,11 @@
 extends SceneTree
-## The motion debug view's legend and formula panel fit the viewport at every
-## size, scale and reserved band: inside it, below reserved_top, never
-## overlapping each other, with every font at least 8.
+## The motion debug view (the OVDebugShell compatibility wrapper) fits its
+## column and formula panel in the viewport at every size, display scale and
+## reserved band: inside it, below reserved_top, never overlapping, with every
+## panel font at the shell's physical size for the scale it fitted at.
 
 const DebugView = preload("res://addons/ov_toolkit/resources/motion/motion_debug_view.gd")
+const Style = preload("res://addons/ov_toolkit/resources/debug/debug_style.gd")
 const SIZES: Array[Vector2i] = [Vector2i(1280, 720), Vector2i(1024, 600), Vector2i(800, 600), Vector2i(2560, 1440)]
 const SCALES: Array[float] = [1.0, 2.0, 3.0]
 const RESERVED: Array[float] = [0.0, 40.0]
@@ -15,10 +17,11 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 func _run() -> void:
+	await process_frame
 	for size: Vector2i in SIZES:
 		for scale: float in SCALES:
 			for reserved: float in RESERVED:
-				_check_layout(size, scale, reserved)
+				await _check_layout(size, scale, reserved)
 	await _check_resize()
 	print(JSON.stringify({"scope": "native_motion_layout", "checks": checks, "failures": failures, "ok": failures == 0}))
 	quit(0 if failures == 0 else 1)
@@ -37,6 +40,8 @@ func _make(size: Vector2i, scale: float, reserved: float) -> Array:
 func _check_layout(size: Vector2i, scale: float, reserved: float) -> void:
 	var made: Array = _make(size, scale, reserved)
 	var view: Node3D = made[1]
+	await process_frame
+	await process_frame
 	_verify(view, size, "%dx%d_scale_%s_reserved_%d" % [size.x, size.y, scale, reserved], reserved)
 	made[0].free()
 
@@ -45,9 +50,9 @@ func _verify(view: Node3D, size: Vector2i, name: String, reserved: float) -> voi
 	var panels: Array[Rect2] = []
 	panels.append_array(rects["legend"])
 	panels.append(rects["formula"])
-	_check(panels.size() == 4, "four_panels_" + name)
+	_check(panels.size() == 2 and rects["formula"].has_area(), "column_and_formula_panel_" + name)
 	_check(view.layout_fits(), "layout_reports_fit_" + name)
-	_check(view.effective_scale() <= view.ui_scale + 1e-6, "scale_never_grows_" + name)
+	_check(view.effective_scale() <= view.ui_scale + 1e-6 and view.effective_scale() >= 1.0 - 1e-6, "scale_within_fit_fallback_" + name)
 	var viewport: Rect2 = Rect2(Vector2.ZERO, Vector2(size))
 	for index: int in panels.size():
 		var rect: Rect2 = panels[index]
@@ -56,15 +61,15 @@ func _verify(view: Node3D, size: Vector2i, name: String, reserved: float) -> voi
 		_check(rect.position.y >= reserved, "panel_%d_below_reserved_%s" % [index, name])
 		for other: int in range(index + 1, panels.size()):
 			_check(not rect.intersects(panels[other]), "panels_%d_%d_do_not_intersect_%s" % [index, other, name])
-	var smallest: Array[int] = [999]
-	_smallest_font(view, smallest)
-	_check(smallest[0] >= 8, "fonts_at_least_8_%s" % name)
+	var sizes: Dictionary = {}
+	_font_sizes(view, sizes)
+	_check(sizes.keys() == [Style.font_size(view.effective_scale())], "fonts_at_physical_size_%s" % name)
 
-func _smallest_font(node: Node, into: Array[int]) -> void:
+func _font_sizes(node: Node, into: Dictionary) -> void:
 	if node is Control and (node as Control).has_theme_font_size_override("font_size"):
-		into[0] = mini(into[0], (node as Control).get_theme_font_size("font_size"))
+		into[(node as Control).get_theme_font_size("font_size")] = true
 	for child: Node in node.get_children():
-		_smallest_font(child, into)
+		_font_sizes(child, into)
 
 # Resizing the viewport lays the view out again.
 func _check_resize() -> void:
