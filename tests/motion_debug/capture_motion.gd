@@ -1,29 +1,41 @@
 extends SceneTree
-## Plays one scripted movement scenario with OVMotionDebugView and saves PNGs.
+## Plays one scripted movement scenario through OVDebugShell and saves PNGs.
 ##
 ## Run windowed (rendering is required), normally through
 ## tools/native/capture_motion_debug.py:
 ##   godot --path <project> --script res://tests/motion_debug/capture_motion.gd -- \
-##     --scenario <name> --out <dir> [--ticks 5,20] [--frames] [--formulas] [--ui-scale 1] [--size WxH] [--reserved-top 0]
-## --ui-scale fixes the view's text scale (never the display's) and renders at
-## that multiple of 1280x720, standing in for a HiDPI screen; --formulas turns
-## the formula panel on. --size sets the image size instead (the view then shrinks
-## its scale to fit); --reserved-top keeps that many pixels at the top free of 2D panels. One simulation tick is advanced per captured image, independent of wall time.
-## Images render in a fixed SubViewport (1280x720 times --ui-scale), so window
-## size and display scaling do not change them. <dir>/<scenario>/tick_NNN.png holds the chosen
-## ticks, <dir>/<scenario>/frames/frame_NNN.png every tick when --frames is
-## given, and <dir>/<scenario>/manifest.json each image's item states.
+##     --scenario <name> --out <dir> [--ticks 5,20] [--frames] [--category movement]
+##     [--mode full|compact] [--display-scale 1] [--size WxH] [--reserved-top 0]
+##     [--formulas] [--expand] [--pin a,b]
+## --display-scale (alias --ui-scale) is the fixed physical display scale panel
+## text and world labels follow. Without --size the image is 1280x720 times
+## that scale, standing in for a HiDPI screen. --formulas shows the formula text
+## panel beside Movement; --expand expands the Movement captions; --pin pins
+## categories. One simulation tick is advanced per captured image, independent
+## of wall time. Images render in a fixed SubViewport, so window size and
+## display scaling do not change them. Overview values come from the scenario
+## (fps and ping are left unknown); Performance shows live engine values and is
+## therefore not reproducible.
+## <dir>/<category>-<mode>/<scenario>/tick_NNN.png holds the chosen ticks,
+## .../frames/frame_NNN.png every tick with --frames, and .../manifest.json each
+## image's item states, panel rectangles and text sizes.
 
 const Scenarios = preload("res://tests/motion_debug/motion_scenarios.gd")
-const DebugView = preload("res://addons/ov_toolkit/resources/motion/motion_debug_view.gd")
+const Shell = preload("res://addons/ov_toolkit/resources/debug/debug_shell.gd")
+const Categories = preload("res://addons/ov_toolkit/resources/debug/debug_categories.gd")
+const Style = preload("res://addons/ov_toolkit/resources/debug/debug_style.gd")
+const Movement = preload("res://addons/ov_toolkit/resources/debug/categories/movement_category.gd")
 const BASE_SIZE: Vector2i = Vector2i(1280, 720)
+const MOTION_CATEGORIES: Array[String] = ["movement", "collision", "network"]
 
 var viewport: SubViewport
 var camera: Camera3D
-var view: Node3D
+var shell: Node3D
 var runner: RefCounted
-var ui_scale: float = 1.0
+var display_scale: float = 1.0
 var size: Vector2i = BASE_SIZE
+var frame: Dictionary = {}
+var version: String = ""
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -31,31 +43,52 @@ func _initialize() -> void:
 func _run() -> void:
 	var options: Dictionary = _options()
 	var scenario: String = options.get("scenario", "")
-	if scenario not in Scenarios.NAMES or not options.has("out"):
-		push_error("usage: --scenario <%s> --out <dir> [--ticks a,b] [--frames] [--formulas] [--ui-scale n]" % ", ".join(Scenarios.NAMES))
+	var category: String = options.get("category", "movement")
+	var mode_name: String = options.get("mode", "full")
+	if scenario not in Scenarios.NAMES or not options.has("out") or mode_name not in ["compact", "full"]:
+		push_error("usage: --scenario <%s> --out <dir> [--category id] [--mode compact|full] [--ticks a,b] [--frames] [--formulas] [--display-scale n]" % ", ".join(Scenarios.NAMES))
 		quit(2)
 		return
-	var directory: String = String(options["out"]).path_join(scenario)
+	var directory: String = String(options["out"]).path_join("%s-%s" % [category, mode_name]).path_join(scenario)
 	DirAccess.make_dir_recursive_absolute(directory.path_join("frames") if options.has("frames") else directory)
-	ui_scale = float(options.get("ui-scale", "1"))
-	size = Vector2i(Vector2(BASE_SIZE) * ui_scale)
+	display_scale = float(options.get("display-scale", options.get("ui-scale", "1")))
+	size = Vector2i(Vector2(BASE_SIZE) * display_scale)
 	if options.has("size"):
 		var parts: PackedStringArray = String(options["size"]).split("x")
 		size = Vector2i(int(parts[0]), int(parts[1]))
-	_build_scene(options.has("formulas"), float(options.get("reserved-top", "0")))
+	version = _addon_version()
+	_build_scene(float(options.get("reserved-top", "0")))
+	if not shell.call("set_active_category", category):
+		push_error("unknown category " + category)
+		quit(2)
+		return
+	for pinned: String in String(options.get("pin", "")).split(",", false):
+		shell.call("set_pinned", pinned, true)
+	shell.call("set_mode", Shell.Mode.COMPACT if mode_name == "compact" else Shell.Mode.FULL)
+	var movement: Node3D = shell.call("get_category", "movement")
+	if options.has("expand"):
+		for entry_id: String in Movement.VISUAL_ENTRIES:
+			movement.call("set_caption_expanded", entry_id, true)
+	movement.set("show_formulas", options.has("formulas"))
 	runner = Scenarios.new(scenario, viewport.get_node("World"), true)
 	var chosen: Array[int] = []
 	for part: String in String(options.get("ticks", "")).split(",", false):
 		chosen.append(int(part))
-	var manifest: Dictionary = {"scenario": scenario, "size": [size.x, size.y], "ui_scale": ui_scale, "reserved_top": float(options.get("reserved-top", "0")), "effective_scale": 0.0, "formulas": options.has("formulas"), "images": {}}
+	var manifest: Dictionary = {"scenario": scenario, "category": category, "mode": mode_name, "size": [size.x, size.y],
+		"display_scale": display_scale, "reserved_top": float(options.get("reserved-top", "0")),
+		"hud_font_size": Style.HUD_FONT_SIZE, "world_label_size": shell.call("world_label_size"),
+		"panel_font_size": 0, "ui_scale": 0.0,
+		"formulas": options.has("formulas"), "expanded": options.has("expand"), "pinned": Array(shell.call("pinned_ids")),
+		"reproducible": category != "performance", "images": {}}
 	for index: int in runner.length():
-		var frame: Dictionary = runner.step()
+		frame = runner.step()
 		if frame.is_empty():
 			quit(1)
 			return
 		var focus: Vector3 = frame["positions"]["local"]
 		camera.look_at_from_position(focus + Vector3(2.2, 2.3, 3.4), focus + Vector3(0.2, 0.75, -0.4), Vector3.UP)
-		view.show_frame(frame)  # after the camera, which label stacking reads
+		shell.call("publish", "motion", frame)  # after the camera, which label placement reads
+		shell.call("refresh")
 		# Draw synchronously: a background or occluded window may stop scheduling frames.
 		await process_frame
 		RenderingServer.force_draw(false)
@@ -69,16 +102,44 @@ func _run() -> void:
 			names.append("tick_%03d.png" % tick)
 		for name: String in names:
 			image.save_png(directory.path_join(name))
-			var entry: Dictionary = {"tick": tick, "items": view.item_states()}
-			if options.has("formulas"):
-				entry["formulas"] = view.formula_rows().map(func(row: Dictionary) -> Dictionary: return {"id": row["id"], "lines": row["lines"]})
-			manifest["images"][name] = entry
-	manifest["effective_scale"] = view.effective_scale()
+			manifest["images"][name] = _describe(tick, options.has("formulas"))
+	manifest["layout_fits"] = shell.call("layout_fits")
+	manifest["panel_font_size"] = shell.call("panel_font_size")
+	manifest["ui_scale"] = shell.call("ui_scale")
 	var file: FileAccess = FileAccess.open(directory.path_join("manifest.json"), FileAccess.WRITE)
 	file.store_string(JSON.stringify(manifest, "  ", true) + "\n")
 	file.close()
 	print("MOTION_CAPTURE_OK ", scenario)
 	quit(0)
+
+func _describe(tick: int, formulas: bool) -> Dictionary:
+	var states: Dictionary = {}
+	for category_id: String in MOTION_CATEGORIES:
+		states.merge(shell.call("get_category", category_id).call("item_states"))
+	var rects: Dictionary = shell.call("panel_rects")
+	var panels: Dictionary = {"column": _rect(rects["column"]), "strip": _rect(rects["strip"]), "extras": rects["extras"].map(_rect)}
+	var entry: Dictionary = {"tick": tick, "items": states, "panels": panels}
+	var movement: Node3D = shell.call("get_category", "movement")
+	entry["visuals"] = movement.call("visual_bindings").map(func(binding: Dictionary) -> Dictionary: return {"key": binding["key"], "text": binding["text"]})
+	if formulas:
+		entry["formulas"] = movement.call("formula_rows").map(func(row: Dictionary) -> Dictionary: return {"id": row["id"], "lines": row["lines"]})
+	return entry
+
+func _rect(rect: Rect2) -> Array:
+	return [rect.position.x, rect.position.y, rect.size.x, rect.size.y]
+
+## Overview values the scenario can supply; fps and ping stay unknown.
+func _overview() -> Dictionary:
+	if frame.is_empty():
+		return {"world": "scenario", "version": version}
+	var position: Vector3 = frame["positions"]["local"]
+	return {"world": "scenario " + str(frame["scenario"]), "godot": position,
+		"torque": Vector3(position.x, -position.z, position.y), "version": version, "tick": frame["tick"]}
+
+func _addon_version() -> String:
+	var text: String = FileAccess.get_file_as_string("res://addons/ov_toolkit/manifest.json")
+	var parsed: Variant = JSON.parse_string(text) if text != "" else null
+	return str(parsed.get("version", "")) if parsed is Dictionary else ""
 
 func _options() -> Dictionary:
 	var options: Dictionary = {}
@@ -86,7 +147,7 @@ func _options() -> Dictionary:
 	var index: int = 0
 	while index < args.size():
 		var name: String = args[index].trim_prefix("--")
-		if name == "frames" or name == "formulas":
+		if name in ["frames", "formulas", "expand"]:
 			options[name] = true
 		elif index + 1 < args.size():
 			options[name] = args[index + 1]
@@ -94,7 +155,7 @@ func _options() -> Dictionary:
 		index += 1
 	return options
 
-func _build_scene(formulas: bool, reserved_top: float) -> void:
+func _build_scene(reserved_top: float) -> void:
 	viewport = SubViewport.new()
 	viewport.size = size
 	viewport.msaa_3d = Viewport.MSAA_DISABLED
@@ -115,11 +176,13 @@ func _build_scene(formulas: bool, reserved_top: float) -> void:
 	world.add_child(camera)
 	camera.current = true
 	world.add_child(_static_geometry())
-	view = DebugView.new()
-	view.ui_scale = ui_scale
-	view.show_formulas = formulas
-	view.reserved_top = reserved_top
-	world.add_child(view)
+	shell = Shell.new()
+	shell.display_scale = display_scale
+	shell.reserved_top = reserved_top
+	shell.auto_refresh = false
+	Categories.install(shell)
+	shell.call("set_provider", "overview", _overview)
+	world.add_child(shell)
 
 ## Floor grid and the scenario wall, drawn as plain geometry behind the overlay.
 func _static_geometry() -> MeshInstance3D:
