@@ -41,3 +41,12 @@ Before proposing or committing changes:
 - Delivery status lives in the separate ovU ledger repository; do not record it here.
 - Respect existing copyright notices, licenses, and contributor attributions.
 
+
+---
+
+## 5. Debug UI
+
+- **One shell:** All debug UI goes through `OVDebugShell` (`runtime/resources/debug/`). A new debug view is an `OVDebugCategory` registered in `debug_categories.gd`; never add a one-off overlay, CanvasLayer, legend or key binding of its own. Scaffold new categories with `skills/debug-panel/scaffold_panel.py` (see `skills/debug-panel/SKILL.md`).
+- **Text size:** Panel and world-label text use the shell's physical sizes: the client HUD's font one point larger (`OVDebugStyle.PANEL_FONT_SIZE`) at 96 dpi / 1x, multiplied by `OVDebugShell.ui_scale()`. Build widgets with the `OVDebugStyle` factories; do not set font sizes, margins or fixed pixel widths by hand.
+- **Visuals before text:** Show a value as a drawing (bar, gauge, marker, 3D arrow) where one fits, above the rows; rows are a colour swatch, a name and a value. Visuals read recorded values only and never compute the behaviour they show.
+- **Layout tests:** Every category has a layout test over `tests/debug/debug_layout_checks.gd` (800x600, 1280x720 and 2560x1440; display scales 1 and 2; reserved_top 0 and 40; off, compact and full) and it must pass.
