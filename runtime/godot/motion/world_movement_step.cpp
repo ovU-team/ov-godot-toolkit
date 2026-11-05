@@ -40,6 +40,11 @@ Dictionary rooted_states(const Dictionary &positions, const Dictionary &static_g
     }
     return rooted;
 }
+/** A ground probe rejected because the body box already rests on a static
+ * surface reports contact without support; any other rejection fails the tick. */
+bool probe_failed(const Dictionary &probe) {
+    return !bool(probe.get("ok", false)) && String(probe.get("error", "")) != "static_object_collision";
+}
 /** Reads a command's raw "move"/"yaw" input. Returns false when the input is
  * present but malformed or when "move" and "intent" are both given. */
 bool raw_move(const Dictionary &command, bool &has_move, Vector2 &move, double &yaw) {
@@ -93,7 +98,7 @@ Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const
         Variant probe_value = query.callv(probe_args);
         if (probe_value.get_type() != Variant::DICTIONARY) return motion_error("static_query_invalid");
         Dictionary probe = probe_value;
-        if (!bool(probe.get("ok", false))) return probe;
+        if (probe_failed(probe)) return probe;
         Vector3 probe_position = probe.get("position", position);
         static_ground[id] = bool(probe.get("grounded", false)) && std::abs(double(probe_position.y) - position.y) <= 0.002 && double(state.get("vertical_velocity", 0.0)) <= 0.0;
     }
@@ -167,7 +172,7 @@ Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const
         Vector3 position = positions[id];
         Array args; args.push_back(position); args.push_back(Vector3(0, -std::min(0.001, std::max(0.0, double(position.y))), 0)); args.push_back(false);
         Variant raw = query.callv(args); if (raw.get_type() != Variant::DICTIONARY) return motion_error("static_query_invalid");
-        Dictionary probe = raw; if (!bool(probe.get("ok", false))) return probe;
+        Dictionary probe = raw; if (probe_failed(probe)) return probe;
         Vector3 probe_position = probe.get("position", position); Vector3 requested = requests[id], actual = Dictionary(solved["velocities"])[id];
         static_ground[id] = bool(probe.get("grounded", false)) && std::abs(double(probe_position.y) - position.y) <= 0.002 && (requested.y <= 0.0 || actual.y <= 0.0);
         if (diagnostics) {

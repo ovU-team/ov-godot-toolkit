@@ -42,6 +42,36 @@ bool finite_number_value(const Variant &value) {
 
 Vector3 bounds_min(const Dictionary &d) { return d["world_min"]; }
 Vector3 bounds_max(const Dictionary &d) { return d["world_max"]; }
+
+/** Separating-axis test of a triangle against an axis-aligned box given by its
+ * centre and half extents (touching counts as overlap). */
+bool triangle_overlaps_box(Vector3 a, Vector3 b, Vector3 c, const Vector3 &centre, const Vector3 &half) {
+    a -= centre; b -= centre; c -= centre;
+    for (int axis = 0; axis < 3; ++axis) {
+        if (std::min({a[axis], b[axis], c[axis]}) > half[axis] || std::max({a[axis], b[axis], c[axis]}) < -half[axis]) return false;
+    }
+    const Vector3 edges[3] = {b - a, c - b, a - c};
+    for (const Vector3 &edge : edges) {
+        for (int axis = 0; axis < 3; ++axis) {
+            Vector3 unit; unit[axis] = 1.0;
+            const Vector3 test = unit.cross(edge);
+            if (test.length_squared() < 1e-18) continue;
+            const double pa = a.dot(test), pb = b.dot(test), pc = c.dot(test);
+            const double radius = half.x * std::abs(test.x) + half.y * std::abs(test.y) + half.z * std::abs(test.z);
+            if (std::min({pa, pb, pc}) > radius || std::max({pa, pb, pc}) < -radius) return false;
+        }
+    }
+    const Vector3 normal = (b - a).cross(c - a);
+    const double radius = half.x * std::abs(normal.x) + half.y * std::abs(normal.y) + half.z * std::abs(normal.z);
+    return std::abs(normal.dot(a)) <= radius;
+}
+
+/** True when `normal` from `object` should replace the current best contact. */
+bool better_contact(const Vector3 &normal, const String &object, bool found, const Vector3 &best, const String &best_object) {
+    if (!found || normal.y > best.y) return true;
+    if (normal.y < best.y) return false;
+    return object < best_object;
+}
 } // namespace
 
 Dictionary OVStaticHullQueries::constants() {
@@ -54,16 +84,20 @@ void OVStaticHullQueries::_bind_methods() {
     ClassDB::bind_method(D_METHOD("top_below", "x", "z", "y_max"), &OVStaticHullQueries::top_below);
     ClassDB::bind_method(D_METHOD("penetration", "feet"), &OVStaticHullQueries::penetration);
     ClassDB::bind_method(D_METHOD("sweep", "from_feet", "to_feet"), &OVStaticHullQueries::sweep);
+    ClassDB::bind_method(D_METHOD("contact", "feet"), &OVStaticHullQueries::contact);
 }
 
 bool OVStaticHullQueries::configure(const RID &p_space, const Dictionary &p_body_objects, int64_t p_collision_mask) {
     space = p_space;
     body_objects = p_body_objects;
     collision_mask = static_cast<uint32_t>(p_collision_mask);
+    concave_faces.clear();
     if (ray_query.is_null()) ray_query.instantiate();
     if (body_query.is_null()) body_query.instantiate();
     if (box_shape.is_null()) box_shape.instantiate();
-    if (ray_query.is_null() || body_query.is_null() || box_shape.is_null()) return false;
+    if (contact_query.is_null()) contact_query.instantiate();
+    if (contact_shape.is_null()) contact_shape.instantiate();
+    if (ray_query.is_null() || body_query.is_null() || box_shape.is_null() || contact_query.is_null() || contact_shape.is_null()) return false;
     ray_query->set_collision_mask(collision_mask);
     ray_query->set_collide_with_bodies(true);
     ray_query->set_collide_with_areas(false);
@@ -75,6 +109,12 @@ bool OVStaticHullQueries::configure(const RID &p_space, const Dictionary &p_body
     body_query->set_collide_with_bodies(true);
     body_query->set_collide_with_areas(false);
     body_query->set_margin(0.0f);
+    contact_shape->set_size(Vector3(BODY_RADIUS * 2.0, BODY_TOP - BODY_BOTTOM + CONTACT_DISTANCE, BODY_RADIUS * 2.0));
+    contact_query->set_shape(Ref<Resource>(contact_shape));
+    contact_query->set_collision_mask(collision_mask);
+    contact_query->set_collide_with_bodies(true);
+    contact_query->set_collide_with_areas(false);
+    contact_query->set_margin(0.0f);
     return space.is_valid();
 }
 
@@ -123,6 +163,12 @@ String OVStaticHullQueries::penetration(const Vector3 &feet) {
 }
 
 String OVStaticHullQueries::sweep(const Vector3 &from_feet, const Vector3 &to_feet) {
+    Vector3 contact_feet;
+    return sweep_to_contact(from_feet, to_feet, contact_feet);
+}
+
+String OVStaticHullQueries::sweep_to_contact(const Vector3 &from_feet, const Vector3 &to_feet, Vector3 &contact_feet) {
+    contact_feet = from_feet;
     PhysicsDirectSpaceState3D *state = direct_state();
     if (state == nullptr || body_query.is_null()) return "";
     const Vector3 path = to_feet - from_feet;
@@ -137,10 +183,73 @@ String OVStaticHullQueries::sweep(const Vector3 &from_feet, const Vector3 &to_fe
     body_query->set_motion(Vector3());
     if (fractions.size() == 2 && fractions[1] >= 1.0f) return "";
     const double contact = fractions.size() == 2 ? fractions[1] : 1.0;
+    contact_feet = from_feet + path * (fractions.size() == 2 ? double(fractions[0]) : 0.0);
     const double probe_t = std::min(1.0, contact + CONTACT_PROBE_DISTANCE / path.length());
     String blocker = penetration(from_feet + path * probe_t);
     if (blocker.is_empty()) blocker = penetration(to_feet);
     return blocker.is_empty() ? String("interior_hull") : blocker;
+}
+
+Dictionary OVStaticHullQueries::contact(const Vector3 &feet) {
+    Vector3 normal;
+    String object;
+    if (!find_contact(feet, normal, object)) return {};
+    return make_dictionary({{"object_id", object}, {"normal", normal}});
+}
+
+bool OVStaticHullQueries::find_contact(const Vector3 &feet, Vector3 &normal, String &object) {
+    PhysicsDirectSpaceState3D *state = direct_state();
+    PhysicsServer3D *server = PhysicsServer3D::get_singleton();
+    if (state == nullptr || server == nullptr || contact_query.is_null()) return false;
+    const double bottom = feet.y + BODY_BOTTOM - CONTACT_DISTANCE;
+    const Vector3 centre(feet.x, (bottom + feet.y + BODY_TOP) * 0.5, feet.z);
+    const Vector3 half(BODY_RADIUS, (feet.y + BODY_TOP - bottom) * 0.5, BODY_RADIUS);
+    contact_query->set_transform(Transform3D(Basis(), centre));
+    const TypedArray<Dictionary> hits = state->intersect_shape(contact_query, 32);
+    bool found = false;
+    bool convex = false;
+    for (int64_t i = 0; i < hits.size(); ++i) {
+        const Dictionary hit = hits[i];
+        const RID body = hit.get("rid", RID());
+        const int32_t index = int32_t(hit.get("shape", 0));
+        const RID shape = server->body_get_shape(body, index);
+        if (server->shape_get_type(shape) != PhysicsServer3D::SHAPE_CONCAVE_POLYGON) { convex = true; continue; }
+        auto cached = concave_faces.find(shape.get_id());
+        if (cached == concave_faces.end()) {
+            const Variant data = server->shape_get_data(shape);
+            const PackedVector3Array faces = data.get_type() == Variant::DICTIONARY ? PackedVector3Array(Dictionary(data).get("faces", PackedVector3Array())) : PackedVector3Array();
+            cached = concave_faces.emplace(shape.get_id(), faces).first;
+        }
+        const PackedVector3Array &faces = cached->second;
+        const Transform3D xform = Transform3D(server->body_get_state(body, PhysicsServer3D::BODY_STATE_TRANSFORM)) * server->body_get_shape_transform(body, index);
+        const String id = object_id(body);
+        const Vector3 *points = faces.ptr();
+        for (int64_t f = 0; f + 2 < faces.size(); f += 3) {
+            const Vector3 a = xform.xform(points[f]), b = xform.xform(points[f + 1]), c = xform.xform(points[f + 2]);
+            if (!triangle_overlaps_box(a, b, c, centre, half)) continue;
+            Vector3 face = (b - a).cross(c - a);
+            if (face.length_squared() < 1e-18) continue;
+            face.normalize();
+            if (face.dot(centre - a) < 0.0) face = -face;
+            if (better_contact(face, id, found, normal, object)) { normal = face; object = id; found = true; }
+        }
+    }
+    if (convex) {
+        const Dictionary rest = state->get_rest_info(contact_query);
+        if (!rest.is_empty()) {
+            const RID body = rest.get("rid", RID());
+            const int32_t index = int32_t(rest.get("shape", 0));
+            if (server->shape_get_type(server->body_get_shape(body, index)) != PhysicsServer3D::SHAPE_CONCAVE_POLYGON) {
+                Vector3 face = rest.get("normal", Vector3());
+                const String id = object_id(body);
+                if (face.length_squared() > 1e-12) {
+                    face.normalize();
+                    if (better_contact(face, id, found, normal, object)) { normal = face; object = id; found = true; }
+                }
+            }
+        }
+    }
+    return found;
 }
 
 bool OVStaticObjectBoxes::finite_number(const Variant &value) { return finite_number_value(value); }
@@ -341,9 +450,29 @@ Dictionary OVStaticWorldPolicy::validate_motion(const Vector3 &origin, const Vec
         if (floor_y - origin.y > climb_allowance) return make_dictionary({{"ok",false},{"error","terrain_step_exceeded"},{"floor_y",floor_y}});
         settled.y = floor_y; on_ground = true;
     } else if (grounded && candidate.y - floor_y <= GROUND_SNAP_DISTANCE + slope_allowance) { settled.y = floor_y; on_ground = true; }
-    String wall = hulls->sweep(origin,settled);
+    Vector3 contact_feet;
+    String wall = hulls->sweep_to_contact(origin,settled,contact_feet);
+    const bool hull_wall = !wall.is_empty();
     if (wall.is_empty()) wall = boxes->collision_at(settled);
-    if (!wall.is_empty()) return make_dictionary({{"ok",false},{"error","static_object_collision"},{"object_id",wall}});
+    if (!wall.is_empty()) {
+        Dictionary rejected = make_dictionary({{"ok",false},{"error","static_object_collision"},{"object_id",wall}});
+        // An unsupported body whose fall is stopped by its box resting on a
+        // surface is not held there: the fall is projected onto the contact
+        // plane so the box slides off. Only a purely vertical fall is
+        // redirected, so mixed displacements keep the caller's per-axis retries.
+        Vector3 normal; String touched;
+        if (hull_wall && !on_ground && displacement.x == 0.0 && displacement.z == 0.0 && displacement.y < 0.0 &&
+                hulls->find_contact(contact_feet,normal,touched)) {
+            rejected["normal"] = normal;
+            const Vector3 fall(0.0,displacement.y,0.0);
+            const Vector3 slide = fall - normal * fall.dot(normal);
+            if (slide.x != 0.0 || slide.z != 0.0) {
+                Dictionary slid = validate_motion(origin,slide,grounded);
+                if (bool(slid.get("ok",false))) { slid["normal"] = normal; slid["collider"] = touched; return slid; }
+            }
+        }
+        return rejected;
+    }
     return make_dictionary({{"ok",true},{"position",settled},{"grounded",on_ground},{"floor_y",floor_y},{"floor_source",surface["source"]}});
 }
 

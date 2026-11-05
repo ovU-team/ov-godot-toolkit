@@ -13,6 +13,9 @@
 #include <godot_cpp/variant/vector2i.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 
+#include <cstdint>
+#include <unordered_map>
+
 namespace godot {
 class OVSourceTerrainSamples;
 class Object;
@@ -29,6 +32,9 @@ class OVStaticHullQueries : public RefCounted {
     Ref<PhysicsRayQueryParameters3D> ray_query;
     Ref<PhysicsShapeQueryParameters3D> body_query;
     Ref<BoxShape3D> box_shape;
+    Ref<PhysicsShapeQueryParameters3D> contact_query;
+    Ref<BoxShape3D> contact_shape;
+    std::unordered_map<uint64_t, PackedVector3Array> concave_faces;  // shape RID id -> local faces
     PhysicsDirectSpaceState3D *direct_state() const;
     String object_id(const RID &body) const;
     static Transform3D body_origin(const Vector3 &feet);
@@ -38,11 +44,28 @@ public:
     static constexpr double BODY_BOTTOM = 0.501;
     static constexpr double BODY_TOP = 1.8;
     static constexpr double BODY_RADIUS = 0.21;
+    /** Player::findContact (0x492540) extends the player box down by 0.03 m
+     * (0x7e8b78) before collecting the polygons it touches. */
+    static constexpr double CONTACT_DISTANCE = 0.03;
     static Dictionary constants();
     bool configure(const RID &p_space, const Dictionary &p_body_objects, int64_t p_collision_mask = 0xffffffffU);
     Dictionary top_below(double x, double z, double y_max);
     String penetration(const Vector3 &feet);
     String sweep(const Vector3 &from_feet, const Vector3 &to_feet);
+    /** sweep() that also reports the feet position where the body box first
+     * touches the blocker (from_feet when it starts blocked). */
+    String sweep_to_contact(const Vector3 &from_feet, const Vector3 &to_feet, Vector3 &contact_feet);
+    /** Contact surface of the body box at `feet`, chosen the way
+     * Player::findContact (0x492540) chooses it: the box extended down by
+     * CONTACT_DISTANCE collects the triangles of every concave mesh it
+     * overlaps, and the triangle whose normal points most upward wins (the
+     * normal is oriented toward the box). A convex hull contributes the
+     * engine's rest normal instead. Ties keep the lexicographically smallest
+     * object id so the client and authority spaces agree.
+     * @return {object_id, normal} or an empty Dictionary when nothing is
+     *         touched. Mesh face data is cached per shape on first use. */
+    Dictionary contact(const Vector3 &feet);
+    bool find_contact(const Vector3 &feet, Vector3 &normal, String &object);
 };
 
 /** Point-query index for immutable oriented source object bounds. Interiors are
