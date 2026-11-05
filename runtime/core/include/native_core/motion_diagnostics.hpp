@@ -68,6 +68,12 @@ struct ActorMotionDiagnostics {
     Recorded<Vec3> input_intent;            ///< Requested planar velocity (the run target for raw move input).
     Recorded<double> run_speed;             ///< Run target speed from raw move input; absent for intent callers.
     Recorded<std::string> run_speed_axis;   ///< Cap that set run_speed: forward, backward, side or none.
+    Recorded<Vec3> run_move;                ///< Clamped raw move as (strafe, forward, 0); absent for intent callers.
+    Recorded<double> run_forward_speed;     ///< Forward or backward candidate: max forward * y when y > 0, else max backward * |y|.
+    Recorded<double> run_side_speed;        ///< Side candidate: max side * |x|.
+    Recorded<Vec3> run_direction;           ///< run_move normalized as (x, y, 0); zero for no input.
+    Recorded<double> run_demand;            ///< Planar |target - velocity| before the acceleration limit, m/s.
+    Recorded<bool> run_clamped;             ///< True when the demand exceeded acceleration_limit and was cut to it.
     Recorded<Vec3> run_acceleration;        ///< Planar velocity change per second from run or air acceleration.
     Recorded<double> acceleration_limit;    ///< Largest planar velocity change allowed this tick.
     Recorded<double> run_acceleration_limit; ///< acceleration_limit per second, m/s^2 (runForce / mass, scaled in the air).

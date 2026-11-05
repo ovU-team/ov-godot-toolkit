@@ -118,6 +118,7 @@ Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const
             }
             Vector3 velocity = state["velocity"], planar(velocity.x, 0.0, velocity.z);
             Vector3 acceleration(intent.x - planar.x, 0.0, intent.z - planar.z);
+            const double demand = acceleration.length();
             double acceleration_limit = p.run_acceleration() * duration;
             if (!bool(rooted[id])) { acceleration *= p.air_control; acceleration_limit *= p.air_acceleration_scale; }
             Vector3 applied = acceleration.limit_length(acceleration_limit);
@@ -143,7 +144,8 @@ Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const
             cache[id] = Vector3(planar.x, vy, planar.z);
             if (actor_diagnostics) {
                 auto &d = *actor_diagnostics;
-                d.input_intent.record(diagnostic_vector(intent)); d.rooted.record(bool(rooted[id]));
+                d.input_intent.record(diagnostic_vector(intent)); d.run_demand.record(demand);
+                d.run_clamped.record(acceleration.length() > acceleration_limit); d.rooted.record(bool(rooted[id]));
                 d.acceleration_limit.record(acceleration_limit); d.run_acceleration_limit.record(acceleration_limit / duration);
                 d.run_acceleration.record(diagnostic_vector(applied) / duration);
                 d.air_control.record(bool(rooted[id]) ? native_core::Vec3{} : diagnostic_vector(applied) / duration);

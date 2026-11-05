@@ -82,12 +82,14 @@ RunTarget original_run_target_recorded(double move_x, double move_y, double yaw,
                                        const MovementParameters &p,
                                        ActorMotionDiagnostics *diagnostics) {
     RunTarget target;
+    double recorded_x = 0.0, recorded_y = 0.0, recorded_along = 0.0, recorded_side = 0.0, recorded_magnitude = 0.0;
     if (std::isfinite(move_x) && std::isfinite(move_y) && std::isfinite(yaw)) {
         const double x = std::clamp(move_x, -1.0, 1.0);
         const double y = std::clamp(move_y, -1.0, 1.0);
         const double magnitude = std::hypot(x, y);
         const double along = y > 0.0 ? p.max_forward_speed * y : p.max_backward_speed * std::abs(y);
         const double side = p.max_side_speed * std::abs(x);
+        recorded_x = x; recorded_y = y; recorded_along = along; recorded_side = side; recorded_magnitude = magnitude;
         if (magnitude > 0.0 && std::max(along, side) > 0.0) {
             // Side is kept unless strictly below the forward/backward value (0x4944be).
             target.axis = side >= along ? RunSpeedAxis::Side : (y > 0.0 ? RunSpeedAxis::Forward : RunSpeedAxis::Backward);
@@ -100,6 +102,11 @@ RunTarget original_run_target_recorded(double move_x, double move_y, double yaw,
         }
     }
     if (diagnostics) {
+        diagnostics->run_move.record({recorded_x, recorded_y, 0.0});
+        diagnostics->run_forward_speed.record(recorded_along);
+        diagnostics->run_side_speed.record(recorded_side);
+        diagnostics->run_direction.record(recorded_magnitude > 0.0
+            ? Vec3{recorded_x / recorded_magnitude, recorded_y / recorded_magnitude, 0.0} : Vec3{});
         diagnostics->run_speed.record(target.speed);
         diagnostics->run_speed_axis.record(run_speed_axis_name(target.axis));
     }
@@ -120,6 +127,7 @@ PreparedMotion prepare_motion_recorded(const MovementState &state, Vec3 intent,
                                        ActorMotionDiagnostics *diagnostics) {
     Vec3 planar{state.velocity.x, 0.0, state.velocity.z};
     Vec3 acceleration{intent.x - planar.x, 0.0, intent.z - planar.z};
+    const double demand = length(acceleration);
     double acceleration_limit = p.run_acceleration() * seconds;
     if (!rooted) {
         acceleration = acceleration * p.air_control;
@@ -129,6 +137,8 @@ PreparedMotion prepare_motion_recorded(const MovementState &state, Vec3 intent,
     planar += applied;
     if (diagnostics) {
         diagnostics->input_intent.record(intent);
+        diagnostics->run_demand.record(demand);
+        diagnostics->run_clamped.record(length(acceleration) > acceleration_limit);
         diagnostics->rooted.record(rooted);
         diagnostics->acceleration_limit.record(acceleration_limit);
         diagnostics->run_acceleration_limit.record(acceleration_limit / seconds);

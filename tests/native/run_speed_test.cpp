@@ -1,6 +1,7 @@
 // UNB-014 parity table: the core ground run rule against a float32 model of
 // the 2015 client's Player::updateMove on flat ground (speed 0x49437d..0x494552,
 // target 0x494839..0x494a0f, clamp 0x494a11..0x494b2b, vel += acc 0x495bc5).
+#include "native_core/motion_diagnostics.hpp"
 #include "native_core/runtime.hpp"
 
 #include <cassert>
@@ -168,6 +169,28 @@ int main() {
     const MovementParameters p;
     check(p.run_force == 360.0 && p.mass == 9.0 && p.run_acceleration() == 40.0, "run_force_defaults", 0.0, 0.0);
     check(p.max_forward_speed == 6.0 && p.max_backward_speed == 5.0 && p.max_side_speed == 6.0, "speed_defaults", 0.0, 0.0);
+
+    // Recorded rule inputs: raw move, both candidates, direction, pre-clamp demand and clamp flag.
+    {
+        ActorMotionDiagnostics d;
+        const RunTarget t = original_run_target_recorded(1.0, -0.5, 0.0, {}, &d);
+        check(d.run_move.present && d.run_move.value == Vec3{1.0, -0.5, 0.0}, "records_move", 1.0, -0.5);
+        check(d.run_forward_speed.present && std::abs(d.run_forward_speed.value - 2.5) <= 1e-12, "records_backward_candidate", 1.0, -0.5);
+        check(d.run_side_speed.present && std::abs(d.run_side_speed.value - 6.0) <= 1e-12, "records_side_candidate", 1.0, -0.5);
+        check(std::abs(d.run_speed.value - t.speed) <= 1e-12 && std::abs(d.run_speed.value - std::max(d.run_forward_speed.value, d.run_side_speed.value)) <= 1e-12, "speed_is_max_of_candidates", 1.0, -0.5);
+        check(length(d.run_direction.value - Vec3{1.0 / std::hypot(1.0, 0.5), -0.5 / std::hypot(1.0, 0.5), 0.0}) <= 1e-12, "records_direction", 1.0, -0.5);
+
+        MovementState rest;
+        rest.grounded = rest.static_grounded = true;
+        ActorMotionDiagnostics from_rest;
+        prepare_motion_recorded(rest, {0.0, 0.0, -6.0}, false, 0.032, true, true, {}, &from_rest);
+        check(std::abs(from_rest.run_demand.value - 6.0) <= 1e-12 && from_rest.run_clamped.value &&
+              std::abs(from_rest.acceleration_limit.value - 1.28) <= 1e-12, "demand_above_limit_is_clamped", 0.0, 0.0);
+        ActorMotionDiagnostics near_target;
+        rest.velocity = {0.0, 0.0, -5.5};
+        prepare_motion_recorded(rest, {0.0, 0.0, -6.0}, false, 0.032, true, true, {}, &near_target);
+        check(std::abs(near_target.run_demand.value - 0.5) <= 1e-12 && !near_target.run_clamped.value, "demand_below_limit_is_not_clamped", 0.0, 0.0);
+    }
 
     if (failures) {
         std::fprintf(stderr, "%d run speed checks failed\n", failures);
