@@ -67,7 +67,7 @@ func _key(keycode: Key, ctrl: bool = true, shift: bool = true, pressed: bool = t
 	return event
 
 func _test_registration(shell: Node3D) -> void:
-	checks.check(Array(shell.call("category_ids")) == ["overview", "movement", "collision", "network", "performance"], "built_in_categories_in_tab_order")
+	checks.check(Array(shell.call("category_ids")) == ["overview", "movement", "collision", "network", "performance", "world_collision"], "built_in_categories_in_tab_order")
 	checks.check(shell.call("active_category_id") == "overview", "first_category_active")
 	var unnamed: Node3D = Category.new()
 	checks.check(not shell.call("register_category", unnamed), "empty_id_rejected")

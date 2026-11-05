@@ -11,6 +11,7 @@ const COLLISION = preload("categories/collision_category.gd")
 const NETWORK = preload("categories/network_category.gd")
 # scaffold:preloads begin
 const PERFORMANCE = preload("categories/performance_category.gd")
+const WORLD_COLLISION = preload("categories/world_collision_category.gd")
 # scaffold:preloads end
 
 ## New instances of every built-in category.
@@ -22,6 +23,7 @@ static func create_all() -> Array[Node3D]:
 		NETWORK.new(),
 		# scaffold:instances begin
 		PERFORMANCE.new(),
+		WORLD_COLLISION.new(),
 		# scaffold:instances end
 	]
 	return categories
