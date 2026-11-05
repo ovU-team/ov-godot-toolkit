@@ -1,4 +1,5 @@
 #include "native_core/runtime.hpp"
+#include "native_core/motion_diagnostics.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -66,6 +67,14 @@ PreparedMotion prepare_motion(const MovementState &state, Vec3 intent,
                               bool jump, double seconds, bool rooted,
                               bool static_grounded,
                               const MovementParameters &p) {
+    return prepare_motion_recorded(state, intent, jump, seconds, rooted, static_grounded, p, nullptr);
+}
+
+PreparedMotion prepare_motion_recorded(const MovementState &state, Vec3 intent,
+                                       bool jump, double seconds, bool rooted,
+                                       bool static_grounded,
+                                       const MovementParameters &p,
+                                       ActorMotionDiagnostics *diagnostics) {
     Vec3 planar{state.velocity.x, 0.0, state.velocity.z};
     Vec3 acceleration{intent.x - planar.x, 0.0, intent.z - planar.z};
     double acceleration_limit = p.run_acceleration * seconds;
@@ -73,29 +82,50 @@ PreparedMotion prepare_motion(const MovementState &state, Vec3 intent,
         acceleration = acceleration * p.air_control;
         acceleration_limit *= p.air_acceleration_scale;
     }
-    planar += limit_length(acceleration, acceleration_limit);
+    const Vec3 applied = limit_length(acceleration, acceleration_limit);
+    planar += applied;
+    if (diagnostics) {
+        diagnostics->input_intent.record(intent);
+        diagnostics->rooted.record(rooted);
+        diagnostics->acceleration_limit.record(acceleration_limit);
+        diagnostics->run_acceleration.record(applied / seconds);
+        diagnostics->air_control.record(rooted ? Vec3{} : applied / seconds);
+    }
 
     const double horizontal_speed = length(planar);
+    const Vec3 before_drag = planar;
     if (horizontal_speed > p.resist_speed) {
         const double capped = std::min(horizontal_speed, p.max_resist_speed);
         planar = planar * ((capped - p.resist_factor * seconds * (capped - p.resist_speed)) / horizontal_speed);
     }
+    if (diagnostics) diagnostics->planar_drag.record((planar - before_drag) / seconds);
 
     double vy = state.vertical_velocity;
     bool launched = false;
+    double gravity_change = 0.0;
     if (jump && rooted && state.vertical_velocity <= 0.0) {
         vy = p.jump_velocity;
         launched = true;
     } else if (static_grounded) {
         vy = 0.0;
     } else {
+        const double before_gravity = vy;
         vy = std::max(vy - p.gravity * seconds, -p.max_fall_speed);
+        gravity_change = vy - before_gravity;
     }
+    const double before_resist = vy;
     if (vy > p.resist_speed) {
         vy = std::min(vy, p.max_resist_speed);
         vy -= p.resist_factor * seconds * (vy - p.resist_speed);
     }
-    return {{planar.x, vy, planar.z}, launched};
+    const Vec3 velocity{planar.x, vy, planar.z};
+    if (diagnostics) {
+        diagnostics->gravity.record(gravity_change / seconds);
+        diagnostics->vertical_drag.record((vy - before_resist) / seconds);
+        diagnostics->jump_launched.record(launched);
+        diagnostics->prepared_velocity.record(velocity);
+    }
+    return {velocity, launched};
 }
 
 QueryResult resolve_static_motion(Vec3 origin, Vec3 displacement,
