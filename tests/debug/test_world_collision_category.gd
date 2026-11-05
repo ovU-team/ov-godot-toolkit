@@ -101,12 +101,11 @@ func _check_provider() -> void:
 	var rotated: Array = snapshot["colliders"].filter(func(c: Dictionary) -> bool: return c["object_id"] == "source_rotated")
 	checks.check(rotated.size() == 1 and (rotated[0]["segments"] as PackedVector3Array).size() == 36, "mesh_drawn_as_its_18_edges")
 	checks.check(rotated.size() == 1 and rotated[0]["provenance"]["source_sha256"] == Fixture.PILLAR_SHA, "source_sha256_recorded")
-	var drawn: ImmediateMesh = category.get("_mesh")
-	var with_meshes: int = _drawn_vertices(drawn)
+	var with_meshes: int = category.call("drawn_wire_vertices")
 	checks.check(with_meshes > 72, "wireframes_drawn")
 	checks.check(category.call("world_labels").size() > 0, "colliders_labelled")
 	category.call("set_item_enabled", Index.KIND_MESH, false)
-	checks.check(_drawn_vertices(drawn) < with_meshes, "kind_toggle_hides_its_drawing")
+	checks.check(int(category.call("drawn_wire_vertices")) < with_meshes, "kind_toggle_hides_its_drawing")
 	category.call("set_item_enabled", Index.KIND_MESH, true)
 	checks.check(category.call("value_text", "last_blocked") == "none published", "no_blocked_move_yet")
 	shell.call("publish", "world_collision_blocked", {"ok": false, "error": "static_object_collision", "object_id": "source_rotated"})
@@ -141,11 +140,6 @@ func _check_motion_unchanged() -> void:
 	made[0].free()
 	await physics_frame
 	checks.check(_walks() == baseline, "motion_unchanged_after_removal")
-
-func _drawn_vertices(drawn: ImmediateMesh) -> int:
-	if drawn == null or drawn.get_surface_count() != 1:
-		return 0
-	return (drawn.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
 
 func _walks() -> Array:
 	var results: Array = []

@@ -41,6 +41,10 @@ var _colliders: Array[Dictionary] = []
 var _terrain: Object
 var _terrain_spacing: float = 8.0
 var _edges: Dictionary = {}
+## World-space line pairs per body RID, built once: indexed bodies are static.
+var _body_lines: Dictionary = {}
+## Bodies whose build a time budget interrupted: RID -> [next shape index, lines so far].
+var _partial: Dictionary = {}
 
 ## Indexes the loaded colliders. `volumes` holds trigger or blocker boxes
 ## {object_id, transform (Transform3D), min, max (Vector3, local)} when the
@@ -50,6 +54,8 @@ func configure(catalog: Dictionary, body_objects: Dictionary, boxes: Object = nu
 	_assets = catalog.get("assets", {}) if catalog.get("assets") is Dictionary else {}
 	_colliders.clear()
 	_edges.clear()
+	_body_lines.clear()
+	_partial.clear()
 	_terrain = terrain if terrain != null and bool(terrain.call("is_bound")) else null
 	if _terrain != null:
 		_terrain_spacing = maxf(float(_terrain.call("get_spacing")), 1.0)
@@ -83,8 +89,18 @@ func totals() -> Dictionary:
 
 ## Colliders whose bounds come within `radius` of `origin`, nearest first:
 ## {origin, radius, counts {kind: n}, colliders [{kind, object_id, distance,
-## aabb, segments (world-space line pairs), provenance}], terrain_segments}.
-func snapshot(origin: Vector3, radius: float) -> Dictionary:
+## aabb, segments (world-space line pairs), provenance}], terrain_segments,
+## complete, pending}.
+##
+## A body's wireframe is built from its physics shapes the first time it is in
+## range and kept. With `budget_usec` >= 0, building stops once that many
+## microseconds have passed (nearest bodies first, checked after every shape,
+## so an interior of hundreds of hulls spans several calls): the remaining
+## colliders are still counted and listed, with empty segments, `complete` is
+## false and `pending` counts them; calling again continues the work. A
+## negative budget builds everything in this call.
+func snapshot(origin: Vector3, radius: float, budget_usec: int = -1) -> Dictionary:
+	var started: int = Time.get_ticks_usec()
 	var found: Array[Dictionary] = []
 	var counts: Dictionary = {}
 	for kind: String in KINDS:
@@ -99,12 +115,23 @@ func snapshot(origin: Vector3, radius: float) -> Dictionary:
 			continue
 		counts[collider["kind"]] += 1
 		found.append({"kind": collider["kind"], "object_id": collider["object_id"], "distance": distance, "aabb": aabb,
-			"segments": collider["segments"] if collider.has("segments") else _body_segments(collider["body"]),
+			"segments": collider.get("segments", PackedVector3Array()), "body": collider.get("body", RID()),
 			"provenance": provenance(collider["object_id"], collider["kind"])})
 	found.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["distance"] < b["distance"])
+	var pending: int = 0
+	for entry: Dictionary in found:
+		var body: RID = entry["body"]
+		entry.erase("body")
+		if not body.is_valid():
+			continue
+		if not _body_lines.has(body) and not _build_body(body, started + budget_usec if budget_usec >= 0 else -1):
+			pending += 1
+			continue
+		entry["segments"] = _body_lines[body]
 	var terrain: PackedVector3Array = _terrain_segments(origin, radius)
 	counts[KIND_TERRAIN] = terrain.size() / 2
-	return {"origin": origin, "radius": radius, "counts": counts, "colliders": found, "terrain_segments": terrain}
+	return {"origin": origin, "radius": radius, "counts": counts, "colliders": found, "terrain_segments": terrain,
+		"complete": pending == 0, "pending": pending}
 
 ## Catalog provenance of one collider: {object_id, class, asset, source_sha256,
 ## collision_profile, step}. Unknown object ids get step NO_SOURCE.
@@ -175,7 +202,7 @@ func _shape_edges(shape: RID) -> PackedVector3Array:
 				for edge: Array in [[0, 1], [1, 2], [2, 0]]:
 					var a: Vector3 = faces[corner + edge[0]]
 					var b: Vector3 = faces[corner + edge[1]]
-					var key: Array = [a, b] if str(a) < str(b) else [b, a]
+					var key: Array = [a, b] if a < b else [b, a]
 					if not seen.has(key):
 						seen[key] = true
 						lines.append(a)
@@ -185,14 +212,25 @@ func _shape_edges(shape: RID) -> PackedVector3Array:
 	_edges[shape] = lines
 	return lines
 
-func _body_segments(body: RID) -> PackedVector3Array:
+## Adds a body's world-space lines shape by shape until `deadline_usec`
+## (Time.get_ticks_usec(); negative for none). True once the body is complete.
+func _build_body(body: RID, deadline_usec: int) -> bool:
+	var progress: Array = _partial.get(body, [0, PackedVector3Array()])
+	_partial.erase(body)  # sole owner of the lines while appending
+	var next: int = progress[0]
+	var segments: PackedVector3Array = progress[1]
+	progress.clear()
 	var xform: Transform3D = PhysicsServer3D.body_get_state(body, PhysicsServer3D.BODY_STATE_TRANSFORM)
-	var segments: PackedVector3Array = PackedVector3Array()
-	for index: int in PhysicsServer3D.body_get_shape_count(body):
-		var shape_xform: Transform3D = xform * PhysicsServer3D.body_get_shape_transform(body, index)
-		for point: Vector3 in _shape_edges(PhysicsServer3D.body_get_shape(body, index)):
-			segments.append(shape_xform * point)
-	return segments
+	var count: int = PhysicsServer3D.body_get_shape_count(body)
+	while next < count:
+		if deadline_usec >= 0 and Time.get_ticks_usec() >= deadline_usec:
+			_partial[body] = [next, segments]
+			return false
+		var shape_xform: Transform3D = xform * PhysicsServer3D.body_get_shape_transform(body, next)
+		segments.append_array(shape_xform * _shape_edges(PhysicsServer3D.body_get_shape(body, next)))
+		next += 1
+	_body_lines[body] = segments
+	return true
 
 func _terrain_segments(origin: Vector3, radius: float) -> PackedVector3Array:
 	var segments: PackedVector3Array = PackedVector3Array()

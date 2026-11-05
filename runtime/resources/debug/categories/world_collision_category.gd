@@ -15,6 +15,12 @@ extends "../debug_category.gd"
 ##
 ## Reading the index never touches physics state, so turning the category on
 ## or off cannot change a movement result.
+##
+## Wireframes are built over several frames: each refresh spends at most
+## BUILD_BUDGET_USEC building the wireframes of colliders it has not drawn
+## before (nearest first) and redraws as they arrive; built wireframes are kept,
+## so later refreshes only select and draw. Collider and terrain lines go into
+## one ArrayMesh surface per kind instead of per-vertex immediate drawing.
 
 const Index = preload("../world_collision_index.gd")
 
@@ -42,6 +48,8 @@ const VALUE_CHARACTERS: int = 26
 const LABELLED: int = 5
 ## Origin movement (metres) that rebuilds the drawing.
 const REDRAW_DISTANCE: float = 0.5
+## Wireframe building time one refresh may spend, microseconds.
+const BUILD_BUDGET_USEC: int = 2000
 
 ## Drawing radius around the provider's origin, metres.
 var radius: float = 40.0
@@ -49,6 +57,8 @@ var radius: float = 40.0
 var _snapshot: Dictionary = {}
 var _index: Object
 var _last_blocked: Dictionary = {}
+var _wire: ArrayMesh
+var _wire_instance: MeshInstance3D
 
 func _init() -> void:
 	id = "world_collision"
@@ -91,9 +101,12 @@ func refresh() -> void:
 	var origin: Vector3 = provided.get("origin", Vector3.ZERO)
 	var reach: float = float(provided.get("radius", radius))
 	if not _snapshot.is_empty() and _snapshot["index"] == _index and is_equal_approx(float(_snapshot["radius"]), reach) \
-			and (_snapshot["origin"] as Vector3).distance_to(origin) <= REDRAW_DISTANCE:
+			and bool(_snapshot.get("complete", true)) and (_snapshot["origin"] as Vector3).distance_to(origin) <= REDRAW_DISTANCE:
 		return
-	_snapshot = _index.call("snapshot", origin, reach)
+	if not _snapshot.is_empty() and _snapshot["index"] == _index and not bool(_snapshot.get("complete", true)) \
+			and (_snapshot["origin"] as Vector3).distance_to(origin) <= REDRAW_DISTANCE:
+		origin = _snapshot["origin"]  # finish the pending build before following the origin
+	_snapshot = _index.call("snapshot", origin, reach, BUILD_BUDGET_USEC)
 	_snapshot["index"] = _index
 	var counts: Dictionary = _snapshot["counts"]
 	for row: Dictionary in KIND_ROWS:
@@ -136,6 +149,8 @@ func _blocked_kind(object_id: String) -> String:
 	return ""
 
 func draw_world() -> void:
+	_ensure_wire()
+	_wire.clear_surfaces()
 	if _snapshot.is_empty():
 		return
 	var colors: Dictionary = {}
@@ -143,24 +158,69 @@ func draw_world() -> void:
 		colors[row["key"]] = row["color"]
 	var origin: Vector3 = _snapshot["origin"]
 	ring(origin + Vector3(0, 0.05, 0), float(_snapshot["radius"]), Color(1, 1, 1, 0.35))
+	var by_kind: Dictionary = {}
 	if is_item_enabled(Index.KIND_TERRAIN):
-		_lines(_snapshot["terrain_segments"], (colors[Index.KIND_TERRAIN] as Color).darkened(0.3))
+		by_kind[Index.KIND_TERRAIN] = (_snapshot["terrain_segments"] as PackedVector3Array).duplicate()
 	var labelled: int = 0
 	for collider: Dictionary in _snapshot["colliders"]:
 		var kind: String = collider["kind"]
 		if not is_item_enabled(kind):
 			continue
-		_lines(collider["segments"], colors[kind])
+		var points: PackedVector3Array = by_kind.get(kind, PackedVector3Array())
+		by_kind.erase(kind)  # sole owner, so appending does not copy the array
+		points.append_array(collider["segments"])
+		by_kind[kind] = points
 		if labelled < LABELLED:
 			labelled += 1
 			var aabb: AABB = collider["aabb"]
 			var source: Dictionary = collider["provenance"]
 			var top: Vector3 = Vector3(clampf(origin.x, aabb.position.x, aabb.end.x), aabb.end.y, clampf(origin.z, aabb.position.z, aabb.end.z))
 			world_label(top + Vector3(0, 0.3, 0), "%s · %s" % [str(source["object_id"]).left(10), source["step"]], colors[kind])
+	for row: Dictionary in KIND_ROWS:
+		var points: PackedVector3Array = by_kind.get(row["key"], PackedVector3Array())
+		if points.size() < 2:
+			continue
+		var color: Color = row["color"]
+		var tint: PackedColorArray = PackedColorArray()
+		tint.resize(points.size())
+		tint.fill(color.darkened(0.3) if row["key"] == Index.KIND_TERRAIN else color)
+		var arrays: Array = []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = points
+		arrays[Mesh.ARRAY_COLOR] = tint
+		_wire.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arrays)
 
-func _lines(segments: PackedVector3Array, color: Color) -> void:
-	for index: int in range(0, segments.size() - 1, 2):
-		line(segments[index], segments[index + 1], color)
+func clear_world() -> void:
+	super.clear_world()
+	if _wire != null:
+		_wire.clear_surfaces()
+
+## Collider and terrain line vertices drawn by the last redraw.
+func drawn_wire_vertices() -> int:
+	var total: int = 0
+	if _wire != null:
+		for surface: int in _wire.get_surface_count():
+			total += _wire.surface_get_array_len(surface)
+	return total
+
+## The wire mesh sits at the world origin (segments are world-space) and uses
+## the same vertex-colour material settings as the immediate drawing, so it
+## needs no shader of its own.
+func _ensure_wire() -> void:
+	if _wire != null:
+		return
+	_wire = ArrayMesh.new()
+	_wire_instance = MeshInstance3D.new()
+	_wire_instance.mesh = _wire
+	_wire_instance.top_level = true
+	_wire_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var material: StandardMaterial3D = StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.vertex_color_use_as_albedo = true
+	material.no_depth_test = true
+	material.render_priority = 10
+	_wire_instance.material_override = material
+	add_child(_wire_instance)
 
 static func _cut(text: String, limit: int = VALUE_CHARACTERS) -> String:
 	return text if text.length() <= limit else text.left(limit - 1) + "…"
