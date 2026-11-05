@@ -9,6 +9,8 @@ extends Node3D
 ## - Forward key events to handle_input() when the host wants the shell to see
 ##   them; it returns true when it used the event. Ctrl+Shift+F1 cycles
 ##   off -> compact -> full; Ctrl+Shift+Left/Right switch category in full.
+##   The full header has an "x" button that turns the shell off; there is no
+##   Escape binding, as Escape belongs to the game.
 ## - Set reserved_top to the height of the host's own top HUD band; no panel or
 ##   world label is placed in it.
 ## - Feed data either by pushing (publish(topic, data), e.g. "motion" frames) or
@@ -532,6 +534,10 @@ func _build_column(area: Rect2, category: Node3D) -> void:
 	edit.button_pressed = edit_mode
 	edit.toggled.connect(func(on: bool) -> void: set_edit_mode.call_deferred(on))
 	header.add_child(edit)
+	var close: Button = Style.button("x")
+	close.name = "Close"
+	close.pressed.connect(func() -> void: set_mode.call_deferred(Mode.OFF))
+	header.add_child(close)
 	body.add_child(header)
 	var tabs: VBoxContainer = Style.rows(1)
 	body.add_child(tabs)
@@ -629,7 +635,7 @@ func _build_strip(area: Rect2) -> void:
 	var limit: float = area.size.x - Style.px(Style.PADDING) * 2.0
 	var line: HBoxContainer = null
 	var used: float = 0.0
-	for definition: Dictionary in overview.call("rows"):
+	for definition: Dictionary in overview.call("strip_rows"):
 		var key: String = definition["key"]
 		var item: HBoxContainer = Style.line(3)
 		item.add_child(Style.label(definition.get("short", definition["label"]), Style.MUTED))

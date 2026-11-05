@@ -130,11 +130,19 @@ func _rect(rect: Rect2) -> Array:
 
 ## Overview values the scenario can supply; fps and ping stay unknown.
 func _overview() -> Dictionary:
+	var rows: Array[Dictionary] = [{"key": "state", "label": "State", "value": "scripted"}, {"key": "source", "label": "Source", "value": "motion scenario"}]
 	if frame.is_empty():
-		return {"world": "scenario", "version": version}
+		return {"world": "scenario", "version": version, "rows": rows}
 	var position: Vector3 = frame["positions"]["local"]
 	return {"world": "scenario " + str(frame["scenario"]), "godot": position,
-		"torque": Vector3(position.x, -position.z, position.y), "version": version, "tick": frame["tick"]}
+		"torque": Vector3(position.x, -position.z, position.y), "version": version, "tick": frame["tick"], "rows": rows}
+
+## A fixed frame-time trace so the Performance graph is the same in every capture.
+func _performance() -> Dictionary:
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	for index: int in 240:
+		samples.append(16.7 + 4.0 * sin(index * 0.15) + (22.0 if index % 61 == 0 else 0.0))
+	return {"frame_samples": samples}
 
 func _addon_version() -> String:
 	var text: String = FileAccess.get_file_as_string("res://addons/ov_toolkit/manifest.json")
@@ -182,6 +190,7 @@ func _build_scene(reserved_top: float) -> void:
 	shell.auto_refresh = false
 	Categories.install(shell)
 	shell.call("set_provider", "overview", _overview)
+	shell.call("set_provider", "performance", _performance)
 	world.add_child(shell)
 
 ## Floor grid and the scenario wall, drawn as plain geometry behind the overlay.

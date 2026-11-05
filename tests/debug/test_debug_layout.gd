@@ -2,7 +2,7 @@ extends SceneTree
 ## Debug shell layout: every category, at every compactness level, fits window
 ## sizes 800x600, 1280x720 and 2560x1440 at display scales 1 and 2 with
 ## reserved_top 0 and 40 (see debug_layout_checks.gd for what "fits" asserts).
-## Movement is also checked in edit mode with expanded captions and with the
+## Overview is fed five host rows and Performance a full frame graph. Movement is also checked in edit mode with expanded captions and with the
 ## formula text panel, and a resized viewport lays the shell out again.
 
 const Checks = preload("res://tests/debug/debug_layout_checks.gd")
@@ -10,7 +10,15 @@ const Scenarios = preload("res://tests/motion_debug/motion_scenarios.gd")
 const CATEGORIES: Array[String] = ["overview", "movement", "collision", "network", "performance"]
 ## Wide but realistic host values.
 const OVERVIEW: Dictionary = {"world": "Hub2012", "torque": Vector3(-1234.56, 2345.67, -123.45),
-	"godot": Vector3(-1234.56, -123.45, -2345.67), "version": "0.51.0-dev.21", "tick": 1234567, "fps": 144, "ping": 230}
+	"godot": Vector3(-1234.56, -123.45, -2345.67), "version": "0.51.0-dev.21", "tick": 1234567, "fps": 144, "ping": 230, "rows": OVERVIEW_ROWS}
+## Five host rows after the fixed ones, as the client feeds them.
+const OVERVIEW_ROWS: Array[Dictionary] = [
+	{"key": "state", "label": "State", "value": "running / authoritative"},
+	{"key": "source", "label": "Source", "value": "local-prediction-with-reconciliation"},
+	{"key": "avatar", "label": "Avatar", "value": "Player_Male_01"},
+	{"key": "terrain", "label": "Terrain", "value": "Hub2012_Underground_Terrain"},
+	{"key": "material", "label": "Material", "value": "terrain.grass.dry"},
+]
 const HOST_ROWS: Array[Dictionary] = [
 	{"key": "frame", "label": "Frame avg / p95 / p99", "value": "16.67 / 18.20 / 21.04 ms"},
 	{"key": "physics", "label": "Physics", "value": "0.42 ms"},
@@ -41,6 +49,12 @@ func _run() -> void:
 	await checks.layout_matrix("movement", func(shell: Node3D) -> void:
 		_feed(shell)
 		shell.call("get_category", "movement").set("show_formulas", true))
+	await checks.layout_matrix("performance", func(shell: Node3D) -> void:
+		_feed(shell)
+		var frames: PackedFloat32Array = PackedFloat32Array()
+		for index: int in 240:
+			frames.append(16.7 + index % 40)
+		shell.call("set_provider", "performance", func() -> Dictionary: return {"frame_samples": frames, "Physics": "0.42 ms"}))
 	await _check_resize()
 	holder.free()
 	checks.finish("debug_layout")

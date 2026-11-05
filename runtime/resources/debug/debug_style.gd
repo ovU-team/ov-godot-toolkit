@@ -118,3 +118,62 @@ static func line(separation: int = 4) -> HBoxContainer:
 ## Width of `text` at the panel font size in `control`'s font.
 static func text_width(control: Control, text: String) -> float:
 	return ceilf(control.get_theme_font("font").get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size()).x)
+
+## Sparkline of the samples it was given, with optional horizontal reference
+## lines. It reads only its own samples: the host or category decides what they
+## are. The vertical axis runs from 0 to max(`floor_value`, largest sample).
+class Graph extends Control:
+	## Graph height in text lines.
+	const HEIGHT_LINES: float = 4.0
+	const LINE_COLOR: Color = Color(1.0, 0.85, 0.3)
+	const REFERENCE_COLOR: Color = Color(1, 1, 1, 0.28)
+
+	## Samples drawn left to right, oldest first.
+	var samples: PackedFloat32Array = PackedFloat32Array():
+		set(value):
+			samples = value
+			queue_redraw()
+	## Values that get a faint horizontal line.
+	var references: PackedFloat32Array = PackedFloat32Array()
+	## Smallest value the vertical axis spans.
+	var floor_value: float = 1.0
+	## Sample count the width spans; a shorter history fills from the left.
+	var capacity: int = 2
+
+	var _points: PackedVector2Array = PackedVector2Array()
+
+	func _init(height: float) -> void:
+		custom_minimum_size = Vector2(0.0, height)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	## Top of the vertical axis for the current samples.
+	func axis_top() -> float:
+		var top: float = floor_value
+		for value: float in samples:
+			top = maxf(top, value)
+		return top
+
+	## Point of a value at index `index` in a graph `area` big.
+	func point_for(index: int, value: float, area: Vector2, top: float) -> Vector2:
+		var x: float = area.x * index / maxf(capacity - 1, 1)
+		return Vector2(x, area.y - clampf(value / top, 0.0, 1.0) * area.y)
+
+	## The polyline last drawn (or what _draw would draw now), one point per sample.
+	func points() -> PackedVector2Array:
+		_points.resize(samples.size())
+		var top: float = axis_top()
+		for index: int in samples.size():
+			_points[index] = point_for(index, samples[index], size, top)
+		return _points
+
+	func _draw() -> void:
+		var top: float = axis_top()
+		for value: float in references:
+			var y: float = size.y - clampf(value / top, 0.0, 1.0) * size.y
+			draw_line(Vector2(0.0, y), Vector2(size.x, y), REFERENCE_COLOR, 1.0)
+		if samples.size() >= 2:
+			draw_polyline(points(), LINE_COLOR, 1.0)
+
+## Graph widget at the shell's font-derived height.
+static func graph() -> Graph:
+	return Graph.new(Graph.HEIGHT_LINES * ceilf(ThemeDB.fallback_font.get_height(font_size())))
