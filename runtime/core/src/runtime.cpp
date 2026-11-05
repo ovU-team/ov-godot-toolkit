@@ -63,6 +63,49 @@ std::int64_t TimingScheduler::next_deadline_us(Clock clock) const {
     return static_cast<std::int64_t>(issued_[index] + 1) * periods[index];
 }
 
+const char *run_speed_axis_name(RunSpeedAxis axis) {
+    switch (axis) {
+    case RunSpeedAxis::Forward: return "forward";
+    case RunSpeedAxis::Backward: return "backward";
+    case RunSpeedAxis::Side: return "side";
+    case RunSpeedAxis::None: break;
+    }
+    return "none";
+}
+
+RunTarget original_run_target(double move_x, double move_y, double yaw,
+                              const MovementParameters &p) {
+    return original_run_target_recorded(move_x, move_y, yaw, p, nullptr);
+}
+
+RunTarget original_run_target_recorded(double move_x, double move_y, double yaw,
+                                       const MovementParameters &p,
+                                       ActorMotionDiagnostics *diagnostics) {
+    RunTarget target;
+    if (std::isfinite(move_x) && std::isfinite(move_y) && std::isfinite(yaw)) {
+        const double x = std::clamp(move_x, -1.0, 1.0);
+        const double y = std::clamp(move_y, -1.0, 1.0);
+        const double magnitude = std::hypot(x, y);
+        const double along = y > 0.0 ? p.max_forward_speed * y : p.max_backward_speed * std::abs(y);
+        const double side = p.max_side_speed * std::abs(x);
+        if (magnitude > 0.0 && std::max(along, side) > 0.0) {
+            // Side is kept unless strictly below the forward/backward value (0x4944be).
+            target.axis = side >= along ? RunSpeedAxis::Side : (y > 0.0 ? RunSpeedAxis::Forward : RunSpeedAxis::Backward);
+            target.speed = std::max(along, side);
+            const double local_x = x * target.speed / magnitude;
+            const double local_z = -y * target.speed / magnitude;
+            const double c = std::cos(yaw);
+            const double s = std::sin(yaw);
+            target.velocity = {local_x * c + local_z * s, 0.0, local_z * c - local_x * s};
+        }
+    }
+    if (diagnostics) {
+        diagnostics->run_speed.record(target.speed);
+        diagnostics->run_speed_axis.record(run_speed_axis_name(target.axis));
+    }
+    return target;
+}
+
 PreparedMotion prepare_motion(const MovementState &state, Vec3 intent,
                               bool jump, double seconds, bool rooted,
                               bool static_grounded,
@@ -77,7 +120,7 @@ PreparedMotion prepare_motion_recorded(const MovementState &state, Vec3 intent,
                                        ActorMotionDiagnostics *diagnostics) {
     Vec3 planar{state.velocity.x, 0.0, state.velocity.z};
     Vec3 acceleration{intent.x - planar.x, 0.0, intent.z - planar.z};
-    double acceleration_limit = p.run_acceleration * seconds;
+    double acceleration_limit = p.run_acceleration() * seconds;
     if (!rooted) {
         acceleration = acceleration * p.air_control;
         acceleration_limit *= p.air_acceleration_scale;
@@ -88,6 +131,7 @@ PreparedMotion prepare_motion_recorded(const MovementState &state, Vec3 intent,
         diagnostics->input_intent.record(intent);
         diagnostics->rooted.record(rooted);
         diagnostics->acceleration_limit.record(acceleration_limit);
+        diagnostics->run_acceleration_limit.record(acceleration_limit / seconds);
         diagnostics->run_acceleration.record(applied / seconds);
         diagnostics->air_control.record(rooted ? Vec3{} : applied / seconds);
     }

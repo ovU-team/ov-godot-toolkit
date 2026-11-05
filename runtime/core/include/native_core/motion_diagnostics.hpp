@@ -65,9 +65,12 @@ struct MotionSegment {
 
 /// Per-actor values of one movement tick, in metres, seconds and m/s.
 struct ActorMotionDiagnostics {
-    Recorded<Vec3> input_intent;            ///< Requested planar velocity.
+    Recorded<Vec3> input_intent;            ///< Requested planar velocity (the run target for raw move input).
+    Recorded<double> run_speed;             ///< Run target speed from raw move input; absent for intent callers.
+    Recorded<std::string> run_speed_axis;   ///< Cap that set run_speed: forward, backward, side or none.
     Recorded<Vec3> run_acceleration;        ///< Planar velocity change per second from run or air acceleration.
     Recorded<double> acceleration_limit;    ///< Largest planar velocity change allowed this tick.
+    Recorded<double> run_acceleration_limit; ///< acceleration_limit per second, m/s^2 (runForce / mass, scaled in the air).
     Recorded<bool> rooted;                  ///< Static or player support at the start of the tick.
     Recorded<Vec3> air_control;             ///< Planar velocity change per second applied under air control; zero when rooted.
     Recorded<Vec3> planar_drag;             ///< Planar velocity change per second from resistance.
@@ -138,6 +141,12 @@ struct PeerContextDiagnostics {
     /// Returns the entry for `id`, creating it on first use.
     PeerDiagnostics &peer(const std::string &id);
 };
+
+/// original_run_target() that also records run_speed and run_speed_axis into
+/// `diagnostics` when it is non-null. The returned target is identical.
+RunTarget original_run_target_recorded(double move_x, double move_y, double yaw,
+                                       const MovementParameters &parameters,
+                                       ActorMotionDiagnostics *diagnostics);
 
 /// prepare_motion() that also records its intermediate forces into
 /// `diagnostics` when it is non-null. The returned motion is identical to

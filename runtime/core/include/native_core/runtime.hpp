@@ -76,8 +76,14 @@ struct MovementState {
     bool ceiling{};
 };
 
+/// Run values are the 2015 client PlayerData constructor defaults (0x48c2e0);
+/// the server datablock sends mass (9) but none of the run fields.
 struct MovementParameters {
-    double run_acceleration{360.0 / 9.0};
+    double run_force{360.0};          ///< runForce, datablock +0x264, literal 0x75c4e4.
+    double mass{9.0};                 ///< mass, literal 0x7620d8.
+    double max_forward_speed{6.0};    ///< maxForwardSpeed, +0x270, literal 0x75c4e0, m/s.
+    double max_backward_speed{5.0};   ///< maxBackwardSpeed, +0x274, literal 0x756454, m/s.
+    double max_side_speed{6.0};       ///< maxSideSpeed, +0x278, literal 0x75c4e0, m/s.
     double air_control{0.1};
     double air_acceleration_scale{0.3};
     double gravity{20.0};
@@ -86,7 +92,38 @@ struct MovementParameters {
     double resist_speed{38.0};
     double max_resist_speed{80.0};
     double resist_factor{1.0};
+
+    /// Ground run acceleration limit in m/s^2: runForce / mass, applied per
+    /// tick as runForce / mass * TickSec (0x494a9b..0x494aa7).
+    double run_acceleration() const { return run_force / mass; }
 };
+
+/// Per-direction cap that set a run target's speed.
+enum class RunSpeedAxis { None, Forward, Backward, Side };
+
+/// Lowercase name of `axis` ("none", "forward", "backward", "side").
+const char *run_speed_axis_name(RunSpeedAxis axis);
+
+/// Ground run target velocity of one raw move input.
+struct RunTarget {
+    Vec3 velocity{};                        ///< World planar target velocity (y = 0), m/s.
+    double speed{};                         ///< Target speed, m/s.
+    RunSpeedAxis axis{RunSpeedAxis::None};  ///< Cap that won the max-of-axes rule.
+};
+
+/// Original 2015 ground run target (Player::updateMove 0x49437d..0x494552,
+/// flat-ground part of 0x494839..0x494a0f).
+///
+/// `move_x` is strafe (+right) and `move_y` is forward (+forward), the
+/// original Move x/y; each is clamped to [-1, 1] and analog values are kept.
+/// Speed is max(move_y > 0 ? forward * move_y : backward * |move_y|,
+/// side * |move_x|), with the side cap winning a tie. The direction is the raw
+/// (move_x, move_y) normalized on its own, so a full keyboard diagonal runs at
+/// 6 m/s at 45 degrees and (0.5, 0.5) at 3 m/s. The local vector (x, 0, -y) is
+/// rotated by `yaw` radians about +Y into world space, matching a Godot node
+/// whose rotation.y is `yaw`. Zero or non-finite input yields a zero target.
+RunTarget original_run_target(double move_x, double move_y, double yaw,
+                              const MovementParameters &parameters = {});
 
 struct PreparedMotion {
     Vec3 velocity{};
@@ -96,6 +133,9 @@ struct PreparedMotion {
 /// Prepares planar acceleration, air control, drag, jump, gravity and vertical
 /// resistance using world_movement_step.gd constants; output is an immutable
 /// requested velocity until the caller accepts a static/player movement step.
+/// `intent` is the world planar target velocity; for the original ground run
+/// it is original_run_target().velocity. When rooted, the planar change per
+/// call is limited to run_acceleration() * seconds.
 PreparedMotion prepare_motion(const MovementState &state, Vec3 intent,
                               bool jump, double seconds, bool rooted,
                               bool static_grounded,
