@@ -10,6 +10,13 @@ this repository's tests/ directory, then writes:
   <out>/<scenario>/motion.gif         with --gif (needs ffmpeg)
   <out>/capture.json                  SHA-256 and drawn/absent item states per image
 
+Determinism: the view's text scale is set explicitly (--ui-scale, default 1)
+and never read from the display's screen scale or DPI, and the scene renders in
+a fixed SubViewport of 1280x720 times that scale. The window size, monitor and
+OS display scaling therefore cannot change an image. Ticks advance one
+simulation step per image, never by wall time. The GIF palette and encoding
+are ffmpeg's (same version, same input frames, same bytes).
+
 With --repeat the whole capture runs twice (<out>/run-1, <out>/run-2) and the
 command fails unless both runs produced byte-identical images.
 
@@ -44,12 +51,15 @@ def sha256(path: Path) -> str:
 
 
 def capture(godot: str, project: Path, out: Path, scenarios: list[str], ticks: dict[str, list[int]],
-            frames: bool, gif: bool) -> dict:
+            frames: bool, gif: bool, formulas: bool = False, ui_scale: float = 1.0) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     summary: dict = {"scenarios": {}}
     for scenario in scenarios:
         command = [godot, "--path", str(project), "--resolution", "320x180", "--script", SCRIPT, "--",
                    "--scenario", scenario, "--out", str(out), "--ticks", ",".join(map(str, ticks[scenario]))]
+        command += ["--ui-scale", str(ui_scale)]
+        if formulas:
+            command.append("--formulas")
         if frames or gif:
             command.append("--frames")
         result = subprocess.run(command, text=True, capture_output=True, timeout=300)
@@ -69,7 +79,10 @@ def capture(godot: str, project: Path, out: Path, scenarios: list[str], ticks: d
             subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-framerate", "15", "-i", str(directory / "frames/frame_%03d.png"),
                             "-vf", "scale=960:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse",
                             str(directory / "motion.gif")], check=True)
-        summary["scenarios"][scenario] = {"ticks": ticks[scenario], "images": images}
+        entry = {"ticks": ticks[scenario], "images": images}
+        if gif:
+            entry["gif_sha256"] = sha256(directory / "motion.gif")
+        summary["scenarios"][scenario] = entry
     (out / "capture.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
     return summary
 
@@ -81,6 +94,9 @@ def compare(first: dict, second: dict) -> list[str]:
         for name, image in entry["images"].items():
             if other.get(name, {}).get("sha256") != image["sha256"]:
                 differences.append(f"{scenario}/{name}")
+    for scenario, entry in first["scenarios"].items():
+        if entry.get("gif_sha256") != second["scenarios"][scenario].get("gif_sha256"):
+            differences.append(f"{scenario}/motion.gif")
     return differences
 
 
@@ -94,6 +110,9 @@ def main() -> int:
                         help="override the screenshot ticks of one scenario")
     parser.add_argument("--frames", action="store_true", help="also save every tick for GIFs")
     parser.add_argument("--gif", action="store_true", help="also encode frames into motion.gif (ffmpeg)")
+    parser.add_argument("--formulas", action="store_true", help="show the formula panel")
+    parser.add_argument("--ui-scale", type=float, default=1.0,
+                        help="fixed view text scale; images render at this multiple of 1280x720 (default 1)")
     parser.add_argument("--repeat", action="store_true", help="capture twice and require byte-identical images")
     args = parser.parse_args()
     scenarios = args.scenario or SCENARIOS
@@ -105,14 +124,16 @@ def main() -> int:
         ticks[name] = [int(value) for value in values.split(",")]
     project = args.project.resolve(strict=True)
     if not args.repeat:
-        summary = capture(args.godot, project, args.out.resolve(), scenarios, ticks, args.frames, args.gif)
+        summary = capture(args.godot, project, args.out.resolve(), scenarios, ticks, args.frames, args.gif, args.formulas, args.ui_scale)
         count = sum(len(entry["images"]) for entry in summary["scenarios"].values())
         print(json.dumps({"ok": True, "images": count, "out": str(args.out.resolve())}))
         return 0
-    runs = [capture(args.godot, project, args.out.resolve() / f"run-{index}", scenarios, ticks, args.frames, args.gif)
+    runs = [capture(args.godot, project, args.out.resolve() / f"run-{index}", scenarios, ticks, args.frames, args.gif, args.formulas, args.ui_scale)
             for index in (1, 2)]
     differences = compare(*runs)
     count = sum(len(entry["images"]) for entry in runs[0]["scenarios"].values())
+    gifs = sum(1 for entry in runs[0]["scenarios"].values() if "gif_sha256" in entry)
+    count += gifs
     report = {"ok": not differences, "images": count, "byte_identical": count - len(differences),
               "different": differences, "out": str(args.out.resolve())}
     (args.out.resolve() / "repeat.json").write_text(json.dumps(report, indent=2) + "\n")
