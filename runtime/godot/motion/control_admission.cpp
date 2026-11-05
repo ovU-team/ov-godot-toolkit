@@ -44,7 +44,7 @@ Dictionary OVMotionIngress::admit(const Dictionary &body) {
         for(Variant v:{m[0],m[1],l[0],l[1]})if(!finite_number(v)||std::abs(double(v))>1.0)return failure("input_non_finite_or_out_of_range");
         Variant jump=step.get("jump",false),sprint=step.get("sprint",false);
         if(jump.get_type()!=Variant::BOOL||sprint.get_type()!=Variant::BOOL)return failure("input_flag_type_rejected");
-        Vector2 move(static_cast<real_t>(double(m[0])), static_cast<real_t>(double(m[1])));if(move.length_squared()>1.000001)return failure("movement_envelope_exceeded");
+        Vector2 move(static_cast<real_t>(double(m[0])), static_cast<real_t>(double(m[1])));
         Dictionary c;c["sequence"]=sequence;c["step_index"]=commands.size();c["duration_seconds"]=double(seconds);c["consumed_seconds"]=0.0;c["seconds"]=double(seconds);c["move"]=move;c["look"]=Vector2(double(l[0]),double(l[1]));c["jump"]=jump;c["sprint"]=sprint;commands.push_back(c);total+=double(seconds);
     }
     if(total>0.2+1e-9)return failure("input_duration_exceeded");

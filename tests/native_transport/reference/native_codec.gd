@@ -254,7 +254,6 @@ static func _input_valid(body: Dictionary) -> bool:
 	for command: Variant in body["commands"]:
 		if not (command is Dictionary) or not _keys(command, ["duration_us", "move", "look", "jump", "sprint"]): return false
 		if not _uint(command["duration_us"], 65535) or not _axes(command["move"], 2, true) or not _axes(command["look"], 2, true): return false
-		if float(command["move"][0]) ** 2 + float(command["move"][1]) ** 2 > 1.000001: return false
 		if not (command["jump"] is bool) or not (command["sprint"] is bool): return false
 	return true
 

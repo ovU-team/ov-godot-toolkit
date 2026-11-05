@@ -25,9 +25,21 @@ func _initialize() -> void:
 	var wrong_channel: PackedByteArray = ClassDB.class_call_static("OVNativeCodec", "encode_packet", "input_ack", {"sequence": 0}, 8, 2)
 	_check(client.receive_native_packet(wrong_channel, 0, 1, 1000002).is_empty(), "ack on wrong channel is rejected")
 	_check(client.get_last_packet_error() == "native_channel_rejected", "channel rejection is explicit")
+	for move: Array in [[1.0, 1.0], [-1.0, 1.0], [0.0, -1.0]]:
+		var diagonal: Dictionary = _input_packet(move)
+		_check(diagonal.get("ok", false), "codec decodes per-axis move %s" % [move])
+	for move: Array in [[1.0001, 0.0], [1.0, -1.0001], [NAN, 0.0]]:
+		_check(not _input_packet(move).get("ok", false), "codec rejects move %s" % [move])
 	client.close()
 	_check(client.get_transport_state() == "closed", "close returns transport to closed state")
 	_finish()
+
+func _input_packet(move: Array) -> Dictionary:
+	var body: Dictionary = {"sequence": 0, "client_send_monotonic_us": 1, "overlay_ack": 0, "commands": [{"duration_us": 32000, "move": move, "look": [0.0, 0.0], "jump": false, "sprint": false}]}
+	var packet: PackedByteArray = ClassDB.class_call_static("OVNativeCodec", "encode_packet", "input", body, 1, 1)
+	if packet.is_empty():
+		return {"ok": false}
+	return ClassDB.class_call_static("OVNativeCodec", "decode_packet", packet, false)
 
 func _check(ok: bool, label: String) -> void:
 	checks += 1

@@ -59,8 +59,6 @@ func admit(body: Dictionary) -> Dictionary:
 		if not (jump is bool) or not (sprint is bool):
 			return {"ok": false, "error": "input_flag_type_rejected"}
 		var move: Vector2 = Vector2(float(move_raw[0]), float(move_raw[1]))
-		if move.length_squared() > 1.000001:
-			return {"ok": false, "error": "movement_envelope_exceeded"}
 		commands.append({"sequence": sequence, "step_index": commands.size(), "duration_seconds": float(seconds), "consumed_seconds": 0.0, "seconds": float(seconds), "move": move,
 			"look": Vector2(float(look_raw[0]), float(look_raw[1])), "jump": jump, "sprint": sprint})
 		total += float(seconds)

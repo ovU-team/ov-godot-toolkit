@@ -194,8 +194,6 @@ bool input_valid(const Dictionary &body) {
         Dictionary command=command_value;
         if(!exact_keys(command,{"duration_us","move","look","jump","sprint"}) || !uint_value(command["duration_us"],65535) ||
            !axes(command["move"],2,true) || !axes(command["look"],2,true) || command["jump"].get_type()!=Variant::BOOL || command["sprint"].get_type()!=Variant::BOOL) return false;
-        Array move=command["move"];
-        if(std::pow(double(move[0]),2)+std::pow(double(move[1]),2)>1.000001) return false;
     }
     return true;
 }

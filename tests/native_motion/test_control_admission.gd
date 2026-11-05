@@ -21,6 +21,7 @@ func _initialize() -> void:
 			_check(source.queued_seconds == native.queued_seconds, "remaining credit exact")
 	for body: Dictionary in [{}, {"sequence": NAN}, {"sequence": 20, "steps": []}, {"sequence": 20, "steps": [{"seconds": 1.0}]}, {"sequence": 20, "steps": [{"seconds": 0.032, "move": [1,1], "look": [0,0]}]}]:
 		_check(source.admit(body) == native.admit(body), "rejection exact")
+	_check_per_axis_envelope()
 	var commands_a: Array = [{"seconds":0.003,"jump":true}, {"seconds":0.029,"jump":false,"batch_end":true}]
 	var commands_b: Array = [{"seconds":0.003000000001,"jump":true},{"seconds":0.028999999999,"jump":false}]
 	var streams: Dictionary = {"b":commands_b,"a":commands_a}
@@ -32,6 +33,23 @@ func _initialize() -> void:
 	if failures == 0:
 		print("NATIVE_CONTROL_ADMISSION_OK")
 	quit(0 if failures == 0 else 1)
+func _check_per_axis_envelope() -> void:
+	# The envelope is per axis (like the original Move x/y), so a keyboard diagonal of length 1.414 is valid.
+	for move: Array in [[1.0, 1.0], [-1.0, 1.0], [1.0, -1.0], [-1.0, -1.0], [1.0, 0.0]]:
+		var native: RefCounted = ClassDB.instantiate("OVMotionIngress")
+		var source: RefCounted = SourceIngress.new()
+		var body: Dictionary = {"sequence": 1, "steps": [{"seconds": 0.032, "move": move, "look": [0.0, 0.0], "jump": false, "sprint": false}]}
+		var result: Dictionary = native.admit(body)
+		_check(result.get("ok", false) and source.admit(body) == result, "diagonal %s admitted" % [move])
+		var consumed: Array = native.consume(0.032)
+		_check(not consumed.is_empty() and consumed[0].get("move") == Vector2(move[0], move[1]), "diagonal %s keeps both axes" % [move])
+	for bad: Array in [[1.0001, 0.0], [0.0, -1.0001], [1.0, 1.0001], [NAN, 0.0], [0.0, INF], [-INF, 0.0]]:
+		var native: RefCounted = ClassDB.instantiate("OVMotionIngress")
+		var source: RefCounted = SourceIngress.new()
+		var body: Dictionary = {"sequence": 1, "steps": [{"seconds": 0.032, "move": bad, "look": [0.0, 0.0], "jump": false, "sprint": false}]}
+		var result: Dictionary = native.admit(body)
+		_check(not result.get("ok", true) and result.get("error") == "input_non_finite_or_out_of_range" and source.admit(body) == result, "move %s rejected per axis" % [bad])
+
 func _slide(origin: Vector3, displacement: Vector3, grounded: bool) -> Dictionary:
 	if displacement.x != 0.0 and displacement.z != 0.0:
 		return {"ok":false,"error":"static_object_collision"}
