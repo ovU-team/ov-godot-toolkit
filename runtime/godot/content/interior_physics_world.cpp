@@ -71,6 +71,7 @@ Dictionary OVInteriorPhysicsWorld::configure(const Array &validated_instances) {
     server->space_set_active(space, true);
 
     Dictionary asset_hulls;
+    Dictionary asset_meshes;
     Dictionary asset_shapes;
     Dictionary body_objects;
     PackedFloat32Array aabb;
@@ -83,6 +84,7 @@ Dictionary OVInteriorPhysicsWorld::configure(const Array &validated_instances) {
     int64_t hull_count = 0;
     int64_t non_uniform_count = 0;
     int64_t empty_collision_instances = 0;
+    int64_t mesh_instances = 0;
 
     for (int64_t instance_index = 0; instance_index < validated_instances.size(); ++instance_index) {
         const Variant raw_instance = validated_instances[instance_index];
@@ -94,6 +96,23 @@ Dictionary OVInteriorPhysicsWorld::configure(const Array &validated_instances) {
         const String asset_id = raw_asset_id;
         const String object_id = raw_object_id;
 
+        if (!asset_hulls.has(asset_id)) {
+            const Variant raw_faces = instance.get("faces", Variant());
+            if (raw_faces.get_type() == Variant::PACKED_VECTOR3_ARRAY) {
+                const PackedVector3Array faces = raw_faces;
+                if (faces.is_empty() || faces.size() % 3 != 0 || instance.has("hulls")) return fail("faces_invalid");
+                const Variant backface = instance.get("backface_collision", true);
+                if (backface.get_type() != Variant::BOOL) return fail("faces_invalid");
+                Dictionary mesh;
+                mesh["faces"] = faces;
+                mesh["backface_collision"] = backface;
+                Array meshes;
+                meshes.push_back(mesh);
+                asset_hulls[asset_id] = meshes;
+                asset_meshes[asset_id] = true;
+                ++asset_count;
+            }
+        }
         if (!asset_hulls.has(asset_id)) {
             const Variant raw_hulls = instance.get("hulls", Variant());
             if (raw_hulls.get_type() != Variant::ARRAY) return fail("instance_invalid");
@@ -108,6 +127,8 @@ Dictionary OVInteriorPhysicsWorld::configure(const Array &validated_instances) {
         }
 
         const Array local_hulls = asset_hulls[asset_id];
+        const bool concave = asset_meshes.has(asset_id);
+        if (concave != (instance.get("faces", Variant()).get_type() == Variant::PACKED_VECTOR3_ARRAY)) return fail("instance_invalid");
         if (local_hulls.is_empty()) {
             ++empty_collision_instances;
             continue;
@@ -126,11 +147,18 @@ Dictionary OVInteriorPhysicsWorld::configure(const Array &validated_instances) {
         if (!asset_shapes.has(asset_id)) {
             Array shapes;
             for (int64_t hull_index = 0; hull_index < local_hulls.size(); ++hull_index) {
-                const RID shape = server->convex_polygon_shape_create();
+                const RID shape = concave ? server->concave_polygon_shape_create() : server->convex_polygon_shape_create();
                 if (!shape.is_valid()) return fail("physics_allocation_failed");
                 staged_rids.push_back(shape);
                 const Dictionary hull = local_hulls[hull_index];
-                server->shape_set_data(shape, hull["points"]);
+                if (concave) {
+                    Dictionary data;
+                    data["faces"] = hull["faces"];
+                    data["backface_collision"] = hull["backface_collision"];
+                    server->shape_set_data(shape, data);
+                } else {
+                    server->shape_set_data(shape, hull["points"]);
+                }
                 shapes.push_back(shape);
             }
             asset_shapes[asset_id] = shapes;
@@ -152,7 +180,8 @@ Dictionary OVInteriorPhysicsWorld::configure(const Array &validated_instances) {
         object_ids.push_back(object_id);
         axis_aligned.push_back(std::abs(rotation_angle) < 1.0e-9 ? 1 : 0);
         ++instance_count;
-        if (!(Math::is_equal_approx(static_cast<double>(scale.x), static_cast<double>(scale.y)) &&
+        if (concave) ++mesh_instances;
+        if (!concave && !(Math::is_equal_approx(static_cast<double>(scale.x), static_cast<double>(scale.y)) &&
                 Math::is_equal_approx(static_cast<double>(scale.x), static_cast<double>(scale.z)))) {
             ++non_uniform_count;
             flagged_object_ids.push_back(object_id);
@@ -160,7 +189,7 @@ Dictionary OVInteriorPhysicsWorld::configure(const Array &validated_instances) {
 
         for (int64_t hull_index = 0; hull_index < local_hulls.size(); ++hull_index) {
             const Dictionary hull = local_hulls[hull_index];
-            const PackedVector3Array points = hull["points"];
+            const PackedVector3Array points = concave ? hull["faces"] : hull["points"];
             Vector3 wmin(Math::INF, Math::INF, Math::INF);
             Vector3 wmax(-Math::INF, -Math::INF, -Math::INF);
             for (int64_t point_index = 0; point_index < points.size(); ++point_index) {
@@ -171,7 +200,7 @@ Dictionary OVInteriorPhysicsWorld::configure(const Array &validated_instances) {
             const float bounds[] = {wmin.x, wmin.y, wmin.z, wmax.x, wmax.y, wmax.z};
             for (float value : bounds) aabb.push_back(value);
             owner.push_back(static_cast<int32_t>(object_index));
-            ++hull_count;
+            if (!concave) ++hull_count;
         }
     }
 
@@ -182,6 +211,7 @@ Dictionary OVInteriorPhysicsWorld::configure(const Array &validated_instances) {
     stats["flagged_object_ids"] = flagged_object_ids;
     stats["degenerate_hulls_skipped"] = 0;
     stats["empty_collision_instances"] = empty_collision_instances;
+    stats["mesh_instances"] = mesh_instances;
     stats["assets"] = asset_count;
 
     owned_rids = std::move(staged_rids);

@@ -46,9 +46,17 @@ public:
 };
 
 /** Point-query index for immutable oriented source object bounds. Interiors are
- * excluded because their convex hulls are queried by OVStaticHullQueries. */
+ * excluded because their convex hulls are queried by OVStaticHullQueries.
+ *
+ * Objects whose collision_profile is a DTS collision status ("source",
+ * "unknown", "blocked") get no box: Torque collides a TSStatic only with its
+ * Collision-* meshes, which OVStaticShapeCollision and
+ * OVSceneCollisionBinder::prepare_static_shape_bodies load into the hull query
+ * space. legacy_visual_boxes = true restores the former visual-bounds boxes
+ * for those profiles; it exists only to compare before and after. */
 class OVStaticObjectBoxes : public RefCounted {
     GDCLASS(OVStaticObjectBoxes, RefCounted)
+    bool legacy = false;
     Array colliders;
     Dictionary stats;
     Dictionary grid;
@@ -60,7 +68,8 @@ protected:
 public:
     static constexpr double STATIC_GRID_CELL = 16.0;
     static constexpr double COLLISION_EPSILON = 0.0001;
-    bool configure(const Dictionary &world_doc);
+    bool configure(const Dictionary &world_doc, bool legacy_visual_boxes = false);
+    bool is_legacy_visual_boxes() const { return legacy; }
     String collision_at(const Vector3 &point) const;
     Array get_colliders() const { return colliders; }
     Dictionary get_stats() const { return stats; }

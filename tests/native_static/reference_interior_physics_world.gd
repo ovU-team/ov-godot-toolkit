@@ -11,7 +11,7 @@ func configure(instances: Array) -> Dictionary:
 	var owner := PackedInt32Array()
 	var object_ids := PackedStringArray()
 	var axis_aligned := PackedByteArray()
-	var stats: Dictionary = {"instances": 0, "hulls": 0, "non_uniform_scale_flagged": 0, "flagged_object_ids": [], "degenerate_hulls_skipped": 0, "empty_collision_instances": 0, "assets": 0}
+	var stats: Dictionary = {"instances": 0, "hulls": 0, "non_uniform_scale_flagged": 0, "flagged_object_ids": [], "degenerate_hulls_skipped": 0, "empty_collision_instances": 0, "mesh_instances": 0, "assets": 0}
 	var verified_assets: Dictionary = {}
 	var asset_shapes: Dictionary = {}
 	var body_objects: Dictionary = {}

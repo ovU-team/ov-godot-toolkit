@@ -23,6 +23,29 @@ public:
         const Dictionary &catalog,
         const String &interior_group = "sli008_placed_interior",
         int64_t interior_mask = 1 << 19);
+
+    /** Binds the converter's static-object collision bodies in a world scene
+     * to the interior query layer, so OVStaticHullQueries sees them through
+     * the same space and mask as interior hulls.
+     *
+     * A static collision body is a StaticBody3D in static_group, or a direct
+     * child of world named "Collision_<object_id>" (the sli008 scene form).
+     * Its identity is its object_id metadata, else the name suffix. Every
+     * non-interior catalog object whose collision_profile is "source" must
+     * have exactly one body, and every body must be such an object; otherwise
+     * nothing is changed and {ok=false,error,object_id} is returned. Each
+     * bound body is moved to world's transform times its catalog placement
+     * (OVStaticShapeCollision::catalog_placement), so with world at the
+     * origin it holds the exact transform the authority's
+     * OVInteriorPhysicsWorld uses. The scene owns the bodies.
+     *
+     * @return {ok, owners (body RID -> object_id), static_bodies}.
+     */
+    static Dictionary prepare_static_shape_bodies(
+        Node3D *world,
+        const Dictionary &catalog,
+        int64_t query_mask = 1 << 19,
+        const String &static_group = "sli008_placed_static_collision");
 };
 
 } // namespace godot

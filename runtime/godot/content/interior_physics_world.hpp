@@ -35,9 +35,16 @@ public:
     /** Creates a private physics space from caller-validated ordered instances.
      *
      * Each instance provides object_id, asset_id, Transform3D transform,
-     * double rotation_angle (radians), Vector3 scale, and hulls containing
-     * PackedVector3Array points. Empty hull arrays count as empty-collision
-     * instances and do not require transform fields. Failed setup frees every
+     * double rotation_angle (radians), Vector3 scale, and either hulls
+     * containing PackedVector3Array points (convex DIF hulls) or faces, a
+     * PackedVector3Array of triangle corners with optional bool
+     * backface_collision (default true), for one concave static mesh as
+     * returned by OVStaticShapeCollision::collect. All instances of one
+     * asset_id must use the same form. Empty hull arrays count as
+     * empty-collision instances and do not require transform fields. A
+     * concave instance adds one aabb/owner entry, counts in stats.instances
+     * and stats.mesh_instances, and is excluded from stats.hulls and the
+     * non-uniform scale flags (a scaled concave mesh is exact). Failed setup frees every
      * staged RID and leaves this object unconfigured; after one successful
      * setup, configure cannot be called again even after reset.
      *

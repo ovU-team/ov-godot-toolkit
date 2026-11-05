@@ -158,16 +158,19 @@ Vector3 OVStaticObjectBoxes::array_to_vec3(const Array &value) {
 }
 
 void OVStaticObjectBoxes::_bind_methods() {
-    ClassDB::bind_method(D_METHOD("configure", "world_doc"), &OVStaticObjectBoxes::configure);
+    ClassDB::bind_method(D_METHOD("configure", "world_doc", "legacy_visual_boxes"), &OVStaticObjectBoxes::configure, DEFVAL(false));
+    ClassDB::bind_method(D_METHOD("is_legacy_visual_boxes"), &OVStaticObjectBoxes::is_legacy_visual_boxes);
     ClassDB::bind_method(D_METHOD("collision_at", "point"), &OVStaticObjectBoxes::collision_at);
     ClassDB::bind_method(D_METHOD("get_colliders"), &OVStaticObjectBoxes::get_colliders);
     ClassDB::bind_method(D_METHOD("get_stats"), &OVStaticObjectBoxes::get_stats);
     ClassDB::bind_method(D_METHOD("get_grid"), &OVStaticObjectBoxes::get_grid);
 }
 
-bool OVStaticObjectBoxes::configure(const Dictionary &world_doc) {
+bool OVStaticObjectBoxes::configure(const Dictionary &world_doc, bool legacy_visual_boxes) {
     Array output;
-    stats = make_dictionary({{"blocking", 0}, {"rotated", 0}, {"skipped_degenerate_scale", 0}, {"zero_axis_identity", 0}});
+    legacy = legacy_visual_boxes;
+    stats = make_dictionary({{"blocking", 0}, {"rotated", 0}, {"skipped_degenerate_scale", 0}, {"zero_axis_identity", 0},
+        {"dts_profiles_excluded", 0}, {"legacy_visual_boxes", legacy_visual_boxes}});
     grid.clear();
     const Variant raw_objects = world_doc.get("objects", Dictionary());
     Array object_values;
@@ -178,12 +181,17 @@ bool OVStaticObjectBoxes::configure(const Dictionary &world_doc) {
     for (int64_t i = 0; i < object_values.size(); ++i) {
         if (object_values[i].get_type() != Variant::DICTIONARY) continue;
         const Dictionary obj = object_values[i];
-        if (String(obj.get("collision_profile", "none")) == "none") continue;
+        const String profile = obj.get("collision_profile", "none");
+        if (profile == "none") continue;
         const String asset_id = String(obj.get("asset_id", ""));
         const Variant asset_value = assets.get(asset_id, Variant());
         const bool interior_asset = asset_value.get_type() == Variant::DICTIONARY && String(Dictionary(asset_value).get("kind", "")) == "interior";
         if (interior_classes.has(String(obj.get("class", ""))) || interior_asset) {
             stats["interiors_excluded"] = int64_t(stats.get("interiors_excluded", 0)) + 1;
+            continue;
+        }
+        if (!legacy_visual_boxes && (profile == "source" || profile == "unknown" || profile == "blocked")) {
+            stats["dts_profiles_excluded"] = int64_t(stats["dts_profiles_excluded"]) + 1;
             continue;
         }
         if (obj.get("bounds", Variant()).get_type() != Variant::DICTIONARY || obj.get("transform", Variant()).get_type() != Variant::DICTIONARY) continue;

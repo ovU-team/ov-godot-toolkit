@@ -10,6 +10,7 @@
 #include "source_terrain_samples.hpp"
 #include "stream_runtime.hpp"
 #include "static_authority.hpp"
+#include "static_shape_collision.hpp"
 #include "world_delivery_runtime.hpp"
 
 #include <godot_cpp/core/class_db.hpp>
@@ -24,6 +25,7 @@ void register_content() {
     godot::ClassDB::register_class<godot::OVStreamRuntime>();
     godot::ClassDB::register_class<godot::OVStaticHullQueries>();
     godot::ClassDB::register_class<godot::OVStaticObjectBoxes>();
+    godot::ClassDB::register_class<godot::OVStaticShapeCollision>();
     godot::ClassDB::register_class<godot::OVStaticWorldPolicy>();
     godot::ClassDB::register_class<godot::OVJsonLineJournal>();
     godot::ClassDB::register_class<godot::OVSceneCollisionBinder>();

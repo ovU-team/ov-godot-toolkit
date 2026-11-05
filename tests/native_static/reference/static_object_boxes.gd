@@ -9,12 +9,12 @@ var colliders: Array[Dictionary] = []
 var stats: Dictionary = {}
 var grid: Dictionary = {}
 
-func _init(world_doc: Dictionary) -> void:
-	colliders = _build(world_doc)
+func _init(world_doc: Dictionary, legacy_visual_boxes: bool = false) -> void:
+	colliders = _build(world_doc, legacy_visual_boxes)
 
-func _build(world_doc: Dictionary) -> Array[Dictionary]:
+func _build(world_doc: Dictionary, legacy_visual_boxes: bool) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	stats = {"blocking": 0, "rotated": 0, "skipped_degenerate_scale": 0, "zero_axis_identity": 0}
+	stats = {"blocking": 0, "rotated": 0, "skipped_degenerate_scale": 0, "zero_axis_identity": 0, "dts_profiles_excluded": 0, "legacy_visual_boxes": legacy_visual_boxes}
 	var objects_raw: Variant = world_doc.get("objects", {})
 	var object_values: Array = objects_raw.values() if objects_raw is Dictionary else (objects_raw if objects_raw is Array else [])
 	for entry: Variant in object_values:
@@ -27,6 +27,10 @@ func _build(world_doc: Dictionary) -> Array[Dictionary]:
 		var asset_rec: Variant = (world_doc.get("assets", {}) as Dictionary).get(str(obj.get("asset_id", ""))) if world_doc.get("assets") is Dictionary else null
 		if INTERIOR_CLASSES.has(str(obj.get("class", ""))) or (asset_rec is Dictionary and str((asset_rec as Dictionary).get("kind", "")) == "interior"):
 			stats["interiors_excluded"] = int(stats.get("interiors_excluded", 0)) + 1
+			continue
+		# A TSStatic collides only with its DTS Collision-* meshes, never its visual bounds.
+		if not legacy_visual_boxes and str(obj["collision_profile"]) in ["source", "unknown", "blocked"]:
+			stats["dts_profiles_excluded"] = int(stats["dts_profiles_excluded"]) + 1
 			continue
 		if not (obj.get("bounds") is Dictionary) or not (obj.get("transform") is Dictionary):
 			continue
