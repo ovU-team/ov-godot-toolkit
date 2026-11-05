@@ -4,10 +4,11 @@ extends SceneTree
 ## Run windowed (rendering is required), normally through
 ## tools/native/capture_motion_debug.py:
 ##   godot --path <project> --script res://tests/motion_debug/capture_motion.gd -- \
-##     --scenario <name> --out <dir> [--ticks 5,20] [--frames] [--formulas] [--ui-scale 1]
+##     --scenario <name> --out <dir> [--ticks 5,20] [--frames] [--formulas] [--ui-scale 1] [--size WxH] [--reserved-top 0]
 ## --ui-scale fixes the view's text scale (never the display's) and renders at
 ## that multiple of 1280x720, standing in for a HiDPI screen; --formulas turns
-## the formula panel on. One simulation tick is advanced per captured image, independent of wall time.
+## the formula panel on. --size sets the image size instead (the view then shrinks
+## its scale to fit); --reserved-top keeps that many pixels at the top free of 2D panels. One simulation tick is advanced per captured image, independent of wall time.
 ## Images render in a fixed SubViewport (1280x720 times --ui-scale), so window
 ## size and display scaling do not change them. <dir>/<scenario>/tick_NNN.png holds the chosen
 ## ticks, <dir>/<scenario>/frames/frame_NNN.png every tick when --frames is
@@ -38,12 +39,15 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(directory.path_join("frames") if options.has("frames") else directory)
 	ui_scale = float(options.get("ui-scale", "1"))
 	size = Vector2i(Vector2(BASE_SIZE) * ui_scale)
-	_build_scene(options.has("formulas"))
+	if options.has("size"):
+		var parts: PackedStringArray = String(options["size"]).split("x")
+		size = Vector2i(int(parts[0]), int(parts[1]))
+	_build_scene(options.has("formulas"), float(options.get("reserved-top", "0")))
 	runner = Scenarios.new(scenario, viewport.get_node("World"), true)
 	var chosen: Array[int] = []
 	for part: String in String(options.get("ticks", "")).split(",", false):
 		chosen.append(int(part))
-	var manifest: Dictionary = {"scenario": scenario, "size": [size.x, size.y], "ui_scale": ui_scale, "formulas": options.has("formulas"), "images": {}}
+	var manifest: Dictionary = {"scenario": scenario, "size": [size.x, size.y], "ui_scale": ui_scale, "reserved_top": float(options.get("reserved-top", "0")), "effective_scale": 0.0, "formulas": options.has("formulas"), "images": {}}
 	for index: int in runner.length():
 		var frame: Dictionary = runner.step()
 		if frame.is_empty():
@@ -69,6 +73,7 @@ func _run() -> void:
 			if options.has("formulas"):
 				entry["formulas"] = view.formula_rows().map(func(row: Dictionary) -> Dictionary: return {"id": row["id"], "lines": row["lines"]})
 			manifest["images"][name] = entry
+	manifest["effective_scale"] = view.effective_scale()
 	var file: FileAccess = FileAccess.open(directory.path_join("manifest.json"), FileAccess.WRITE)
 	file.store_string(JSON.stringify(manifest, "  ", true) + "\n")
 	file.close()
@@ -89,7 +94,7 @@ func _options() -> Dictionary:
 		index += 1
 	return options
 
-func _build_scene(formulas: bool) -> void:
+func _build_scene(formulas: bool, reserved_top: float) -> void:
 	viewport = SubViewport.new()
 	viewport.size = size
 	viewport.msaa_3d = Viewport.MSAA_DISABLED
@@ -113,6 +118,7 @@ func _build_scene(formulas: bool) -> void:
 	view = DebugView.new()
 	view.ui_scale = ui_scale
 	view.show_formulas = formulas
+	view.reserved_top = reserved_top
 	world.add_child(view)
 
 ## Floor grid and the scenario wall, drawn as plain geometry behind the overlay.

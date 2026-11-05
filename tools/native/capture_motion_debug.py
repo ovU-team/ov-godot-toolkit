@@ -51,13 +51,18 @@ def sha256(path: Path) -> str:
 
 
 def capture(godot: str, project: Path, out: Path, scenarios: list[str], ticks: dict[str, list[int]],
-            frames: bool, gif: bool, formulas: bool = False, ui_scale: float = 1.0) -> dict:
+            frames: bool, gif: bool, formulas: bool = False, ui_scale: float = 1.0,
+            size: str | None = None, reserved_top: float = 0.0) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     summary: dict = {"scenarios": {}}
     for scenario in scenarios:
         command = [godot, "--path", str(project), "--resolution", "320x180", "--script", SCRIPT, "--",
                    "--scenario", scenario, "--out", str(out), "--ticks", ",".join(map(str, ticks[scenario]))]
         command += ["--ui-scale", str(ui_scale)]
+        if size:
+            command += ["--size", size]
+        if reserved_top:
+            command += ["--reserved-top", str(reserved_top)]
         if formulas:
             command.append("--formulas")
         if frames or gif:
@@ -113,6 +118,8 @@ def main() -> int:
     parser.add_argument("--formulas", action="store_true", help="show the formula panel")
     parser.add_argument("--ui-scale", type=float, default=1.0,
                         help="fixed view text scale; images render at this multiple of 1280x720 (default 1)")
+    parser.add_argument("--size", metavar="WxH", help="image size instead of 1280x720 times --ui-scale; the view shrinks its scale to fit")
+    parser.add_argument("--reserved-top", type=float, default=0.0, help="pixels at the top the view keeps free of 2D panels")
     parser.add_argument("--repeat", action="store_true", help="capture twice and require byte-identical images")
     args = parser.parse_args()
     scenarios = args.scenario or SCENARIOS
@@ -124,11 +131,11 @@ def main() -> int:
         ticks[name] = [int(value) for value in values.split(",")]
     project = args.project.resolve(strict=True)
     if not args.repeat:
-        summary = capture(args.godot, project, args.out.resolve(), scenarios, ticks, args.frames, args.gif, args.formulas, args.ui_scale)
+        summary = capture(args.godot, project, args.out.resolve(), scenarios, ticks, args.frames, args.gif, args.formulas, args.ui_scale, args.size, args.reserved_top)
         count = sum(len(entry["images"]) for entry in summary["scenarios"].values())
         print(json.dumps({"ok": True, "images": count, "out": str(args.out.resolve())}))
         return 0
-    runs = [capture(args.godot, project, args.out.resolve() / f"run-{index}", scenarios, ticks, args.frames, args.gif, args.formulas, args.ui_scale)
+    runs = [capture(args.godot, project, args.out.resolve() / f"run-{index}", scenarios, ticks, args.frames, args.gif, args.formulas, args.ui_scale, args.size, args.reserved_top)
             for index in (1, 2)]
     differences = compare(*runs)
     count = sum(len(entry["images"]) for entry in runs[0]["scenarios"].values())

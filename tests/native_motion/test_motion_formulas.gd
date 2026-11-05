@@ -11,6 +11,7 @@ const Formulas = preload("res://addons/ov_toolkit/resources/motion/motion_formul
 var checks: int = 0
 var failures: int = 0
 var placeholder: RegEx = RegEx.create_from_string("\\{([a-z_]+)(?:\\.([a-z]+))?(?::([^}]*))?\\}")
+var negative_zero: RegEx = RegEx.create_from_string("^-0(\\.0+)?$")
 var number: RegEx = RegEx.create_from_string("-?\\d+(?:\\.\\d+)?")
 
 func _initialize() -> void:
@@ -21,6 +22,8 @@ func _run() -> void:
 	root.size = Vector2i(1280, 720)
 	await process_frame
 	_test_registry()
+	_check(Formulas.number("%.2f", -0.001) == "0.00" and Formulas.number("%.2f", -0.0) == "0.00", "negative_zero_prints_unsigned")
+	_check(Formulas.number("%.2f", -0.006) == "-0.01" and Formulas.fixed(-1.5, 1) == "-1.5", "other_negatives_keep_sign")
 	var camera: Camera3D = Camera3D.new()
 	root.add_child(camera)
 	camera.current = true
@@ -111,8 +114,12 @@ func _recorded_text(d: Dictionary, key: String, component: String, spec: String)
 	if value is bool:
 		return spec.split("|")[0 if value else 1]
 	if value is float:
-		return spec % value
+		return _normalize_zero(spec % value)
 	return str(value)
+
+# A negative zero ("-0.00") is shown as "0.00"; every other text is unchanged.
+func _normalize_zero(text: String) -> String:
+	return text.substr(1) if negative_zero.search(text) != null else text
 
 func _collect_text(node: Node, into: Array[String]) -> void:
 	if node is Label and (node as Label).is_visible_in_tree():

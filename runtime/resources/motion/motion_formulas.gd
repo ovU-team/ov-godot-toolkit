@@ -83,8 +83,38 @@ static func format_value(diagnostics: Dictionary, key: String, component: String
 		var words: PackedStringArray = spec.split("|")
 		return words[0 if value else 1] if words.size() == 2 else str(value)
 	if value is float or value is int:
-		return spec % value if spec != "" else str(value)
+		return number(spec, value) if spec != "" else str(value)
 	return str(value)
+
+## `value` formatted with a numeric printf spec, a negative zero ("-0.00", from a
+## small negative value rounding to zero) shown without its sign.
+static func number(spec: String, value: Variant) -> String:
+	var text: String = spec % value
+	if text.begins_with("-") and text.trim_prefix("-").replace("0", "").replace(".", "") == "":
+		return text.trim_prefix("-")
+	return text
+
+## `value` with a fixed count of decimals, as number() formats it.
+static func fixed(value: float, decimals: int) -> String:
+	return number("%." + str(decimals) + "f", value)
+
+## The widest text `template` can render, for sizing a label that must not
+## change width from tick to tick.
+static func widest_text(template: String) -> String:
+	var text: String = ""
+	var cursor: int = 0
+	for match: RegExMatch in _placeholder.search_all(template):
+		text += template.substr(cursor, match.get_start() - cursor)
+		var spec: String = match.get_string(3)
+		if spec.contains("|"):
+			var words: PackedStringArray = spec.split("|")
+			text += words[0] if words[0].length() >= words[-1].length() else words[-1]
+		elif spec.contains("%."):
+			text += "-000." + "0".repeat(int(spec.get_slice("%.", 1).trim_suffix("f")))
+		else:
+			text += "forward_side"
+		cursor = match.get_end()
+	return text + template.substr(cursor)
 
 static func _substitute(template: String, diagnostics: Dictionary, bindings: Array[Dictionary]) -> String:
 	var text: String = ""

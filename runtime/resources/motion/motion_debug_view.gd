@@ -22,6 +22,10 @@ extends Node3D
 ## The formula panel (show_formulas, off by default) lists the original rules of
 ## OVMotionFormulas with the local actor's recorded values each tick.
 ##
+## Text sizes scale with ui_scale, reduced when needed so the legend and the
+## formula panel fit the viewport (see effective_scale()); panels never overlap
+## and stay below reserved_top.
+##
 ## Text sizes scale with ui_scale. Overlapping world labels are stacked in
 ## screen space when a Camera3D is current, and identical labels at one anchor
 ## are drawn once.
@@ -38,6 +42,8 @@ const DISPLACEMENT_SCALE: float = 5.0
 ## viewport height, so they follow the screen's pixel density without ui_scale.
 const LABEL_FONT_SIZE: int = 15
 const LABEL_PIXEL_SIZE: float = 0.001
+## Text-line steps, nearest first, a label may move to clear panels and other labels.
+const LABEL_SHIFTS: Array[int] = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8, 9, -9, 10, -10, 11, -11, 12, -12]
 
 const ITEMS: Array[Dictionary] = [
 	{"key": "input_intent", "label": "Target velocity", "group": "Forces", "color": Color(1.0, 1.0, 1.0)},
@@ -74,11 +80,24 @@ const ITEMS: Array[Dictionary] = [
 ## Groups that start a new legend column.
 const LEGEND_COLUMN_BREAKS: Array[String] = ["Collision", "Multiplayer"]
 
-## Text and layout scale. 0 follows the display (screen scale, or DPI against
-## 96); set a fixed value, as the capture tool does, for reproducible images.
+## Smallest scale the layout shrinks to when the panels do not fit.
+const MIN_FIT_SCALE: float = 0.3
+const FIT_STEP: float = 0.1
+
+## Text and layout scale requested. 0 follows the display (screen scale, or DPI
+## against 96); set a fixed value, as the capture tool does, for reproducible
+## images. The scale in use is effective_scale(), reduced to fit the viewport.
 @export var ui_scale: float = 0.0:
 	set(value):
 		ui_scale = value
+		if _legend_layer:
+			_rebuild_ui()
+
+## Height in pixels of a band at the top of the viewport the host keeps for its
+## own HUD. The view draws no 2D panel or world label into it.
+@export var reserved_top: float = 0.0:
+	set(value):
+		reserved_top = maxf(value, 0.0)
 		if _legend_layer:
 			_rebuild_ui()
 
@@ -121,6 +140,9 @@ var _formula_rows: Array[Dictionary] = []
 var _panels: Array[Control] = []
 var _placed: Array[Rect2] = []
 var _placed_labels: Array[Dictionary] = []
+var _fit_scale: float = 0.0
+var _fit_queued: bool = false
+var _fitted: bool = true
 var _player_size: Vector3 = OVPlayerContacts.get_size()
 
 func _ready() -> void:
@@ -135,7 +157,8 @@ func _ready() -> void:
 	add_child(_mesh_instance)
 	for item: Dictionary in ITEMS:
 		_enabled[item["key"]] = _enabled.get(item["key"], true)
-	_build_legend()
+	get_viewport().size_changed.connect(_queue_fit)
+	_fit_ui()
 	if not _frame.is_empty():
 		show_frame(_frame)
 
@@ -162,11 +185,35 @@ func is_item_enabled(key: String) -> bool:
 func formula_rows() -> Array[Dictionary]:
 	return _formula_rows.duplicate()
 
-## Font size or length in pixels for a base size, with ui_scale applied (minimum 8 for text).
+## Scale the layout uses: ui_scale (or the display's), reduced until the panels fit.
+func effective_scale() -> float:
+	return _scale()
+
+## Whether the last layout fitted the viewport at the smallest allowed scale.
+func layout_fits() -> bool:
+	return _fitted
+
+## Screen rectangles of the legend panels and the formula panel, as laid out.
+func panel_rects() -> Dictionary:
+	var legend: Array[Rect2] = []
+	var formula: Rect2 = Rect2()
+	for panel: Control in _panels:
+		if panel.get_parent() == _formula_layer:
+			formula = Rect2(panel.position, panel.size)
+		else:
+			legend.append(Rect2(panel.position, panel.size))
+	return {"legend": legend, "formula": formula}
+
+## Font size or length in pixels for a base size, with the effective scale applied (minimum 8 for text).
 func scaled(base: float) -> int:
 	return maxi(int(roundf(base * _scale())), 1)
 
 func _scale() -> float:
+	if _fit_scale > 0.0:
+		return _fit_scale
+	return _requested_scale()
+
+func _requested_scale() -> float:
 	if ui_scale > 0.0:
 		return ui_scale
 	var scale: float = DisplayServer.screen_get_scale()
@@ -220,7 +267,7 @@ func _draw_item(key: String, color: Color, frame: Dictionary, actors: Dictionary
 				if draw:
 					var base: Vector3 = position + Vector3(0, _player_size.y * 0.5, 0)
 					_ring(base, speed * VELOCITY_SCALE, color.darkened(0.3))
-					_label(base + Vector3(0, -0.12, speed * VELOCITY_SCALE), "cap %.2f %s" % [speed, _value(d, "run_speed_axis", "")], color)
+					_label(base + Vector3(0, -0.12, speed * VELOCITY_SCALE), "cap %s %s" % [Formulas.fixed(speed, 2), _value(d, "run_speed_axis", "")], color)
 				return true)
 		"ground_probe":
 			return _for_actors(actors, local_id, ["ground_probe_origin", "ground_probe_end", "ground_probe_hit"], func(position: Vector3, d: Dictionary) -> bool:
@@ -328,7 +375,7 @@ func _draw_forces(key: String, color: Color, actors: Dictionary, local_id: Strin
 func _force_label(key: String, vector: Vector3, d: Dictionary) -> String:
 	match key:
 		"input_intent":
-			return "target %.2f m/s" % vector.length()
+			return "target %s m/s" % Formulas.fixed(vector.length(), 2)
 		"run_acceleration":
 			return "run accel " + _run_acceleration_text(d)
 	return _short(key)
@@ -336,9 +383,9 @@ func _force_label(key: String, vector: Vector3, d: Dictionary) -> String:
 func _run_acceleration_text(d: Dictionary) -> String:
 	var magnitude: float = Vector3(_value(d, "run_acceleration")).length()
 	if not d.get("run_acceleration_limit", {}).get("present", false):
-		return "%.1f m/s2" % magnitude
+		return "%s m/s2" % Formulas.fixed(magnitude, 1)
 	var limit: float = _value(d, "run_acceleration_limit", 0.0)
-	return "%.1f / %.1f m/s2%s" % [magnitude, limit, "  clamped" if magnitude >= limit - 0.001 else ""]
+	return "%s / %s m/s2%s" % [Formulas.fixed(magnitude, 1), Formulas.fixed(limit, 1), "  clamped" if magnitude >= limit - 0.001 else ""]
 
 func _draw_static(key: String, color: Color, actors: Dictionary, local_id: String, draw: bool) -> String:
 	return _for_actors(actors, local_id, ["static_collisions"], func(_position: Vector3, d: Dictionary) -> bool:
@@ -393,7 +440,7 @@ func _draw_reconciliation(key: String, color: Color, frame: Dictionary, draw: bo
 			if draw:
 				var base: Vector3 = predicted + Vector3(0, _player_size.y * 0.5, 0)
 				_arrow(base, base + Vector3(value), color)
-				_label(base + Vector3(value) + Vector3(0, 0.2, 0), "correction %.3f m" % Vector3(value).length(), color)
+				_label(base + Vector3(value) + Vector3(0, 0.2, 0), "correction %s m" % Formulas.fixed(Vector3(value).length(), 3), color)
 			return "drawn"
 		"replayed_ticks":
 			var path: Array = r.get("replay_path", {}).get("value", [])
@@ -433,7 +480,7 @@ func _draw_peers(key: String, color: Color, frame: Dictionary, draw: bool) -> St
 				_box(value, color)
 				_line(p["received_position"]["value"], value, color)
 			"peer_prediction_ticks":
-				_label(Vector3(p["extrapolated_position"]["value"]) + Vector3(0, _player_size.y + 0.4, 0), "prediction %.2f ticks" % float(value), color)
+				_label(Vector3(p["extrapolated_position"]["value"]) + Vector3(0, _player_size.y + 0.4, 0), "prediction %s ticks" % Formulas.fixed(float(value), 2), color)
 			"warp_path":
 				var path: Array = value
 				for index: int in range(1, path.size()):
@@ -554,6 +601,8 @@ func _begin_label_layout() -> void:
 	_placed_labels.clear()
 	if not is_inside_tree():
 		return
+	if reserved_top > 0.0:
+		_placed.append(Rect2(Vector2.ZERO, Vector2(get_viewport().get_visible_rect().size.x, reserved_top)))
 	for panel: Control in _panels:
 		if panel.is_visible_in_tree():
 			_placed.append(panel.get_global_rect())
@@ -576,7 +625,7 @@ func _place_label(position: Vector3, text: String) -> Variant:
 			return null
 	var shift: int = 0
 	var rect: Rect2 = Rect2(screen - size * 0.5, size)
-	for attempt: int in [0, 1, -1, 2, -2, 3, -3, 4, -4]:
+	for attempt: int in LABEL_SHIFTS:
 		rect = Rect2(screen + Vector2(0, attempt * size.y) - size * 0.5, size)
 		var blocked: bool = false
 		for other: Rect2 in _placed:
@@ -597,10 +646,8 @@ func _build_legend() -> void:
 	_legend_layer.visible = show_legend
 	add_child(_legend_layer)
 	_panels.clear()
-	var columns: HBoxContainer = HBoxContainer.new()
-	columns.position = Vector2(6, 6) * _scale()
-	columns.add_theme_constant_override("separation", scaled(6))
-	_legend_layer.add_child(columns)
+	var columns: Node = _legend_layer
+	var value_width: float = _legend_value_width()
 	var rows: VBoxContainer
 	var group: String = ""
 	for item: Dictionary in ITEMS:
@@ -610,6 +657,7 @@ func _build_legend() -> void:
 				if _title == null:
 					_title = Label.new()
 					_title.add_theme_font_size_override("font_size", _font(12))
+					_title.clip_text = true
 					rows.add_child(_title)
 					_formula_toggle = CheckBox.new()
 					_formula_toggle.text = "Formula panel"
@@ -643,23 +691,34 @@ func _build_legend() -> void:
 		row.add_child(toggle)
 		var value: Label = Label.new()
 		value.add_theme_font_size_override("font_size", _font(10))
-		value.custom_minimum_size = Vector2(170, 0) * _scale()
+		value.custom_minimum_size = Vector2(value_width, 0)
+		value.clip_text = true
 		row.add_child(value)
 		rows.add_child(row)
 		_legend_rows[item["key"]] = {"toggle": toggle, "value": value}
 	_build_formula_panel()
 
-func _legend_column(columns: HBoxContainer) -> VBoxContainer:
+# Fixed width of a legend value, wide enough for the longest value text so a
+# column keeps its size from tick to tick.
+func _legend_value_width() -> float:
+	var label: Label = Label.new()
+	var font: Font = label.get_theme_font("font")
+	label.free()
+	var widest: float = 170.0 * _scale()
+	for sample: String in ["drawn  -00.00 m/s (-00.00, -00.00, -00.00)", "drawn  -00.00 m/s forward_side", "drawn  -00.0 / -00.0 m/s2  clamped", "drawn  00 collisions, 00 queries"]:
+		widest = maxf(widest, font.get_string_size(sample, HORIZONTAL_ALIGNMENT_LEFT, -1, _font(10)).x)
+	return ceilf(widest)
+
+func _legend_column(columns: Node) -> VBoxContainer:
 	var panel: PanelContainer = PanelContainer.new()
 	var style: StyleBoxFlat = StyleBoxFlat.new()
 	style.bg_color = Color(0, 0, 0, 0.72)
 	style.set_content_margin_all(5.0 * _scale())
 	panel.add_theme_stylebox_override("panel", style)
-	panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	columns.add_child(panel)
 	_panels.append(panel)
 	var rows: VBoxContainer = VBoxContainer.new()
-	rows.add_theme_constant_override("separation", -scaled(4))
+	rows.add_theme_constant_override("separation", -roundi(_font(10) * 0.4))
 	panel.add_child(rows)
 	return rows
 
@@ -674,8 +733,6 @@ func _build_formula_panel() -> void:
 	style.bg_color = Color(0, 0, 0, 0.78)
 	style.set_content_margin_all(6.0 * _scale())
 	panel.add_theme_stylebox_override("panel", style)
-	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, scaled(6))
-	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_formula_layer.add_child(panel)
 	_panels.append(panel)
 	var rows: VBoxContainer = VBoxContainer.new()
@@ -692,9 +749,13 @@ func _build_formula_panel() -> void:
 		for index: int in maxi(entry["lines"].size(), 1):
 			var line: Label = Label.new()
 			line.add_theme_font_size_override("font_size", _font(11))
+			line.clip_text = true
+			if index < entry["lines"].size():
+				line.custom_minimum_size.x = ceilf(line.get_theme_font("font").get_string_size(Formulas.widest_text(entry["lines"][index]), HORIZONTAL_ALIGNMENT_LEFT, -1, _font(11)).x)
 			rows.add_child(line)
 			lines.append(line)
 		_formula_widgets.append({"heading": heading, "lines": lines})
+	_fitted = _place_panels()
 
 func _update_formulas(frame: Dictionary) -> void:
 	_formula_rows.clear()
@@ -715,16 +776,83 @@ func _update_formulas(frame: Dictionary) -> void:
 				label.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
 			label.visible = line_index == 0 or row["applicable"]
 
-# Rebuilds the 2D layers and label fonts after ui_scale changes.
+# Rebuilds the 2D layers after ui_scale, reserved_top or the viewport changes.
 func _rebuild_ui() -> void:
-	_legend_layer.free()
-	_formula_layer.free()
-	_legend_rows.clear()
-	_title = null
-	_formula_toggle = null
-	_build_legend()
+	_fit_ui()
 	if not _frame.is_empty():
 		show_frame(_frame)
+
+func _queue_fit() -> void:
+	if _fit_queued or _legend_layer == null:
+		return
+	_fit_queued = true
+	_fit_deferred.call_deferred()
+
+func _fit_deferred() -> void:
+	_fit_queued = false
+	if _legend_layer != null and is_inside_tree():
+		_rebuild_ui()
+
+# Builds the panels at the requested scale and steps the scale down until
+# _place_panels() finds room for every panel.
+func _fit_ui() -> void:
+	var scale: float = _requested_scale()
+	while true:
+		if _legend_layer != null:
+			_legend_layer.free()
+			_formula_layer.free()
+		_legend_rows.clear()
+		_title = null
+		_formula_toggle = null
+		_formula_widgets.clear()
+		_fit_scale = scale
+		_build_legend()
+		if _fitted or scale <= MIN_FIT_SCALE:
+			return
+		scale = maxf(scale - FIT_STEP, MIN_FIT_SCALE)
+
+# Positions the panels inside the viewport below reserved_top. Legend panels go,
+# in order, to the topmost then leftmost free spot beside or below a placed
+# panel, which wraps them to further rows and fills space under a short column.
+# The formula panel takes a bottom corner when free, else the same kind of spot.
+# False when a panel does not fit.
+func _place_panels() -> bool:
+	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
+	var gap: float = float(scaled(6))
+	var area: Rect2 = Rect2(Vector2(gap, reserved_top + gap), viewport_size - Vector2(gap * 2.0, reserved_top + gap * 2.0))
+	var placed: Array[Rect2] = []
+	var fits: bool = true
+	for panel: Control in _panels:
+		var size: Vector2 = panel.get_combined_minimum_size()
+		var preferred: Array[Vector2] = []
+		if panel.get_parent() == _formula_layer:
+			preferred = [Vector2(area.position.x, area.end.y - size.y), Vector2(area.end.x - size.x, area.end.y - size.y)]
+		var spot: Variant = _free_spot(area, placed, size, gap, preferred)
+		panel.size = size
+		panel.position = spot if spot != null else area.position
+		fits = fits and spot != null
+		placed.append(Rect2(panel.position, size))
+	return fits
+
+func _free_spot(area: Rect2, placed: Array[Rect2], size: Vector2, gap: float, preferred: Array[Vector2]) -> Variant:
+	var candidates: Array[Vector2] = preferred.duplicate()
+	var generic: Array[Vector2] = [area.position]
+	for rect: Rect2 in placed:
+		generic.append(Vector2(rect.end.x + gap, rect.position.y))
+		generic.append(Vector2(rect.position.x, rect.end.y + gap))
+		generic.append(Vector2(area.position.x, rect.end.y + gap))
+	generic.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
+	candidates.append_array(generic)
+	for candidate: Vector2 in candidates:
+		var rect: Rect2 = Rect2(candidate, size)
+		if not area.grow(0.01).encloses(rect):
+			continue
+		var clear: bool = true
+		for other: Rect2 in placed:
+			clear = clear and not other.grow(gap * 0.5).intersects(rect)
+		if clear:
+			return candidate
+	return null
 
 func _update_legend(frame: Dictionary) -> void:
 	if _legend_rows.is_empty():
@@ -748,9 +876,9 @@ func _legend_value(key: String) -> Variant:
 	match key:
 		"input_intent":
 			var target: Vector3 = _values.get("input_intent", Vector3.ZERO)
-			return "%.2f m/s %s" % [target.length(), _format(target)]
+			return "%s m/s %s" % [Formulas.fixed(target.length(), 2), _format(target)]
 		"run_speed_cap":
-			return "%.2f m/s %s" % [float(_values.get("run_speed", 0.0)), _value(_local_diagnostics, "run_speed_axis", "")]
+			return "%s m/s %s" % [Formulas.fixed(float(_values.get("run_speed", 0.0)), 2), _value(_local_diagnostics, "run_speed_axis", "")]
 		"run_acceleration":
 			return _run_acceleration_text(_local_diagnostics)
 	var value: Variant = _values.get(source, _values.get(key, null))
@@ -765,9 +893,9 @@ func _legend_value(key: String) -> Variant:
 
 func _format(value: Variant) -> String:
 	if value is Vector3:
-		return "(%.2f, %.2f, %.2f)" % [value.x, value.y, value.z]
+		return "(%s, %s, %s)" % [Formulas.fixed(value.x, 2), Formulas.fixed(value.y, 2), Formulas.fixed(value.z, 2)]
 	if value is float:
-		return "%.3f" % value
+		return Formulas.fixed(value, 3)
 	if value == null:
 		return ""
 	return str(value)
