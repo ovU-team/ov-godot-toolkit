@@ -11,6 +11,7 @@ namespace godot {
 
 void OVMovementStep::_bind_methods() {
     ClassDB::bind_method(D_METHOD("advance", "state", "intent", "jump", "seconds", "others", "query", "context", "peer_seconds"), &OVMovementStep::advance, DEFVAL(Array()), DEFVAL(INFINITY));
+    ClassDB::bind_method(D_METHOD("advance_move", "state", "move", "yaw", "jump", "seconds", "others", "query", "context", "peer_seconds"), &OVMovementStep::advance_move, DEFVAL(Array()), DEFVAL(INFINITY));
     ClassDB::bind_method(D_METHOD("_frozen_query", "origin", "motion", "grounded"), &OVMovementStep::frozen_query);
     ClassDB::bind_method(D_METHOD("get_gravity"), &OVMovementStep::get_gravity);
     ClassDB::bind_method(D_METHOD("set_gravity", "value"), &OVMovementStep::set_gravity);
@@ -40,12 +41,27 @@ void OVMovementStep::freeze_peers(int64_t count, Dictionary &commands, Dictionar
 Dictionary OVMovementStep::advance(const Ref<OVMotionState> &state, Vector3 intent, bool jump,
                                    double seconds, const Array &others, const Callable &query,
                                    const Array &context, double peer_seconds) {
+    Dictionary input; input["intent"] = intent;
+    return advance_input(state, input, Vector3(intent.x, 0, intent.z), jump, seconds, others, query, context, peer_seconds);
+}
+Dictionary OVMovementStep::advance_move(const Ref<OVMotionState> &state, Vector2 move, double yaw, bool jump,
+                                        double seconds, const Array &others, const Callable &query,
+                                        const Array &context, double peer_seconds) {
+    if (!move.is_finite() || !std::isfinite(yaw)) return motion_error("movement_input_invalid");
+    Dictionary input; input["move"] = move; input["yaw"] = yaw;
+    Vector3 target = OVWorldMovementStep::run_target(move, yaw)["velocity"];
+    return advance_input(state, input, target, jump, seconds, others, query, context, peer_seconds);
+}
+Dictionary OVMovementStep::advance_input(const Ref<OVMotionState> &state, const Dictionary &input,
+                                         Vector3 intent_velocity, bool jump, double seconds,
+                                         const Array &others, const Callable &query,
+                                         const Array &context, double peer_seconds) {
     if (state.is_null()) return motion_error("movement_state_invalid");
     Dictionary states, commands, queries, prepared;
     states["local"] = state;
-    Dictionary local_command;
+    Dictionary local_command = input.duplicate();
     local_command["interval_start"] = true; local_command["interval_seconds"] = seconds;
-    local_command["intent"] = intent; local_command["jump"] = jump;
+    local_command["jump"] = jump;
     local_command["gravity"] = gravity; local_command["jump_velocity"] = jump_velocity;
     local_command["max_fall_speed"] = max_fall_speed;
     commands["local"] = local_command; queries["local"] = query;
@@ -96,7 +112,7 @@ Dictionary OVMovementStep::advance(const Ref<OVMotionState> &state, Vector3 inte
     Dictionary output; output["ok"] = true; output["state"] = final_states["local"];
     output["jumped"] = jumped; output["impact_velocity"] = impact;
     output["peer_positions"] = peer_positions; output["peer_states"] = peer_states;
-    output["seconds"] = seconds; output["intent_velocity"] = Vector3(intent.x, 0, intent.z);
+    output["seconds"] = seconds; output["intent_velocity"] = intent_velocity;
     output["was_grounded"] = state->is_grounded();
     if (recording) {
         Ref<OVMotionState> local = final_states["local"];

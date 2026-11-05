@@ -56,8 +56,10 @@ void put(Dictionary &out, const char *key, const native_core::Recorded<T> &item)
 }
 Dictionary actor_dictionary(const native_core::ActorMotionDiagnostics &d) {
     Dictionary out;
-    put(out, "input_intent", d.input_intent); put(out, "run_acceleration", d.run_acceleration);
-    put(out, "acceleration_limit", d.acceleration_limit); put(out, "rooted", d.rooted);
+    put(out, "input_intent", d.input_intent); put(out, "run_speed", d.run_speed);
+    put(out, "run_speed_axis", d.run_speed_axis); put(out, "run_acceleration", d.run_acceleration);
+    put(out, "acceleration_limit", d.acceleration_limit); put(out, "run_acceleration_limit", d.run_acceleration_limit);
+    put(out, "rooted", d.rooted);
     put(out, "air_control", d.air_control); put(out, "planar_drag", d.planar_drag);
     put(out, "vertical_drag", d.vertical_drag); put(out, "gravity", d.gravity);
     put(out, "jump_launched", d.jump_launched); put(out, "prepared_velocity", d.prepared_velocity);

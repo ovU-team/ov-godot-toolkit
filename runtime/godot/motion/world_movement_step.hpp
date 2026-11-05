@@ -2,6 +2,7 @@
 
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/vector2.hpp>
 #include <native_core/motion_diagnostics.hpp>
 
 namespace godot {
@@ -12,6 +13,20 @@ class OVWorldMovementStep : public RefCounted {
 protected:
     static void _bind_methods();
 public:
+    /** Original 2015 ground run target of raw move input; see
+     * native_core::original_run_target(). `move` is (strafe, forward) in
+     * [-1, 1] with +y forward; `yaw` is the avatar's rotation.y in radians.
+     * Returns {"velocity": Vector3 world planar target, "speed": float,
+     * "axis": "forward" | "backward" | "side" | "none"}. */
+    static Dictionary run_target(Vector2 move, double yaw = 0.0);
+    /** Advances every actor in `states` by one movement tick.
+     *
+     * A command with "interval_start" sets the actor's target velocity either
+     * from raw input, "move" (Vector2, see run_target()) and optional "yaw"
+     * (float, default 0), or from a prebuilt world "intent" (Vector3). Giving
+     * both, or a non-finite move or yaw, fails the whole step with
+     * "movement_input_invalid" before any state changes. Both forms then share
+     * the same acceleration, air control, resistance and jump handling. */
     static Dictionary advance(const Dictionary &states, const Dictionary &commands,
                               const Dictionary &queries, double seconds,
                               const Dictionary &prepared, int64_t event_limit = -1,

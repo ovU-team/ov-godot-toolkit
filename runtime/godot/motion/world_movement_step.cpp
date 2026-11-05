@@ -40,10 +40,31 @@ Dictionary rooted_states(const Dictionary &positions, const Dictionary &static_g
     }
     return rooted;
 }
+/** Reads a command's raw "move"/"yaw" input. Returns false when the input is
+ * present but malformed or when "move" and "intent" are both given. */
+bool raw_move(const Dictionary &command, bool &has_move, Vector2 &move, double &yaw) {
+    has_move = command.has("move");
+    if (!has_move) return true;
+    if (command.has("intent") || command["move"].get_type() != Variant::VECTOR2) return false;
+    move = command["move"];
+    Variant raw_yaw = command.get("yaw", 0.0);
+    if (raw_yaw.get_type() != Variant::FLOAT && raw_yaw.get_type() != Variant::INT) return false;
+    yaw = raw_yaw;
+    return move.is_finite() && std::isfinite(yaw);
+}
 }
 
 void OVWorldMovementStep::_bind_methods() {
     ClassDB::bind_static_method("OVWorldMovementStep", D_METHOD("advance", "states", "commands", "queries", "seconds", "prepared", "event_limit", "record_diagnostics"), &OVWorldMovementStep::advance, DEFVAL(-1), DEFVAL(false));
+    ClassDB::bind_static_method("OVWorldMovementStep", D_METHOD("run_target", "move", "yaw"), &OVWorldMovementStep::run_target, DEFVAL(0.0));
+}
+Dictionary OVWorldMovementStep::run_target(Vector2 move, double yaw) {
+    const native_core::RunTarget target = native_core::original_run_target(move.x, move.y, yaw);
+    Dictionary result;
+    result["velocity"] = Vector3(target.velocity.x, target.velocity.y, target.velocity.z);
+    result["speed"] = target.speed;
+    result["axis"] = String(native_core::run_speed_axis_name(target.axis));
+    return result;
 }
 Dictionary OVWorldMovementStep::advance(const Dictionary &states, const Dictionary &commands,
                                         const Dictionary &queries, double seconds,
@@ -76,41 +97,54 @@ Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const
         Vector3 probe_position = probe.get("position", position);
         static_ground[id] = bool(probe.get("grounded", false)) && std::abs(double(probe_position.y) - position.y) <= 0.002 && double(state.get("vertical_velocity", 0.0)) <= 0.0;
     }
+    for (int i = 0; i < ids.size(); ++i) {
+        Dictionary command = commands.get(ids[i], Dictionary()); bool has_move; Vector2 move; double yaw = 0.0;
+        if (bool(command.get("interval_start", false)) && !raw_move(command, has_move, move, yaw)) return motion_error("movement_input_invalid");
+    }
     Dictionary rooted = rooted_states(origins, static_ground);
+    const native_core::MovementParameters p;
     for (int i = 0; i < ids.size(); ++i) {
         String id = ids[i]; Dictionary state = state_values(states[id]); Dictionary command = commands.get(id, Dictionary());
         launched[id] = false;
         if (bool(command.get("interval_start", false))) {
             double duration = command.get("interval_seconds", seconds);
+            bool has_move = false; Vector2 move; double yaw = 0.0;
+            raw_move(command, has_move, move, yaw);
+            native_core::ActorMotionDiagnostics *actor_diagnostics = diagnostics ? &diagnostics->actor(diagnostic_string(id)) : nullptr;
+            Vector3 intent = command.get("intent", Vector3());
+            if (has_move) {
+                const native_core::Vec3 target = native_core::original_run_target_recorded(move.x, move.y, yaw, p, actor_diagnostics).velocity;
+                intent = Vector3(target.x, target.y, target.z);
+            }
             Vector3 velocity = state["velocity"], planar(velocity.x, 0.0, velocity.z);
-            Vector3 intent = command.get("intent", Vector3()), acceleration(intent.x - planar.x, 0.0, intent.z - planar.z);
-            double acceleration_limit = (360.0 / 9.0) * duration;
-            if (!bool(rooted[id])) { acceleration *= 0.1; acceleration_limit *= 0.3; }
+            Vector3 acceleration(intent.x - planar.x, 0.0, intent.z - planar.z);
+            double acceleration_limit = p.run_acceleration() * duration;
+            if (!bool(rooted[id])) { acceleration *= p.air_control; acceleration_limit *= p.air_acceleration_scale; }
             Vector3 applied = acceleration.limit_length(acceleration_limit);
             planar += applied;
             Vector3 before_drag = planar;
             double horizontal_speed = planar.length();
-            if (horizontal_speed > 38.0) {
-                double capped = std::min(horizontal_speed, 80.0);
-                planar *= (capped - duration * (capped - 38.0)) / horizontal_speed;
+            if (horizontal_speed > p.resist_speed) {
+                double capped = std::min(horizontal_speed, p.max_resist_speed);
+                planar *= (capped - p.resist_factor * duration * (capped - p.resist_speed)) / horizontal_speed;
             }
             double vy = state.get("vertical_velocity", 0.0);
             double gravity_change = 0.0;
             if (bool(command.get("jump", false)) && bool(rooted[id]) && vy <= 0.0) {
-                vy = command.get("jump_velocity", 85.0 / 9.0); launched[id] = true; static_ground[id] = false;
+                vy = command.get("jump_velocity", p.jump_velocity); launched[id] = true; static_ground[id] = false;
             } else if (bool(static_ground[id])) vy = 0.0;
             else {
                 double before_gravity = vy;
-                vy = std::max(vy - double(command.get("gravity", 20.0)) * duration, -double(command.get("max_fall_speed", INFINITY)));
+                vy = std::max(vy - double(command.get("gravity", p.gravity)) * duration, -double(command.get("max_fall_speed", INFINITY)));
                 gravity_change = vy - before_gravity;
             }
             double before_resist = vy;
-            if (vy > 38.0) { vy = std::min(vy, 80.0); vy -= duration * (vy - 38.0); }
+            if (vy > p.resist_speed) { vy = std::min(vy, p.max_resist_speed); vy -= p.resist_factor * duration * (vy - p.resist_speed); }
             cache[id] = Vector3(planar.x, vy, planar.z);
-            if (diagnostics) {
-                auto &d = diagnostics->actor(diagnostic_string(id));
+            if (actor_diagnostics) {
+                auto &d = *actor_diagnostics;
                 d.input_intent.record(diagnostic_vector(intent)); d.rooted.record(bool(rooted[id]));
-                d.acceleration_limit.record(acceleration_limit);
+                d.acceleration_limit.record(acceleration_limit); d.run_acceleration_limit.record(acceleration_limit / duration);
                 d.run_acceleration.record(diagnostic_vector(applied) / duration);
                 d.air_control.record(bool(rooted[id]) ? native_core::Vec3{} : diagnostic_vector(applied) / duration);
                 d.planar_drag.record(diagnostic_vector(planar - before_drag) / duration);
