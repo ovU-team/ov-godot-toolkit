@@ -7,6 +7,7 @@ extends SceneTree
 const Checks = preload("res://tests/debug/debug_layout_checks.gd")
 const Shell = preload("res://addons/ov_toolkit/resources/debug/debug_shell.gd")
 const Category = preload("res://addons/ov_toolkit/resources/debug/debug_category.gd")
+const Style = preload("res://addons/ov_toolkit/resources/debug/debug_style.gd")
 const Scenarios = preload("res://tests/motion_debug/motion_scenarios.gd")
 
 ## A later system's category (UNB-024 collision geometry, animation, lighting).
@@ -221,5 +222,14 @@ func _test_overview_rows(shell: Node3D) -> void:
 	shell.call("set_mode", Shell.Mode.FULL)
 	await checks.settle()
 	checks.check(shell.call("value_label", "host:state") == null, "host_rows_follow_provider")
+	var long_text: String = "Avatar: generated skinned mesh · 52-bone rig · animation tracks loaded · extra detail"
+	shell.call("set_provider", "overview", func() -> Dictionary: return {"rows": [{"key": "avatar", "label": "Avatar", "value": long_text}]})
+	shell.call("refresh")
+	await checks.settle()
+	await checks.settle()
+	var avatar: Label = shell.call("value_label", "host:avatar")
+	var limit: float = Style.VALUE_MAX_WIDTH * float(shell.call("ui_scale")) + 1.0
+	checks.check(avatar != null and avatar.size.x <= limit and avatar.clip_text, "long_value_capped")
+	checks.check(avatar != null and avatar.text == long_text and avatar.tooltip_text == long_text, "long_value_kept_in_tooltip")
 	shell.call("set_provider", "overview", func() -> Dictionary: return {})
 	shell.call("set_mode", Shell.Mode.OFF)

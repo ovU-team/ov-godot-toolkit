@@ -21,6 +21,8 @@ const GAP: float = 6.0
 const PADDING: float = 5.0
 const SWATCH: float = 8.0
 const COLUMN_MIN_WIDTH: float = 240.0
+## Widest a value may grow before it is cut with an ellipsis (full text in its tooltip).
+const VALUE_MAX_WIDTH: float = 220.0
 
 ## Multiplier for the panels being built; set by OVDebugShell.
 static var scale: float = 1.0

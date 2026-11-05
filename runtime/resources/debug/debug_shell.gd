@@ -502,7 +502,8 @@ func _build(scale: float) -> void:
 
 func _value_width(category: Node3D, key: String, label: Control) -> float:
 	var sample: String = category.call("sample_for", key) if category.has_method("sample_for") else category.call("value_sample")
-	return maxf(Style.text_width(label, sample), ceilf(_value_widths.get(category.get("id") + "/" + key, 0.0) * _ui_scale))
+	var width: float = maxf(Style.text_width(label, sample), ceilf(_value_widths.get(category.get("id") + "/" + key, 0.0) * _ui_scale))
+	return minf(width, Style.px(Style.VALUE_MAX_WIDTH))
 
 func _build_column(area: Rect2, category: Node3D) -> void:
 	_column = Style.panel()
@@ -564,6 +565,9 @@ func _build_column(area: Rect2, category: Node3D) -> void:
 		name_label.custom_minimum_size.x = name_width
 		row.add_child(name_label)
 		var value: Label = Style.label(Style.UNKNOWN)
+		value.clip_text = true
+		value.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		value.mouse_filter = Control.MOUSE_FILTER_PASS
 		value.custom_minimum_size.x = _value_width(category, key, value)
 		row.add_child(value)
 		rows.add_child(row)
@@ -701,7 +705,8 @@ func _copy_values(category: Node3D, labels: Dictionary) -> bool:
 		var label: Label = labels[key]
 		label.text = category.call("value_text", key)
 		label.add_theme_color_override("font_color", Style.TONES.get(category.call("value_tone", key), Style.TEXT))
-		var width: float = Style.text_width(label, label.text)
+		label.tooltip_text = label.text
+		var width: float = minf(Style.text_width(label, label.text), Style.px(Style.VALUE_MAX_WIDTH))
 		if width > label.custom_minimum_size.x:
 			_value_widths[category.get("id") + "/" + key] = width / _ui_scale
 			widened = true
