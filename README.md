@@ -143,6 +143,23 @@ OV_WEBSOCKET_PORT=45871 python3 tools/native/run_fixture.py --project "$PWD" \
 
 ---
 
+### Seeding an instance's object storage
+
+`converters/packages/seed_object_storage.py` publishes an SLI-009 world directory
+(`base.pck`, `catalog-manifest.json`) into an ovU instance's `object_storage_dir` in the layout
+its world catalog serves. It is atomic per file, idempotent, and refuses to replace a stored
+package whose hash differs or to proceed over a stored package that no longer matches its
+recorded hash.
+
+```sh
+python3 converters/packages/seed_object_storage.py --storage <object_storage_dir> \
+  --client-version <client> --toolkit-version <version> --toolkit-revision <revision> \
+  --converter-output generated/sli009/Hub2012 --world Hub2012
+```
+
+The world id is the lowercase world name (`hub2012`) and the package id is `<world id>-base`.
+Set `ONV_CATALOG_HOST` to a built ovU-backend `catalog_host` example to run the catalog test.
+
 ## Credits
 
 ov-godot-toolkit is part of Onverse Unbounded and builds on years of community work that kept
