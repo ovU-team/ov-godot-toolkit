@@ -1,4 +1,5 @@
 #include "movement_step.hpp"
+#include "motion_diagnostics.hpp"
 #include "motion_support.hpp"
 #include "world_movement_step.hpp"
 
@@ -19,7 +20,10 @@ void OVMovementStep::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_max_fall_speed", "value"), &OVMovementStep::set_max_fall_speed);
     ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gravity"), "set_gravity", "get_gravity");
     ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "jump_velocity"), "set_jump_velocity", "get_jump_velocity");
+    ClassDB::bind_method(D_METHOD("get_record_diagnostics"), &OVMovementStep::get_record_diagnostics);
+    ClassDB::bind_method(D_METHOD("set_record_diagnostics", "value"), &OVMovementStep::set_record_diagnostics);
     ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "max_fall_speed"), "set_max_fall_speed", "get_max_fall_speed");
+    ADD_PROPERTY(PropertyInfo(Variant::BOOL, "record_diagnostics"), "set_record_diagnostics", "get_record_diagnostics");
 }
 Dictionary OVMovementStep::frozen_query(Vector3 origin, Vector3, bool) const {
     Dictionary result; result["ok"] = true; result["position"] = origin; result["grounded"] = true;
@@ -69,7 +73,9 @@ Dictionary OVMovementStep::advance(const Ref<OVMotionState> &state, Vector3 inte
         command["interval_seconds"] = predicted;
     }
     if (predicted == 0.0) freeze_peers(others.size(), commands, queries, prepared);
-    Dictionary result = OVWorldMovementStep::advance(states, commands, queries, predicted > 0.0 ? predicted : seconds, prepared);
+    native_core::MotionDiagnostics diagnostics;
+    native_core::MotionDiagnostics *recording = record_diagnostics ? &diagnostics : nullptr;
+    Dictionary result = OVWorldMovementStep::advance_recorded(states, commands, queries, predicted > 0.0 ? predicted : seconds, prepared, -1, recording);
     if (!bool(result.get("ok", false))) return result;
     Dictionary launched = result["launched"], impacts = result["impact_velocities"];
     bool jumped = launched["local"]; double impact = Vector3(impacts["local"]).y;
@@ -77,7 +83,7 @@ Dictionary OVMovementStep::advance(const Ref<OVMotionState> &state, Vector3 inte
         prepared = result["prepared"];
         local_command["interval_start"] = false;
         freeze_peers(others.size(), commands, queries, prepared);
-        result = OVWorldMovementStep::advance(result["states"], commands, queries, seconds - predicted, prepared);
+        result = OVWorldMovementStep::advance_recorded(result["states"], commands, queries, seconds - predicted, prepared, -1, recording);
         if (!bool(result.get("ok", false))) return result;
         Dictionary final_states = result["states"]; Ref<OVMotionState> local = final_states["local"];
         local->set_velocity((local->get_position() - state->get_position()) / seconds);
@@ -91,7 +97,16 @@ Dictionary OVMovementStep::advance(const Ref<OVMotionState> &state, Vector3 inte
     output["jumped"] = jumped; output["impact_velocity"] = impact;
     output["peer_positions"] = peer_positions; output["peer_states"] = peer_states;
     output["seconds"] = seconds; output["intent_velocity"] = Vector3(intent.x, 0, intent.z);
-    output["was_grounded"] = state->is_grounded(); return output;
+    output["was_grounded"] = state->is_grounded();
+    if (recording) {
+        Ref<OVMotionState> local = final_states["local"];
+        auto &d = diagnostics.actor("local");
+        d.requested_motion.record(diagnostic_vector(Vector3(Dictionary(result["prepared"]).get("local", Vector3())) * seconds));
+        d.clipped_motion.record(diagnostic_vector(local->get_position() - state->get_position()));
+        d.velocity.record(diagnostic_vector(local->get_velocity()));
+        output["diagnostics"] = motion_diagnostics_dictionary(diagnostics);
+    }
+    return output;
 }
 
 } // namespace godot

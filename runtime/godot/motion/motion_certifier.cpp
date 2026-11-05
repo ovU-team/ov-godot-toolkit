@@ -1,4 +1,5 @@
 #include "motion_certifier.hpp"
+#include "motion_diagnostics.hpp"
 #include "motion_support.hpp"
 #include "player_contacts.hpp"
 
@@ -26,15 +27,33 @@ Dictionary OVMotionCertifier::certify(const Dictionary &positions, const Diction
     auto can_slide = [](const Dictionary &result) {
         String problem = result.get("error", String()); return problem == "static_object_collision" || problem == "terrain_step_exceeded";
     };
+    auto record_query = [](native_core::StaticCollision &collision, int axis, Vector3 origin, Vector3 displacement, const Dictionary &result) {
+        native_core::StaticQueryRecord item;
+        item.axis = axis; item.origin = diagnostic_vector(origin); item.displacement = diagnostic_vector(displacement);
+        item.blocked = !bool(result.get("ok", false));
+        item.position = diagnostic_vector(item.blocked ? origin : Vector3(result.get("position", origin)));
+        item.error = diagnostic_string(result.get("error", String()));
+        item.collider = diagnostic_string(String(result.get("collider", String())));
+        if (result.get("normal", Variant()).get_type() == Variant::VECTOR3) item.normal = diagnostic_vector(result["normal"]);
+        collision.queries.push_back(item);
+    };
     auto resolve = [&](const String &id, Vector3 origin, Vector3 displacement, bool grounded) -> Dictionary {
         Dictionary direct = query(id, origin, displacement, grounded);
         if (bool(direct.get("ok", false)) || !can_slide(direct)) return direct;
+        native_core::StaticCollision collision;
+        if (diagnostics) { collision.origin = diagnostic_vector(origin); collision.requested = diagnostic_vector(displacement); record_query(collision, -1, origin, displacement, direct); }
         Vector3 position = origin; bool on_ground = grounded;
         for (int axis : {1, 0, 2}) {
             Vector3 component; component[axis] = displacement[axis];
             Dictionary part = query(id, position, component, on_ground);
+            if (diagnostics) record_query(collision, axis, position, component, part);
             if (bool(part.get("ok", false))) { position = part.get("position", position); on_ground = part.get("grounded", false); }
             else if (!can_slide(part)) return part;
+        }
+        if (diagnostics) {
+            collision.resolved = diagnostic_vector(position - origin);
+            auto &collisions = diagnostics->actor(diagnostic_string(id)).static_collisions;
+            collisions.value.push_back(collision); collisions.present = true;
         }
         Dictionary result; result["ok"] = true; result["position"] = position; result["grounded"] = on_ground; return result;
     };

@@ -1,5 +1,6 @@
 #include "world_movement_step.hpp"
 #include "motion_certifier.hpp"
+#include "motion_diagnostics.hpp"
 #include "motion_state.hpp"
 #include "motion_support.hpp"
 #include "player_contacts.hpp"
@@ -42,11 +43,22 @@ Dictionary rooted_states(const Dictionary &positions, const Dictionary &static_g
 }
 
 void OVWorldMovementStep::_bind_methods() {
-    ClassDB::bind_static_method("OVWorldMovementStep", D_METHOD("advance", "states", "commands", "queries", "seconds", "prepared", "event_limit"), &OVWorldMovementStep::advance, DEFVAL(-1));
+    ClassDB::bind_static_method("OVWorldMovementStep", D_METHOD("advance", "states", "commands", "queries", "seconds", "prepared", "event_limit", "record_diagnostics"), &OVWorldMovementStep::advance, DEFVAL(-1), DEFVAL(false));
 }
 Dictionary OVWorldMovementStep::advance(const Dictionary &states, const Dictionary &commands,
                                         const Dictionary &queries, double seconds,
-                                        const Dictionary &prepared, int64_t event_limit) {
+                                        const Dictionary &prepared, int64_t event_limit,
+                                        bool record_diagnostics) {
+    if (!record_diagnostics) return advance_recorded(states, commands, queries, seconds, prepared, event_limit, nullptr);
+    native_core::MotionDiagnostics diagnostics;
+    Dictionary result = advance_recorded(states, commands, queries, seconds, prepared, event_limit, &diagnostics);
+    if (bool(result.get("ok", false))) result["diagnostics"] = motion_diagnostics_dictionary(diagnostics);
+    return result;
+}
+Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const Dictionary &commands,
+                                                 const Dictionary &queries, double seconds,
+                                                 const Dictionary &prepared, int64_t event_limit,
+                                                 native_core::MotionDiagnostics *diagnostics) {
     if (!std::isfinite(seconds) || seconds <= 0.0) return motion_error("movement_seconds_invalid");
     Array ids = states.keys();
     Dictionary origins, static_ground, cache = prepared.duplicate(true), requests, launched;
@@ -74,28 +86,46 @@ Dictionary OVWorldMovementStep::advance(const Dictionary &states, const Dictiona
             Vector3 intent = command.get("intent", Vector3()), acceleration(intent.x - planar.x, 0.0, intent.z - planar.z);
             double acceleration_limit = (360.0 / 9.0) * duration;
             if (!bool(rooted[id])) { acceleration *= 0.1; acceleration_limit *= 0.3; }
-            planar += acceleration.limit_length(acceleration_limit);
+            Vector3 applied = acceleration.limit_length(acceleration_limit);
+            planar += applied;
+            Vector3 before_drag = planar;
             double horizontal_speed = planar.length();
             if (horizontal_speed > 38.0) {
                 double capped = std::min(horizontal_speed, 80.0);
                 planar *= (capped - duration * (capped - 38.0)) / horizontal_speed;
             }
             double vy = state.get("vertical_velocity", 0.0);
+            double gravity_change = 0.0;
             if (bool(command.get("jump", false)) && bool(rooted[id]) && vy <= 0.0) {
                 vy = command.get("jump_velocity", 85.0 / 9.0); launched[id] = true; static_ground[id] = false;
             } else if (bool(static_ground[id])) vy = 0.0;
-            else vy = std::max(vy - double(command.get("gravity", 20.0)) * duration, -double(command.get("max_fall_speed", INFINITY)));
+            else {
+                double before_gravity = vy;
+                vy = std::max(vy - double(command.get("gravity", 20.0)) * duration, -double(command.get("max_fall_speed", INFINITY)));
+                gravity_change = vy - before_gravity;
+            }
+            double before_resist = vy;
             if (vy > 38.0) { vy = std::min(vy, 80.0); vy -= duration * (vy - 38.0); }
             cache[id] = Vector3(planar.x, vy, planar.z);
+            if (diagnostics) {
+                auto &d = diagnostics->actor(diagnostic_string(id));
+                d.input_intent.record(diagnostic_vector(intent)); d.rooted.record(bool(rooted[id]));
+                d.acceleration_limit.record(acceleration_limit);
+                d.run_acceleration.record(diagnostic_vector(applied) / duration);
+                d.air_control.record(bool(rooted[id]) ? native_core::Vec3{} : diagnostic_vector(applied) / duration);
+                d.planar_drag.record(diagnostic_vector(planar - before_drag) / duration);
+                d.gravity.record(gravity_change / duration); d.vertical_drag.record((vy - before_resist) / duration);
+                d.jump_launched.record(bool(launched[id])); d.prepared_velocity.record(diagnostic_vector(cache[id]));
+            }
         }
         requests[id] = cache.get(id, Vector3());
     }
     Dictionary cert_data; cert_data["queries"] = queries; cert_data["static_ground"] = static_ground;
-    Ref<OVMotionCertifier> cert; cert.instantiate(); cert->configure(cert_data);
+    Ref<OVMotionCertifier> cert; cert.instantiate(); cert->configure(cert_data); cert->set_diagnostics(diagnostics);
     Callable certify(cert.ptr(), "certify");
-    Dictionary solved = OVPlayerContacts::advance(origins, requests, seconds, event_limit, certify);
+    Dictionary solved = OVPlayerContacts::advance_recorded(origins, requests, seconds, event_limit, certify, diagnostics);
     if (!bool(solved.get("ok", false))) return solved;
-    Dictionary positions = solved["positions"];
+    Dictionary positions = solved["positions"], probe_normals;
     for (int i = 0; i < ids.size(); ++i) {
         String id = ids[i]; Callable query; valid_callable(queries, id, query);
         Vector3 position = positions[id];
@@ -104,6 +134,17 @@ Dictionary OVWorldMovementStep::advance(const Dictionary &states, const Dictiona
         Dictionary probe = raw; if (!bool(probe.get("ok", false))) return probe;
         Vector3 probe_position = probe.get("position", position); Vector3 requested = requests[id], actual = Dictionary(solved["velocities"])[id];
         static_ground[id] = bool(probe.get("grounded", false)) && std::abs(double(probe_position.y) - position.y) <= 0.002 && (requested.y <= 0.0 || actual.y <= 0.0);
+        if (diagnostics) {
+            auto &d = diagnostics->actor(diagnostic_string(id));
+            d.ground_probe_origin.record(diagnostic_vector(position)); d.ground_probe_end.record(diagnostic_vector(position + Vector3(args[1])));
+            d.ground_probe_hit.record(diagnostic_vector(probe_position)); d.static_grounded.record(bool(static_ground[id]));
+            if (probe.get("normal", Variant()).get_type() == Variant::VECTOR3) {
+                probe_normals[id] = probe["normal"]; d.contact_normal.record(diagnostic_vector(probe["normal"]));
+            }
+            d.requested_motion.record(diagnostic_vector(requested * seconds));
+            d.clipped_motion.record(diagnostic_vector(position - Vector3(origins[id])));
+            d.static_collisions.present = true; d.player_contacts.present = true; d.segments.present = true;
+        }
     }
     rooted = rooted_states(positions, static_ground);
     Dictionary next_states, support_ids;
@@ -139,6 +180,13 @@ Dictionary OVWorldMovementStep::advance(const Dictionary &states, const Dictiona
         if (ascent_cancelled) { Vector3 launch_velocity = cache[id]; launch_velocity.y = 0.0; cache[id] = launch_velocity; }
         next->set_contact_time(old.get("contact_time", 0.0)); next->set_support_session_id(next->is_player_grounded() ? support : String());
         next_states[id] = next; support_ids[id] = next->is_player_grounded() ? support : String();
+        if (diagnostics) {
+            auto &d = diagnostics->actor(diagnostic_string(id));
+            d.velocity.record(diagnostic_vector(next->get_velocity()));
+            d.support_id.record(diagnostic_string(support_ids[id]));
+            if (next->is_player_grounded()) d.support_normal.record({0.0, 1.0, 0.0});
+            else if (next->is_static_grounded() && probe_normals.has(id)) d.support_normal.record(diagnostic_vector(probe_normals[id]));
+        }
     }
     Dictionary result; result["ok"] = true; result["states"] = next_states; result["prepared"] = cache;
     result["support_ids"] = support_ids; result["launched"] = launched; result["events"] = solved["events"];

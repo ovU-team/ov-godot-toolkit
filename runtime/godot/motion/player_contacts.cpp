@@ -1,4 +1,5 @@
 #include "player_contacts.hpp"
+#include "motion_diagnostics.hpp"
 
 #include <godot_cpp/core/class_db.hpp>
 #include <native_core/protocol_constants.hpp>
@@ -27,6 +28,23 @@ bool overlap_components(const Array &a, const Array &b, double tolerance) {
     for (int axis = 0; axis < 3; ++axis)
         if (std::abs(double(a[axis]) - double(b[axis])) >= box_size[axis] - tolerance) return false;
     return true;
+}
+/** Appends the contact planes of one solver segment to both actors of each edge. */
+void record_contacts(native_core::MotionDiagnostics &diagnostics, const Array &edges, const Dictionary &positions) {
+    for (int e = 0; e < edges.size(); ++e) {
+        Dictionary edge = edges[e]; String negative = edge["negative"], positive = edge["positive"]; int axis = edge["axis"];
+        Array low = positions[negative], high = positions[positive];
+        native_core::Vec3 point{(double(low[0]) + double(high[0])) / 2.0,
+                                (double(low[1]) + double(high[1]) + box_size.y) / 2.0,
+                                (double(low[2]) + double(high[2])) / 2.0};
+        for (bool is_negative : {true, false}) {
+            native_core::PlayerContactPlane plane;
+            plane.other = diagnostic_string(is_negative ? positive : negative); plane.axis = axis; plane.point = point;
+            plane.normal[axis] = is_negative ? -1.0 : 1.0;
+            auto &contacts = diagnostics.actor(diagnostic_string(is_negative ? negative : positive)).player_contacts;
+            contacts.value.push_back(plane); contacts.present = true;
+        }
+    }
 }
 Edge edge_for(const String &a, const String &b, int axis, bool a_negative) {
     return {a_negative ? a : b, a_negative ? b : a, axis};
@@ -179,6 +197,11 @@ String OVPlayerContacts::select_support(Vector3 position, const Dictionary &cand
 }
 Dictionary OVPlayerContacts::advance(const Dictionary &origins, const Dictionary &initial_requests,
                                      double seconds, int64_t event_limit, const Callable &certify) {
+    return advance_recorded(origins, initial_requests, seconds, event_limit, certify, nullptr);
+}
+Dictionary OVPlayerContacts::advance_recorded(const Dictionary &origins, const Dictionary &initial_requests,
+                                              double seconds, int64_t event_limit, const Callable &certify,
+                                              native_core::MotionDiagnostics *diagnostics) {
     Array ids = origins.keys(); ids.sort();
     Dictionary requests = initial_requests.duplicate(true), positions;
     Array pairs; Dictionary escaping;
@@ -289,10 +312,18 @@ Dictionary OVPlayerContacts::advance(const Dictionary &origins, const Dictionary
         }
         static_rebuilds = 0;
         if (has_event && events >= budget) return result_for(false, "player_contact_events_exhausted", seconds - remaining);
+        if (diagnostics) record_contacts(*diagnostics, edges, positions);
         for (int i = 0; i < ids.size(); ++i) {
             String id = ids[i]; Array p = positions[id]; Vector3 velocity = velocities[id];
+            native_core::MotionSegment segment;
+            if (diagnostics) segment.from = {double(p[0]), double(p[1]), double(p[2])};
             for (int axis = 0; axis < 3; ++axis) p[axis] = double(p[axis]) + double(velocity[axis]) * duration;
             positions[id] = p;
+            if (diagnostics) {
+                segment.to = {double(p[0]), double(p[1]), double(p[2])}; segment.seconds = duration; segment.event = has_event;
+                auto &segments = diagnostics->actor(diagnostic_string(id)).segments;
+                segments.value.push_back(segment); segments.present = true;
+            }
         }
         remaining = std::max(0.0, remaining - duration);
         if (has_event) events++;

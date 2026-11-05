@@ -6,6 +6,7 @@
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/string.hpp>
 #include <godot_cpp/variant/vector3.hpp>
+#include <native_core/motion_diagnostics.hpp>
 
 namespace godot {
 
@@ -29,6 +30,12 @@ public:
     static Dictionary advance(const Dictionary &origins, const Dictionary &requests,
                               double seconds, int64_t event_limit = -1,
                               const Callable &certify = Callable());
+    /** advance() that appends each actor's contact planes and timeline
+     * segments to `diagnostics` when it is non-null, without changing the result. */
+    static Dictionary advance_recorded(const Dictionary &origins, const Dictionary &requests,
+                                       double seconds, int64_t event_limit,
+                                       const Callable &certify,
+                                       native_core::MotionDiagnostics *diagnostics);
 };
 
 } // namespace godot
