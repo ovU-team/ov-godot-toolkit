@@ -18,12 +18,26 @@ extends Node3D
 ##
 ## A new movement system adds its drawing by recording the value natively,
 ## adding an ITEMS entry and handling its key in _draw_item().
+##
+## The formula panel (show_formulas, off by default) lists the original rules of
+## OVMotionFormulas with the local actor's recorded values each tick.
+##
+## Text sizes scale with ui_scale. Overlapping world labels are stacked in
+## screen space when a Camera3D is current, and identical labels at one anchor
+## are drawn once.
+
+const Formulas = preload("motion_formulas.gd")
 
 ## Metres drawn per m/s of velocity and per m/s^2 of acceleration.
 const VELOCITY_SCALE: float = 0.25
 const ACCELERATION_SCALE: float = 0.04
 ## Per-tick displacements are magnified so a 0.2 m move stays visible.
 const DISPLACEMENT_SCALE: float = 5.0
+
+## World labels are fixed-size: their on-screen size is font size x pixel size x
+## viewport height, so they follow the screen's pixel density without ui_scale.
+const LABEL_FONT_SIZE: int = 15
+const LABEL_PIXEL_SIZE: float = 0.001
 
 const ITEMS: Array[Dictionary] = [
 	{"key": "input_intent", "label": "Target velocity", "group": "Forces", "color": Color(1.0, 1.0, 1.0)},
@@ -60,6 +74,27 @@ const ITEMS: Array[Dictionary] = [
 ## Groups that start a new legend column.
 const LEGEND_COLUMN_BREAKS: Array[String] = ["Collision", "Multiplayer"]
 
+## Text and layout scale. 0 follows the display (screen scale, or DPI against
+## 96); set a fixed value, as the capture tool does, for reproducible images.
+@export var ui_scale: float = 0.0:
+	set(value):
+		ui_scale = value
+		if _legend_layer:
+			_rebuild_ui()
+
+## Shows the formula panel of the local actor's original movement rules.
+@export var show_formulas: bool = false:
+	set(value):
+		show_formulas = value
+		if _formula_layer:
+			_formula_layer.visible = value
+		if _formula_toggle:
+			_formula_toggle.set_pressed_no_signal(value)
+		if value and not _frame.is_empty():
+			_update_formulas(_frame)
+		elif not value:
+			_formula_rows.clear()
+
 ## Shows the 2D legend with per-item toggles.
 @export var show_legend: bool = true:
 	set(value):
@@ -79,6 +114,13 @@ var _local_diagnostics: Dictionary = {}
 var _legend_layer: CanvasLayer
 var _legend_rows: Dictionary = {}
 var _title: Label
+var _formula_layer: CanvasLayer
+var _formula_toggle: CheckBox
+var _formula_widgets: Array[Dictionary] = []
+var _formula_rows: Array[Dictionary] = []
+var _panels: Array[Control] = []
+var _placed: Array[Rect2] = []
+var _placed_labels: Array[Dictionary] = []
 var _player_size: Vector3 = OVPlayerContacts.get_size()
 
 func _ready() -> void:
@@ -115,6 +157,26 @@ func set_item_enabled(key: String, enabled: bool) -> void:
 func is_item_enabled(key: String) -> bool:
 	return _enabled.get(key, true)
 
+## Formula rows of the last frame as OVMotionFormulas.render_all() returns them;
+## empty while the panel is off.
+func formula_rows() -> Array[Dictionary]:
+	return _formula_rows.duplicate()
+
+## Font size or length in pixels for a base size, with ui_scale applied (minimum 8 for text).
+func scaled(base: float) -> int:
+	return maxi(int(roundf(base * _scale())), 1)
+
+func _scale() -> float:
+	if ui_scale > 0.0:
+		return ui_scale
+	var scale: float = DisplayServer.screen_get_scale()
+	if scale <= 1.0:
+		scale = DisplayServer.screen_get_dpi() / 96.0
+	return clampf(scale, 1.0, 4.0)
+
+func _font(base: float) -> int:
+	return maxi(scaled(base), 8)
+
 ## State of each item in the last frame: "drawn", "zero", "absent", "no source" or "off".
 func item_states() -> Dictionary:
 	return _states.duplicate()
@@ -126,6 +188,7 @@ func show_frame(frame: Dictionary) -> void:
 		return
 	_mesh.clear_surfaces()
 	_label_count = 0
+	_begin_label_layout()
 	_states.clear()
 	_values.clear()
 	_local_diagnostics = {}
@@ -141,6 +204,7 @@ func show_frame(frame: Dictionary) -> void:
 	for index: int in range(_label_count, _labels.size()):
 		_labels[index].visible = false
 	_update_legend(frame)
+	_update_formulas(frame)
 
 # Returns the item's state and draws it when enabled.
 func _draw_item(key: String, color: Color, frame: Dictionary, actors: Dictionary, local_id: String) -> String:
@@ -457,13 +521,17 @@ func _box(feet: Vector3, color: Color) -> void:
 		_line(corners[edge[0]], corners[edge[1]], color)
 
 func _label(position: Vector3, text: String, color: Color) -> void:
+	var placed: Variant = _place_label(position, text)
+	if placed == null:
+		return
+	position = placed
 	if _label_count == _labels.size():
 		var created: Label3D = Label3D.new()
 		created.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		created.no_depth_test = true
 		created.fixed_size = true
-		created.pixel_size = 0.001
-		created.font_size = 15
+		created.pixel_size = LABEL_PIXEL_SIZE
+		created.font_size = LABEL_FONT_SIZE
 		created.outline_size = 4
 		created.render_priority = 20
 		created.outline_render_priority = 19
@@ -476,14 +544,62 @@ func _label(position: Vector3, text: String, color: Color) -> void:
 	label.modulate = color
 	label.global_position = position
 
+## Screen rectangle size, in pixels, a world label's text occupies (an estimate).
+func estimated_label_size(text: String) -> Vector2:
+	var font: float = LABEL_FONT_SIZE * LABEL_PIXEL_SIZE * get_viewport().get_visible_rect().size.y
+	return Vector2(text.length() * font * 0.55 + font * 0.5, font * 1.2)
+
+func _begin_label_layout() -> void:
+	_placed.clear()
+	_placed_labels.clear()
+	if not is_inside_tree():
+		return
+	for panel: Control in _panels:
+		if panel.is_visible_in_tree():
+			_placed.append(panel.get_global_rect())
+
+# World position for a label, or null when the same text is already drawn at this
+# anchor. With a current camera, a label whose screen rectangle meets an earlier
+# label or a panel moves down (then up) in steps of one text line.
+func _place_label(position: Vector3, text: String) -> Variant:
+	var camera: Camera3D = get_viewport().get_camera_3d() if is_inside_tree() else null
+	if camera == null or camera.is_position_behind(position):
+		for other: Dictionary in _placed_labels:
+			if other["text"] == text and Vector3(other["anchor"]).distance_to(position) < 0.05:
+				return null
+		_placed_labels.append({"text": text, "anchor": position})
+		return position
+	var screen: Vector2 = camera.unproject_position(position)
+	var size: Vector2 = estimated_label_size(text)
+	for other: Dictionary in _placed_labels:
+		if other["text"] == text and Vector2(other["anchor"]).distance_to(screen) < size.y:
+			return null
+	var shift: int = 0
+	var rect: Rect2 = Rect2(screen - size * 0.5, size)
+	for attempt: int in [0, 1, -1, 2, -2, 3, -3, 4, -4]:
+		rect = Rect2(screen + Vector2(0, attempt * size.y) - size * 0.5, size)
+		var blocked: bool = false
+		for other: Rect2 in _placed:
+			blocked = blocked or other.intersects(rect)
+		if not blocked:
+			shift = attempt
+			break
+	_placed.append(Rect2(screen + Vector2(0, shift * size.y) - size * 0.5, size))
+	_placed_labels.append({"text": text, "anchor": screen})
+	if shift == 0:
+		return position
+	var depth: float = -(camera.global_transform.affine_inverse() * position).z
+	return camera.project_position(screen + Vector2(0, shift * size.y), depth)
+
 func _build_legend() -> void:
 	_legend_layer = CanvasLayer.new()
 	_legend_layer.layer = 10
 	_legend_layer.visible = show_legend
 	add_child(_legend_layer)
+	_panels.clear()
 	var columns: HBoxContainer = HBoxContainer.new()
-	columns.position = Vector2(6, 6)
-	columns.add_theme_constant_override("separation", 6)
+	columns.position = Vector2(6, 6) * _scale()
+	columns.add_theme_constant_override("separation", scaled(6))
 	_legend_layer.add_child(columns)
 	var rows: VBoxContainer
 	var group: String = ""
@@ -493,49 +609,122 @@ func _build_legend() -> void:
 				rows = _legend_column(columns)
 				if _title == null:
 					_title = Label.new()
-					_title.add_theme_font_size_override("font_size", 12)
+					_title.add_theme_font_size_override("font_size", _font(12))
 					rows.add_child(_title)
+					_formula_toggle = CheckBox.new()
+					_formula_toggle.text = "Formula panel"
+					_formula_toggle.button_pressed = show_formulas
+					_formula_toggle.focus_mode = Control.FOCUS_NONE
+					_formula_toggle.add_theme_font_size_override("font_size", _font(10))
+					_formula_toggle.add_theme_constant_override("h_separation", scaled(2))
+					_formula_toggle.toggled.connect(func(on: bool) -> void: show_formulas = on)
+					rows.add_child(_formula_toggle)
 			group = item["group"]
 			var header: Label = Label.new()
 			header.text = group
-			header.add_theme_font_size_override("font_size", 11)
+			header.add_theme_font_size_override("font_size", _font(11))
 			header.add_theme_color_override("font_color", Color(0.75, 0.75, 0.75))
 			rows.add_child(header)
 		var row: HBoxContainer = HBoxContainer.new()
-		row.add_theme_constant_override("separation", 3)
+		row.add_theme_constant_override("separation", scaled(3))
 		var swatch: ColorRect = ColorRect.new()
 		swatch.color = item["color"]
-		swatch.custom_minimum_size = Vector2(9, 9)
+		swatch.custom_minimum_size = Vector2(9, 9) * _scale()
 		swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(swatch)
 		var toggle: CheckBox = CheckBox.new()
 		toggle.text = item["label"]
 		toggle.button_pressed = is_item_enabled(item["key"])
 		toggle.focus_mode = Control.FOCUS_NONE
-		toggle.add_theme_font_size_override("font_size", 10)
-		toggle.add_theme_constant_override("h_separation", 2)
-		toggle.custom_minimum_size = Vector2(205, 0)
+		toggle.add_theme_font_size_override("font_size", _font(10))
+		toggle.add_theme_constant_override("h_separation", scaled(2))
+		toggle.custom_minimum_size = Vector2(205, 0) * _scale()
 		toggle.toggled.connect(set_item_enabled.bind(item["key"]))
 		row.add_child(toggle)
 		var value: Label = Label.new()
-		value.add_theme_font_size_override("font_size", 10)
-		value.custom_minimum_size = Vector2(170, 0)
+		value.add_theme_font_size_override("font_size", _font(10))
+		value.custom_minimum_size = Vector2(170, 0) * _scale()
 		row.add_child(value)
 		rows.add_child(row)
 		_legend_rows[item["key"]] = {"toggle": toggle, "value": value}
+	_build_formula_panel()
 
 func _legend_column(columns: HBoxContainer) -> VBoxContainer:
 	var panel: PanelContainer = PanelContainer.new()
 	var style: StyleBoxFlat = StyleBoxFlat.new()
 	style.bg_color = Color(0, 0, 0, 0.72)
-	style.set_content_margin_all(5)
+	style.set_content_margin_all(5.0 * _scale())
 	panel.add_theme_stylebox_override("panel", style)
 	panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	columns.add_child(panel)
+	_panels.append(panel)
 	var rows: VBoxContainer = VBoxContainer.new()
-	rows.add_theme_constant_override("separation", -4)
+	rows.add_theme_constant_override("separation", -scaled(4))
 	panel.add_child(rows)
 	return rows
+
+# The panel's widgets are created for each entry's template lines once; _update_formulas() fills them.
+func _build_formula_panel() -> void:
+	_formula_layer = CanvasLayer.new()
+	_formula_layer.layer = 11
+	_formula_layer.visible = show_formulas
+	add_child(_formula_layer)
+	var panel: PanelContainer = PanelContainer.new()
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = Color(0, 0, 0, 0.78)
+	style.set_content_margin_all(6.0 * _scale())
+	panel.add_theme_stylebox_override("panel", style)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, scaled(6))
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_formula_layer.add_child(panel)
+	_panels.append(panel)
+	var rows: VBoxContainer = VBoxContainer.new()
+	rows.add_theme_constant_override("separation", scaled(1))
+	panel.add_child(rows)
+	_formula_widgets.clear()
+	for entry: Dictionary in Formulas.ENTRIES:
+		var heading: Label = Label.new()
+		heading.add_theme_font_size_override("font_size", _font(11))
+		heading.add_theme_color_override("font_color", Color(0.6, 0.85, 1.0))
+		heading.text = "%s  %s    2015 client %s" % [entry["unb"], entry["title"], entry["address"]]
+		rows.add_child(heading)
+		var lines: Array[Label] = []
+		for index: int in maxi(entry["lines"].size(), 1):
+			var line: Label = Label.new()
+			line.add_theme_font_size_override("font_size", _font(11))
+			rows.add_child(line)
+			lines.append(line)
+		_formula_widgets.append({"heading": heading, "lines": lines})
+
+func _update_formulas(frame: Dictionary) -> void:
+	_formula_rows.clear()
+	if not show_formulas or _formula_widgets.is_empty():
+		return
+	var local: Dictionary = frame.get("actors", {}).get(frame.get("local_id", "local"), {})
+	_formula_rows = Formulas.render_all(local.get("diagnostics", {}))
+	for index: int in _formula_rows.size():
+		var row: Dictionary = _formula_rows[index]
+		var lines: Array = _formula_widgets[index]["lines"]
+		for line_index: int in lines.size():
+			var label: Label = lines[line_index]
+			if row["applicable"]:
+				label.text = row["lines"][line_index]
+				label.add_theme_color_override("font_color", Color(1, 1, 1))
+			else:
+				label.text = "no raw move input this tick" if line_index == 0 else ""
+				label.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
+			label.visible = line_index == 0 or row["applicable"]
+
+# Rebuilds the 2D layers and label fonts after ui_scale changes.
+func _rebuild_ui() -> void:
+	_legend_layer.free()
+	_formula_layer.free()
+	_legend_rows.clear()
+	_title = null
+	_formula_toggle = null
+	_build_legend()
+	if not _frame.is_empty():
+		show_frame(_frame)
 
 func _update_legend(frame: Dictionary) -> void:
 	if _legend_rows.is_empty():
