@@ -904,7 +904,26 @@ def export_dif(path: Path, source_ref: str, out_world: Path, texture_index: dict
     return document
 
 
-def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_prefix: Path) -> int:
+def _uv_animation_node_class(consumer_root: Path | None) -> str:
+    """Match the prepared consumer binding; absent bindings retain legacy output.
+
+    Native consumers replace the UV script with an OVUVAnimation subclass.
+    Attaching that script to a MeshInstance3D node fails when Godot loads it.
+    Reject other declared bases instead of emitting an incompatible scene.
+    """
+    script = consumer_root / "scripts/source_liquids/dts_uv_animation.gd" if consumer_root else None
+    if script is None or not script.is_file():
+        return "MeshInstance3D"
+    declaration = next((line.strip() for line in script.read_text(encoding="utf-8").splitlines()
+                        if line.strip() and not line.lstrip().startswith("#")), "")
+    match = re.fullmatch(r"extends\s+(MeshInstance3D|OVUVAnimation)\s*(?:#.*)?", declaration)
+    if match is None:
+        raise ValueError("UV animation binding must extend MeshInstance3D or OVUVAnimation")
+    return match.group(1)
+
+
+def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_prefix: Path,
+               uv_animation_node_class: str = "MeshInstance3D") -> int:
     assets=sorted({path for r in records if r.get("renderable") for path in [r["renderable"]["mesh"]["obj"], *[frame["path"] for frame in (r["renderable"]["mesh"].get("uv_animation") or {}).get("frame_meshes",[])] ]})
     ids={p:i+1 for i,p in enumerate(assets)}
     material_paths={}
@@ -947,14 +966,15 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
         tr=r["transform"]; p=tr["position"]; axis=tr["rotation"][:3]; angle=tr["rotation"][3]; s=tr["scale"]
         half=angle*0.5
         qx,qy,qz,qw=(axis[0]*math.sin(half),axis[1]*math.sin(half),axis[2]*math.sin(half),math.cos(half))
+        animation=r["renderable"]["mesh"].get("uv_animation")
+        node_class=uv_animation_node_class if animation else "MeshInstance3D"
         node="Static_"+re.sub(r"[^A-Za-z0-9_]","_",r["object_id"])
         rid=ids[r["renderable"]["mesh"]["obj"]]
-        lines += [f'[node name="{node}" type="MeshInstance3D" parent="." groups=["sli008_placed_static"]]',f'mesh = ExtResource("{rid}")',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/bounds = {json.dumps(r["bounds"],separators=(",",":")) if r["bounds"] else "null"}','']
+        lines += [f'[node name="{node}" type="{node_class}" parent="." groups=["sli008_placed_static"]]',f'mesh = ExtResource("{rid}")',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/bounds = {json.dumps(r["bounds"],separators=(",",":")) if r["bounds"] else "null"}','']
         order={slot:i for i,slot in enumerate(r["renderable"]["mesh"].get("surface_order",[]))}
         for material in sorted((x for x in r["renderable"].get("materials",[]) if x.get("used_by_surface") and x.get("godot_resource")),key=lambda x:order.get(x["material_slot"],x["material_slot"])):
             surface_index=order[material["material_slot"]]
             lines.insert(len(lines)-1,f'surface_material_override/{surface_index} = ExtResource("{mat_ids[(r["renderable"]["mesh"]["obj"],material["material_slot"])]}")')
-        animation=r["renderable"]["mesh"].get("uv_animation")
         if animation:
             frame_resources=", ".join(f'ExtResource("{ids[frame["path"]]}")' for frame in animation["frame_meshes"])
             lines.insert(len(lines)-1,f'script = ExtResource("{animation_script_id}")')
@@ -1105,7 +1125,8 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
     scene=world_dir/(world+".tscn")
     try: project_relative=world_dir.resolve().relative_to(Path.cwd().resolve())
     except ValueError: project_relative=Path("generated/sli008")/world
-    actual=_scene_for(world,records,scene,project_relative)
+    animation_node_class=_uv_animation_node_class(consumer_root) if any(r.get("renderable",{}).get("mesh",{}).get("uv_animation") for r in records) else "MeshInstance3D"
+    actual=_scene_for(world,records,scene,project_relative,animation_node_class)
     if actual!=placed+placed_liquids: raise AssertionError("scene placement count diverges from converted geometry")
     scene_interiors=scene.read_text(encoding="utf-8").count('groups=["sli008_placed_interior"]')
     if scene_interiors!=placed_interiors: raise AssertionError("scene interior placement count diverges from converted interiors")
