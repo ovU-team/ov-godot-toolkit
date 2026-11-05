@@ -1,0 +1,532 @@
+class_name OVMotionDebugView
+extends Node3D
+## Draws the movement diagnostics recorded by the native motion classes.
+##
+## The view only reads values: show_frame() takes a frame built from
+## OVMovementStep "diagnostics" (record_diagnostics = true),
+## OVPredictionReplay.get_reconciliation_diagnostics() and
+## OVPeerMotionContext.get_diagnostics(), and never recomputes movement.
+## Every item in ITEMS stays in the legend. An item the native classes do not
+## record is listed as "absent"; a frame without a source for it (for example
+## no reconciliation in a single-player scene) lists it as "no source".
+##
+## Frame shape:
+## {"tick": int, "local_id": String,
+##  "actors": {id: {"position": Vector3, "diagnostics": {item: {"present", "value"}}}},
+##  "reconciliation": {item: {"present", "value"}},  # optional
+##  "peers": {id: {item: {"present", "value"}}}}      # optional
+##
+## A new movement system adds its drawing by recording the value natively,
+## adding an ITEMS entry and handling its key in _draw_item().
+
+## Metres drawn per m/s of velocity and per m/s^2 of acceleration.
+const VELOCITY_SCALE: float = 0.25
+const ACCELERATION_SCALE: float = 0.04
+## Per-tick displacements are magnified so a 0.2 m move stays visible.
+const DISPLACEMENT_SCALE: float = 5.0
+
+const ITEMS: Array[Dictionary] = [
+	{"key": "input_intent", "label": "Input intent", "group": "Forces", "color": Color(1.0, 1.0, 1.0)},
+	{"key": "run_acceleration", "label": "Run force / acceleration", "group": "Forces", "color": Color(0.2, 0.9, 0.3)},
+	{"key": "air_control", "label": "Air control", "group": "Forces", "color": Color(0.4, 0.8, 1.0)},
+	{"key": "resistance", "label": "Resistance and drag", "group": "Forces", "color": Color(1.0, 0.45, 0.1)},
+	{"key": "gravity", "label": "Gravity", "group": "Forces", "color": Color(0.7, 0.3, 1.0)},
+	{"key": "velocity", "label": "Velocity (measured, prepared)", "group": "Forces", "color": Color(1.0, 0.9, 0.1)},
+	{"key": "ground_probe", "label": "Ground probe", "group": "Contact", "color": Color(0.6, 0.6, 0.6)},
+	{"key": "contact_normal", "label": "Contact normal", "group": "Contact", "color": Color(0.1, 1.0, 1.0)},
+	{"key": "support_normal", "label": "Support normal", "group": "Contact", "color": Color(0.1, 0.6, 1.0)},
+	{"key": "step_up_probe", "label": "Step-up probe", "group": "Contact", "color": Color(0.9, 0.6, 0.9)},
+	{"key": "ledge_probe", "label": "Ledge probe", "group": "Contact", "color": Color(0.9, 0.9, 0.6)},
+	{"key": "collision_planes", "label": "Collision planes", "group": "Collision", "color": Color(1.0, 0.2, 0.2)},
+	{"key": "slide_retries", "label": "Slide retries", "group": "Collision", "color": Color(1.0, 0.6, 0.6)},
+	{"key": "player_contacts", "label": "Player-player contacts", "group": "Collision", "color": Color(1.0, 0.3, 0.8)},
+	{"key": "colliding_object", "label": "Colliding object and contact point", "group": "Collision", "color": Color(1.0, 1.0, 0.5)},
+	{"key": "clipped_move", "label": "Clipped move (requested, accepted)", "group": "Collision", "color": Color(0.5, 1.0, 0.5)},
+	{"key": "collision_notifications", "label": "Collision notifications", "group": "Collision", "color": Color(1.0, 0.8, 0.4)},
+	{"key": "predicted_position", "label": "Local predicted position", "group": "Multiplayer", "color": Color(1.0, 0.85, 0.2)},
+	{"key": "authority_position", "label": "Authority position", "group": "Multiplayer", "color": Color(0.2, 0.9, 1.0)},
+	{"key": "correction", "label": "Correction", "group": "Multiplayer", "color": Color(1.0, 0.25, 0.25)},
+	{"key": "replayed_ticks", "label": "Replayed ticks", "group": "Multiplayer", "color": Color(0.9, 0.5, 1.0)},
+	{"key": "peer_received", "label": "Peer last received state", "group": "Multiplayer", "color": Color(1.0, 0.4, 1.0)},
+	{"key": "peer_extrapolated", "label": "Peer extrapolated position", "group": "Multiplayer", "color": Color(0.6, 0.4, 1.0)},
+	{"key": "peer_prediction_ticks", "label": "Peer prediction ticks", "group": "Multiplayer", "color": Color(0.8, 0.8, 1.0)},
+	{"key": "warp_path", "label": "Warp correction path", "group": "Multiplayer", "color": Color(0.4, 1.0, 0.8)},
+	{"key": "jump_delay", "label": "Jump delay", "group": "Timers", "color": Color(0.9, 0.9, 0.9)},
+	{"key": "edge_grace", "label": "Edge grace", "group": "Timers", "color": Color(0.9, 0.9, 0.9)},
+	{"key": "landing_recover", "label": "Landing recover", "group": "Timers", "color": Color(0.9, 0.9, 0.9)},
+]
+
+## Groups that start a new legend column.
+const LEGEND_COLUMN_BREAKS: Array[String] = ["Collision", "Multiplayer"]
+
+## Shows the 2D legend with per-item toggles.
+@export var show_legend: bool = true:
+	set(value):
+		show_legend = value
+		if _legend_layer:
+			_legend_layer.visible = value
+
+var _mesh: ImmediateMesh = ImmediateMesh.new()
+var _mesh_instance: MeshInstance3D = MeshInstance3D.new()
+var _labels: Array[Label3D] = []
+var _label_count: int = 0
+var _enabled: Dictionary = {}
+var _states: Dictionary = {}
+var _values: Dictionary = {}
+var _frame: Dictionary = {}
+var _legend_layer: CanvasLayer
+var _legend_rows: Dictionary = {}
+var _title: Label
+var _player_size: Vector3 = OVPlayerContacts.get_size()
+
+func _ready() -> void:
+	var material: StandardMaterial3D = StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.vertex_color_use_as_albedo = true
+	material.no_depth_test = true
+	material.render_priority = 10
+	_mesh_instance.mesh = _mesh
+	_mesh_instance.material_override = material
+	_mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_mesh_instance)
+	for item: Dictionary in ITEMS:
+		_enabled[item["key"]] = _enabled.get(item["key"], true)
+	_build_legend()
+	if not _frame.is_empty():
+		show_frame(_frame)
+
+## Keys of every drawable item, in legend order.
+func item_keys() -> Array[String]:
+	var keys: Array[String] = []
+	for item: Dictionary in ITEMS:
+		keys.append(item["key"])
+	return keys
+
+## Turns one item's drawing on or off; it stays listed in the legend.
+func set_item_enabled(key: String, enabled: bool) -> void:
+	_enabled[key] = enabled
+	if _legend_rows.has(key):
+		(_legend_rows[key]["toggle"] as CheckBox).set_pressed_no_signal(enabled)
+	if not _frame.is_empty():
+		show_frame(_frame)
+
+func is_item_enabled(key: String) -> bool:
+	return _enabled.get(key, true)
+
+## State of each item in the last frame: "drawn", "zero", "absent", "no source" or "off".
+func item_states() -> Dictionary:
+	return _states.duplicate()
+
+## Draws one frame; see the class description for its shape.
+func show_frame(frame: Dictionary) -> void:
+	_frame = frame
+	if not is_inside_tree():
+		return
+	_mesh.clear_surfaces()
+	_label_count = 0
+	_states.clear()
+	_values.clear()
+	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	var local_id: String = frame.get("local_id", "local")
+	var actors: Dictionary = frame.get("actors", {})
+	for item: Dictionary in ITEMS:
+		var key: String = item["key"]
+		var state: String = _draw_item(key, item["color"], frame, actors, local_id)
+		_states[key] = "off" if not is_item_enabled(key) and state == "drawn" else state
+	_line(global_position, global_position, Color.TRANSPARENT)  # keeps the surface valid when nothing else was drawn
+	_mesh.surface_end()
+	for index: int in range(_label_count, _labels.size()):
+		_labels[index].visible = false
+	_update_legend(frame)
+
+# Returns the item's state and draws it when enabled.
+func _draw_item(key: String, color: Color, frame: Dictionary, actors: Dictionary, local_id: String) -> String:
+	var draw: bool = is_item_enabled(key)
+	match key:
+		"input_intent", "run_acceleration", "air_control", "gravity", "velocity", "resistance":
+			return _draw_forces(key, color, actors, local_id, draw)
+		"ground_probe":
+			return _for_actors(actors, local_id, ["ground_probe_origin", "ground_probe_end", "ground_probe_hit"], func(position: Vector3, d: Dictionary) -> bool:
+				var origin: Vector3 = _value(d, "ground_probe_origin")
+				var end: Vector3 = _value(d, "ground_probe_end")
+				var hit: Vector3 = _value(d, "ground_probe_hit")
+				if draw:
+					_line(origin + Vector3(0, 0.25, 0), end, color)
+					_cross(hit, 0.15, color)
+					_label(hit + Vector3(0.2, 0.05, 0), "probe " + ("hit" if _value(d, "static_grounded", false) else "miss"), color)
+				return true)
+		"contact_normal", "support_normal":
+			return _for_actors(actors, local_id, [key], func(position: Vector3, d: Dictionary) -> bool:
+				var normal: Vector3 = _value(d, key)
+				if normal == Vector3.ZERO:
+					return false
+				if draw:
+					var base: Vector3 = position + (Vector3(0.12, 0, 0) if key == "support_normal" else Vector3.ZERO)
+					_arrow(base, base + normal * 0.8, color)
+					var support: String = _value(d, "support_id", "")
+					_label(base + normal * 0.85, ("support " + (support if support != "" else "static")) if key == "support_normal" else "contact n", color)
+				return true)
+		"step_up_probe", "ledge_probe":
+			return _for_actors(actors, local_id, [key], func(position: Vector3, d: Dictionary) -> bool:
+				if draw:
+					_arrow(position, _value(d, key), color)
+				return true)
+		"collision_planes", "slide_retries", "colliding_object":
+			return _draw_static(key, color, actors, local_id, draw)
+		"player_contacts":
+			return _for_actors(actors, local_id, ["player_contacts"], func(_position: Vector3, d: Dictionary) -> bool:
+				var contacts: Array = _value(d, "player_contacts", [])
+				for contact: Dictionary in contacts:
+					if draw:
+						_plane(contact["point"], contact["normal"], 0.35, color)
+						_arrow(contact["point"], contact["point"] + Vector3(contact["normal"]) * 0.6, color)
+						_label(Vector3(contact["point"]) + Vector3(contact["normal"]) * 0.7, "contact " + str(contact["other"]), color)
+				return not contacts.is_empty())
+		"clipped_move":
+			return _for_actors(actors, local_id, ["requested_motion", "clipped_motion"], func(position: Vector3, d: Dictionary) -> bool:
+				var requested: Vector3 = _value(d, "requested_motion")
+				var accepted: Vector3 = _value(d, "clipped_motion")
+				if draw:
+					var base: Vector3 = position + Vector3(0, 0.05, 0)
+					_arrow(base, base + requested * DISPLACEMENT_SCALE, color.darkened(0.5))
+					_arrow(base, base + accepted * DISPLACEMENT_SCALE, color)
+					var segments: Array = _value(d, "segments", [])
+					for segment: Dictionary in segments:
+						_line(Vector3(segment["from"]) + Vector3(0, 0.02, 0), Vector3(segment["to"]) + Vector3(0, 0.02, 0), color)
+						if segment["event"]:
+							_cross(segment["to"], 0.06, color)
+					if not requested.is_equal_approx(accepted):
+						_label(base + requested * DISPLACEMENT_SCALE, "clipped", color)
+				return requested != Vector3.ZERO or accepted != Vector3.ZERO)
+		"collision_notifications", "jump_delay", "edge_grace", "landing_recover":
+			return _for_actors(actors, local_id, [key], func(position: Vector3, d: Dictionary) -> bool:
+				var value: Variant = _value(d, key)
+				if draw:
+					_label(position + Vector3(0, _player_size.y + 0.3, 0), "%s %s" % [key, str(value)], color)
+				return true)
+		"predicted_position", "authority_position", "correction", "replayed_ticks":
+			return _draw_reconciliation(key, color, frame, draw)
+		"peer_received", "peer_extrapolated", "peer_prediction_ticks", "warp_path":
+			return _draw_peers(key, color, frame, draw)
+	return "absent"
+
+func _draw_forces(key: String, color: Color, actors: Dictionary, local_id: String, draw: bool) -> String:
+	var sources: Array = {"input_intent": ["input_intent"], "run_acceleration": ["run_acceleration"],
+		"air_control": ["air_control"], "gravity": ["gravity"], "velocity": ["velocity", "prepared_velocity"],
+		"resistance": ["planar_drag", "vertical_drag"]}[key]
+	return _for_actors(actors, local_id, sources, func(position: Vector3, d: Dictionary) -> bool:
+		var base: Vector3 = position + Vector3(0, _player_size.y * 0.5, 0)
+		var vector: Vector3
+		var scale: float = ACCELERATION_SCALE
+		match key:
+			"input_intent":
+				vector = _value(d, key)
+				scale = VELOCITY_SCALE
+			"velocity":
+				vector = _value(d, key)
+				scale = VELOCITY_SCALE
+				if draw:
+					_arrow(base + Vector3(0, 0.1, 0), base + Vector3(0, 0.1, 0) + Vector3(_value(d, "prepared_velocity")) * scale, color.darkened(0.45))
+			"gravity":
+				vector = Vector3(0, float(_value(d, key, 0.0)), 0)
+			"resistance":
+				vector = Vector3(_value(d, "planar_drag")) + Vector3(0, float(_value(d, "vertical_drag", 0.0)), 0)
+			_:
+				vector = _value(d, key)
+		if vector == Vector3.ZERO:
+			return false
+		if draw:
+			_arrow(base, base + vector * scale, color)
+			_label(base + vector * scale, _short(key), color)
+		return true)
+
+func _draw_static(key: String, color: Color, actors: Dictionary, local_id: String, draw: bool) -> String:
+	return _for_actors(actors, local_id, ["static_collisions"], func(_position: Vector3, d: Dictionary) -> bool:
+		var collisions: Array = _value(d, "static_collisions", [])
+		for collision: Dictionary in collisions:
+			for query: Dictionary in collision["queries"]:
+				var origin: Vector3 = query["origin"]
+				var normal: Vector3 = query["normal"]
+				var centre: Vector3 = origin + Vector3(0, _player_size.y * 0.5, 0)
+				if not draw:
+					continue
+				match key:
+					"collision_planes":
+						if query["blocked"] and normal != Vector3.ZERO:
+							var point: Vector3 = centre - normal * _player_size.x * 0.5
+							_plane(point, normal, 0.5, color)
+							_arrow(point, point + normal * 0.5, color)
+					"slide_retries":
+						var axis_name: String = "direct" if int(query["axis"]) < 0 else ["x", "y", "z"][int(query["axis"])]
+						var end: Vector3 = origin + Vector3(query["displacement"]) * DISPLACEMENT_SCALE
+						_arrow(origin + Vector3(0, 0.1, 0), end + Vector3(0, 0.1, 0), color if query["blocked"] else Color(0.4, 1.0, 0.4))
+						if query["blocked"]:
+							_label(end + Vector3(0, 0.2, 0), "retry " + axis_name + " blocked", color)
+					"colliding_object":
+						if query["blocked"] and int(query["axis"]) < 0:
+							var point: Vector3 = centre - normal * _player_size.x * 0.5
+							_cross(point, 0.12, color)
+							var collider: String = query["collider"] if query["collider"] != "" else "unknown"
+							_label(point + Vector3(0, 0.45, 0), "%s (%s)" % [collider, query["error"]], color)
+		return not collisions.is_empty())
+
+func _draw_reconciliation(key: String, color: Color, frame: Dictionary, draw: bool) -> String:
+	if not frame.has("reconciliation"):
+		return "no source"
+	var r: Dictionary = frame["reconciliation"]
+	var source_key: String = {"predicted_position": "predicted_position", "authority_position": "authority_position",
+		"correction": "correction", "replayed_ticks": "replayed_ticks"}[key]
+	if not r.get(source_key, {}).get("present", false):
+		return "absent"
+	var value: Variant = r[source_key]["value"]
+	_values[key] = value
+	match key:
+		"predicted_position", "authority_position":
+			if draw:
+				_box(value, color)
+				_label(Vector3(value) + Vector3(0, _player_size.y + (0.15 if key == "predicted_position" else 0.4), 0), "predicted" if key == "predicted_position" else "authority @%d" % int(r["state_tick"]["value"]), color)
+			return "drawn"
+		"correction":
+			var predicted: Vector3 = r["predicted_position"]["value"]
+			if Vector3(value) == Vector3.ZERO:
+				return "zero"
+			if draw:
+				var base: Vector3 = predicted + Vector3(0, _player_size.y * 0.5, 0)
+				_arrow(base, base + Vector3(value), color)
+				_label(base + Vector3(value) + Vector3(0, 0.2, 0), "correction %.3f m" % Vector3(value).length(), color)
+			return "drawn"
+		"replayed_ticks":
+			var path: Array = r.get("replay_path", {}).get("value", [])
+			if draw:
+				for index: int in range(1, path.size()):
+					_line(Vector3(path[index - 1]) + Vector3(0, 0.03, 0), Vector3(path[index]) + Vector3(0, 0.03, 0), color)
+					_cross(path[index], 0.05, color)
+				if not path.is_empty():
+					_label(Vector3(path[-1]) + Vector3(0, -0.2, 0), "replayed %d" % int(value), color)
+			return "drawn" if int(value) > 0 else "zero"
+	return "absent"
+
+func _draw_peers(key: String, color: Color, frame: Dictionary, draw: bool) -> String:
+	if not frame.has("peers"):
+		return "no source"
+	var peers: Dictionary = frame["peers"]
+	var state: String = "absent"
+	for id: String in peers:
+		var p: Dictionary = peers[id]
+		var source_key: String = {"peer_received": "received_position", "peer_extrapolated": "extrapolated_position",
+			"peer_prediction_ticks": "prediction_ticks", "warp_path": "warp_path"}[key]
+		if not p.get(source_key, {}).get("present", false):
+			continue
+		var value: Variant = p[source_key]["value"]
+		_values[key] = value
+		state = "drawn"
+		if not draw:
+			continue
+		match key:
+			"peer_received":
+				_box(value, color)
+				if p.get("received_velocity", {}).get("present", false):
+					var base: Vector3 = Vector3(value) + Vector3(0, _player_size.y, 0)
+					_arrow(base, base + Vector3(p["received_velocity"]["value"]) * VELOCITY_SCALE, color)
+				_label(Vector3(value) + Vector3(0, _player_size.y + 0.15, 0), "%s received @%d" % [id, int(p["received_tick"]["value"])], color)
+			"peer_extrapolated":
+				_box(value, color)
+				_line(p["received_position"]["value"], value, color)
+			"peer_prediction_ticks":
+				_label(Vector3(p["extrapolated_position"]["value"]) + Vector3(0, _player_size.y + 0.4, 0), "prediction %.2f ticks" % float(value), color)
+			"warp_path":
+				var path: Array = value
+				for index: int in range(1, path.size()):
+					_line(path[index - 1], path[index], color)
+	return state
+
+# Applies fn(position, diagnostics) to every actor that recorded all `sources`.
+# fn returns whether the value was non-zero; the local actor's value is shown in the legend.
+func _for_actors(actors: Dictionary, local_id: String, sources: Array, fn: Callable) -> String:
+	if actors.is_empty():
+		return "no source"
+	var state: String = "absent"
+	for id: String in actors:
+		var actor: Dictionary = actors[id]
+		var d: Dictionary = actor.get("diagnostics", {})
+		var present: bool = true
+		for source: String in sources:
+			present = present and d.get(source, {}).get("present", false)
+		if not present:
+			continue
+		if state == "absent":
+			state = "zero"
+		if id == local_id:
+			_values[sources[0]] = d[sources[0]]["value"]
+		if fn.call(Vector3(actor.get("position", Vector3.ZERO)), d):
+			state = "drawn"
+	return state
+
+func _value(d: Dictionary, key: String, fallback: Variant = Vector3.ZERO) -> Variant:
+	var entry: Dictionary = d.get(key, {})
+	return entry["value"] if entry.get("present", false) else fallback
+
+func _short(key: String) -> String:
+	return {"input_intent": "intent", "run_acceleration": "run accel", "air_control": "air control",
+		"gravity": "gravity", "velocity": "velocity", "resistance": "drag"}.get(key, key)
+
+func _line(from: Vector3, to: Vector3, color: Color) -> void:
+	_mesh.surface_set_color(color)
+	_mesh.surface_add_vertex(from - global_position)
+	_mesh.surface_set_color(color)
+	_mesh.surface_add_vertex(to - global_position)
+
+func _arrow(from: Vector3, to: Vector3, color: Color) -> void:
+	_line(from, to, color)
+	var direction: Vector3 = to - from
+	var length: float = direction.length()
+	if length < 0.0001:
+		return
+	direction /= length
+	var side: Vector3 = direction.cross(Vector3.UP if absf(direction.y) < 0.9 else Vector3.RIGHT).normalized()
+	var head: float = minf(0.15, length * 0.35)
+	_line(to, to - direction * head + side * head * 0.5, color)
+	_line(to, to - direction * head - side * head * 0.5, color)
+
+func _cross(point: Vector3, size: float, color: Color) -> void:
+	_line(point - Vector3(size, 0, 0), point + Vector3(size, 0, 0), color)
+	_line(point - Vector3(0, size, 0), point + Vector3(0, size, 0), color)
+	_line(point - Vector3(0, 0, size), point + Vector3(0, 0, size), color)
+
+func _plane(point: Vector3, normal: Vector3, half: float, color: Color) -> void:
+	var tangent: Vector3 = normal.cross(Vector3.UP if absf(normal.y) < 0.9 else Vector3.RIGHT).normalized() * half
+	var bitangent: Vector3 = normal.cross(tangent).normalized() * half
+	var corners: Array[Vector3] = [point + tangent + bitangent, point - tangent + bitangent, point - tangent - bitangent, point + tangent - bitangent]
+	for index: int in 4:
+		_line(corners[index], corners[(index + 1) % 4], color)
+	_line(corners[0], corners[2], color)
+	_line(corners[1], corners[3], color)
+
+func _box(feet: Vector3, color: Color) -> void:
+	var half: Vector3 = Vector3(_player_size.x * 0.5, 0, _player_size.z * 0.5)
+	var low: Vector3 = feet - half
+	var high: Vector3 = feet + half + Vector3(0, _player_size.y, 0)
+	var corners: Array[Vector3] = []
+	for index: int in 8:
+		corners.append(Vector3(high.x if index & 1 else low.x, high.y if index & 2 else low.y, high.z if index & 4 else low.z))
+	for edge: Array in [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]]:
+		_line(corners[edge[0]], corners[edge[1]], color)
+
+func _label(position: Vector3, text: String, color: Color) -> void:
+	if _label_count == _labels.size():
+		var created: Label3D = Label3D.new()
+		created.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		created.no_depth_test = true
+		created.fixed_size = true
+		created.pixel_size = 0.001
+		created.font_size = 15
+		created.outline_size = 4
+		created.render_priority = 20
+		created.outline_render_priority = 19
+		add_child(created)
+		_labels.append(created)
+	var label: Label3D = _labels[_label_count]
+	_label_count += 1
+	label.visible = true
+	label.text = text
+	label.modulate = color
+	label.global_position = position
+
+func _build_legend() -> void:
+	_legend_layer = CanvasLayer.new()
+	_legend_layer.layer = 10
+	_legend_layer.visible = show_legend
+	add_child(_legend_layer)
+	var columns: HBoxContainer = HBoxContainer.new()
+	columns.position = Vector2(6, 6)
+	columns.add_theme_constant_override("separation", 6)
+	_legend_layer.add_child(columns)
+	var rows: VBoxContainer
+	var group: String = ""
+	for item: Dictionary in ITEMS:
+		if item["group"] != group:
+			if rows == null or item["group"] in LEGEND_COLUMN_BREAKS:
+				rows = _legend_column(columns)
+				if _title == null:
+					_title = Label.new()
+					_title.add_theme_font_size_override("font_size", 12)
+					rows.add_child(_title)
+			group = item["group"]
+			var header: Label = Label.new()
+			header.text = group
+			header.add_theme_font_size_override("font_size", 11)
+			header.add_theme_color_override("font_color", Color(0.75, 0.75, 0.75))
+			rows.add_child(header)
+		var row: HBoxContainer = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 3)
+		var swatch: ColorRect = ColorRect.new()
+		swatch.color = item["color"]
+		swatch.custom_minimum_size = Vector2(9, 9)
+		swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(swatch)
+		var toggle: CheckBox = CheckBox.new()
+		toggle.text = item["label"]
+		toggle.button_pressed = is_item_enabled(item["key"])
+		toggle.focus_mode = Control.FOCUS_NONE
+		toggle.add_theme_font_size_override("font_size", 10)
+		toggle.add_theme_constant_override("h_separation", 2)
+		toggle.custom_minimum_size = Vector2(205, 0)
+		toggle.toggled.connect(set_item_enabled.bind(item["key"]))
+		row.add_child(toggle)
+		var value: Label = Label.new()
+		value.add_theme_font_size_override("font_size", 10)
+		value.custom_minimum_size = Vector2(170, 0)
+		row.add_child(value)
+		rows.add_child(row)
+		_legend_rows[item["key"]] = {"toggle": toggle, "value": value}
+
+func _legend_column(columns: HBoxContainer) -> VBoxContainer:
+	var panel: PanelContainer = PanelContainer.new()
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = Color(0, 0, 0, 0.72)
+	style.set_content_margin_all(5)
+	panel.add_theme_stylebox_override("panel", style)
+	panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	columns.add_child(panel)
+	var rows: VBoxContainer = VBoxContainer.new()
+	rows.add_theme_constant_override("separation", -4)
+	panel.add_child(rows)
+	return rows
+
+func _update_legend(frame: Dictionary) -> void:
+	if _legend_rows.is_empty():
+		return
+	_title.text = "Motion debug  %s  tick %d" % [str(frame.get("scenario", "")), int(frame.get("tick", 0))]
+	for item: Dictionary in ITEMS:
+		var key: String = item["key"]
+		var row: Dictionary = _legend_rows[key]
+		var state: String = _states.get(key, "absent")
+		var text: String = state
+		if state in ["drawn", "zero", "off"]:
+			text = state + "  " + _format(_legend_value(key))
+		var label: Label = row["value"]
+		label.text = text
+		label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.45) if state == "absent" else (Color(0.6, 0.6, 0.6) if state != "drawn" else Color(1, 1, 1)))
+
+func _legend_value(key: String) -> Variant:
+	var source: String = {"resistance": "planar_drag", "ground_probe": "ground_probe_origin",
+		"collision_planes": "static_collisions", "slide_retries": "static_collisions",
+		"colliding_object": "static_collisions", "clipped_move": "requested_motion"}.get(key, key)
+	var value: Variant = _values.get(source, _values.get(key, null))
+	if value is Array:
+		if source == "static_collisions":
+			var retries: int = 0
+			for collision: Dictionary in value:
+				retries += collision["queries"].size()
+			return "%d collisions, %d queries" % [value.size(), retries]
+		return "%d" % value.size()
+	return value
+
+func _format(value: Variant) -> String:
+	if value is Vector3:
+		return "(%.2f, %.2f, %.2f)" % [value.x, value.y, value.z]
+	if value is float:
+		return "%.3f" % value
+	if value == null:
+		return ""
+	return str(value)
