@@ -46,8 +46,10 @@ func _run() -> void:
 		view.show_frame(frame)
 		var focus: Vector3 = frame["positions"]["local"]
 		camera.look_at_from_position(focus + Vector3(2.2, 2.3, 3.4), focus + Vector3(0.2, 0.75, -0.4), Vector3.UP)
-		await RenderingServer.frame_post_draw
-		await RenderingServer.frame_post_draw
+		# Draw synchronously: a background or occluded window may stop scheduling frames.
+		await process_frame
+		RenderingServer.force_draw(false)
+		RenderingServer.force_draw(false)
 		var tick: int = frame["tick"]
 		var image: Image = viewport.get_texture().get_image()
 		var names: Array[String] = []
