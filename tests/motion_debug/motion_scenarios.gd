@@ -7,10 +7,15 @@ extends RefCounted
 ## runs an authority (OVWorldMovementStep over both players) next to a predicting
 ## client (OVMovementStep, OVPeerMotionContext and OVPredictionReplay) that
 ## receives authority states three ticks late and replays its pending commands.
+## The run scenario passes raw move input (OVMovementStep.advance_move) through
+## the original ground run rule: forward from rest, a keyboard diagonal,
+## reversing to backward, then a partial analog strafe.
 
 const SECONDS: float = 0.032
-const NAMES: Array[String] = ["walk", "jump", "wall", "drag", "two_player"]
-const LENGTHS: Dictionary = {"walk": 40, "jump": 45, "wall": 50, "drag": 50, "two_player": 60}
+const NAMES: Array[String] = ["walk", "jump", "wall", "drag", "two_player", "run"]
+const LENGTHS: Dictionary = {"walk": 40, "jump": 45, "wall": 50, "drag": 50, "two_player": 60, "run": 48}
+## Yaw (rotation.y, radians) of the run scenario's avatar.
+const RUN_YAW: float = 1.2
 ## Static wall the "wall" scenario slides along: x in [3, 3.5], z in [-4, 4], y in [0, 3].
 const WALL_MIN: Vector3 = Vector3(3.0, 0.0, -4.0)
 const WALL_MAX: Vector3 = Vector3(3.5, 3.0, 4.0)
@@ -28,6 +33,17 @@ class ScenarioBody extends Node3D:
 
 	func advance(intent: Vector3, jump: bool, seconds: float) -> Dictionary:
 		var result: Dictionary = step.advance(state, intent, jump, seconds, peers.positions, static_query, peers.states, peers.remaining())
+		if not result.get("ok", false):
+			return result
+		state = result["state"]
+		position = state.position
+		peers.commit(result["peer_positions"], result["peer_states"], seconds)
+		last_result = result
+		return result
+
+	## advance() from raw (strafe, forward) input at the given yaw.
+	func advance_move(move: Vector2, yaw: float, jump: bool, seconds: float) -> Dictionary:
+		var result: Dictionary = step.advance_move(state, move, yaw, jump, seconds, peers.positions, static_query, peers.states, peers.remaining())
 		if not result.get("ok", false):
 			return result
 		state = result["state"]
@@ -115,9 +131,18 @@ func static_query(origin: Vector3, motion: Vector3, _grounded: bool) -> Dictiona
 		result["normal"] = Vector3.UP
 	return result
 
-## Input of the local player at tick t: [intent velocity (m/s, world), jump].
+## Input of the local player at tick t: [intent velocity (m/s, world), jump],
+## or [raw move (strafe, forward), jump] for the run scenario.
 func local_input(t: int) -> Array:
 	match scenario:
+		"run":
+			if t < 12:
+				return [Vector2(0, 1), false]
+			if t < 24:
+				return [Vector2(1, 1), false]
+			if t < 36:
+				return [Vector2(0, -1), false]
+			return [Vector2(0.5, -0.25), false]
 		"walk":
 			return [Vector3(0, 0, -6) if t < 28 else Vector3.ZERO, false]
 		"jump":
@@ -149,7 +174,7 @@ func step() -> Dictionary:
 				push_error("reconciliation rejected: " + str(reconciliation))
 				return {}
 			reconciled = reconciliation.get("applied", false)
-	var result: Dictionary = body.advance(input[0], input[1], SECONDS)
+	var result: Dictionary = body.advance_move(input[0], RUN_YAW, input[1], SECONDS) if scenario == "run" else body.advance(input[0], input[1], SECONDS)
 	if not result.get("ok", false):
 		push_error("movement rejected at tick %d: %s" % [tick, str(result)])
 		return {}

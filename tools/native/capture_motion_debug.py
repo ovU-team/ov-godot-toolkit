@@ -26,7 +26,7 @@ import shutil
 import subprocess
 import sys
 
-SCENARIOS = ["walk", "jump", "wall", "drag", "two_player"]
+SCENARIOS = ["walk", "jump", "wall", "drag", "two_player", "run"]
 # Ticks where each scenario shows its characteristic drawings (see motion_scenarios.gd).
 DEFAULT_TICKS = {
     "walk": [6, 20, 34],
@@ -34,6 +34,7 @@ DEFAULT_TICKS = {
     "wall": [12, 24, 40],
     "drag": [20, 36, 48],
     "two_player": [8, 15, 20, 39],
+    "run": [3, 26, 40],
 }
 SCRIPT = "res://tests/motion_debug/capture_motion.gd"
 

@@ -26,8 +26,9 @@ const ACCELERATION_SCALE: float = 0.04
 const DISPLACEMENT_SCALE: float = 5.0
 
 const ITEMS: Array[Dictionary] = [
-	{"key": "input_intent", "label": "Input intent", "group": "Forces", "color": Color(1.0, 1.0, 1.0)},
-	{"key": "run_acceleration", "label": "Run force / acceleration", "group": "Forces", "color": Color(0.2, 0.9, 0.3)},
+	{"key": "input_intent", "label": "Target velocity", "group": "Forces", "color": Color(1.0, 1.0, 1.0)},
+	{"key": "run_speed_cap", "label": "Run speed cap (winning axis)", "group": "Forces", "color": Color(0.85, 0.85, 0.85)},
+	{"key": "run_acceleration", "label": "Run acceleration and limit", "group": "Forces", "color": Color(0.2, 0.9, 0.3)},
 	{"key": "air_control", "label": "Air control", "group": "Forces", "color": Color(0.4, 0.8, 1.0)},
 	{"key": "resistance", "label": "Resistance and drag", "group": "Forces", "color": Color(1.0, 0.45, 0.1)},
 	{"key": "gravity", "label": "Gravity", "group": "Forces", "color": Color(0.7, 0.3, 1.0)},
@@ -74,6 +75,7 @@ var _enabled: Dictionary = {}
 var _states: Dictionary = {}
 var _values: Dictionary = {}
 var _frame: Dictionary = {}
+var _local_diagnostics: Dictionary = {}
 var _legend_layer: CanvasLayer
 var _legend_rows: Dictionary = {}
 var _title: Label
@@ -126,6 +128,7 @@ func show_frame(frame: Dictionary) -> void:
 	_label_count = 0
 	_states.clear()
 	_values.clear()
+	_local_diagnostics = {}
 	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
 	var local_id: String = frame.get("local_id", "local")
 	var actors: Dictionary = frame.get("actors", {})
@@ -145,6 +148,16 @@ func _draw_item(key: String, color: Color, frame: Dictionary, actors: Dictionary
 	match key:
 		"input_intent", "run_acceleration", "air_control", "gravity", "velocity", "resistance":
 			return _draw_forces(key, color, actors, local_id, draw)
+		"run_speed_cap":
+			return _for_actors(actors, local_id, ["run_speed", "run_speed_axis"], func(position: Vector3, d: Dictionary) -> bool:
+				var speed: float = _value(d, "run_speed", 0.0)
+				if speed <= 0.0:
+					return false
+				if draw:
+					var base: Vector3 = position + Vector3(0, _player_size.y * 0.5, 0)
+					_ring(base, speed * VELOCITY_SCALE, color.darkened(0.3))
+					_label(base + Vector3(0, -0.12, speed * VELOCITY_SCALE), "cap %.2f %s" % [speed, _value(d, "run_speed_axis", "")], color)
+				return true)
 		"ground_probe":
 			return _for_actors(actors, local_id, ["ground_probe_origin", "ground_probe_end", "ground_probe_hit"], func(position: Vector3, d: Dictionary) -> bool:
 				var origin: Vector3 = _value(d, "ground_probe_origin")
@@ -222,6 +235,13 @@ func _draw_forces(key: String, color: Color, actors: Dictionary, local_id: Strin
 			"input_intent":
 				vector = _value(d, key)
 				scale = VELOCITY_SCALE
+			"run_acceleration":
+				# Drawn below the target arrow, which it parallels while accelerating.
+				base.y -= _player_size.y * 0.3
+				vector = _value(d, key)
+				var limit: float = _value(d, "run_acceleration_limit", 0.0)
+				if draw and limit > 0.0 and bool(_value(d, "rooted", false)):
+					_ring(base, limit * scale, color.darkened(0.55))
 			"velocity":
 				vector = _value(d, key)
 				scale = VELOCITY_SCALE
@@ -237,8 +257,24 @@ func _draw_forces(key: String, color: Color, actors: Dictionary, local_id: Strin
 			return false
 		if draw:
 			_arrow(base, base + vector * scale, color)
-			_label(base + vector * scale, _short(key), color)
+			_label(base + vector * scale, _force_label(key, vector, d), color)
 		return true)
+
+## Arrow tip text; target and run acceleration also show their magnitude and limit.
+func _force_label(key: String, vector: Vector3, d: Dictionary) -> String:
+	match key:
+		"input_intent":
+			return "target %.2f m/s" % vector.length()
+		"run_acceleration":
+			return "run accel " + _run_acceleration_text(d)
+	return _short(key)
+
+func _run_acceleration_text(d: Dictionary) -> String:
+	var magnitude: float = Vector3(_value(d, "run_acceleration")).length()
+	if not d.get("run_acceleration_limit", {}).get("present", false):
+		return "%.1f m/s2" % magnitude
+	var limit: float = _value(d, "run_acceleration_limit", 0.0)
+	return "%.1f / %.1f m/s2%s" % [magnitude, limit, "  clamped" if magnitude >= limit - 0.001 else ""]
 
 func _draw_static(key: String, color: Color, actors: Dictionary, local_id: String, draw: bool) -> String:
 	return _for_actors(actors, local_id, ["static_collisions"], func(_position: Vector3, d: Dictionary) -> bool:
@@ -358,6 +394,7 @@ func _for_actors(actors: Dictionary, local_id: String, sources: Array, fn: Calla
 			state = "zero"
 		if id == local_id:
 			_values[sources[0]] = d[sources[0]]["value"]
+			_local_diagnostics = d
 		if fn.call(Vector3(actor.get("position", Vector3.ZERO)), d):
 			state = "drawn"
 	return state
@@ -387,6 +424,13 @@ func _arrow(from: Vector3, to: Vector3, color: Color) -> void:
 	var head: float = minf(0.15, length * 0.35)
 	_line(to, to - direction * head + side * head * 0.5, color)
 	_line(to, to - direction * head - side * head * 0.5, color)
+
+func _ring(centre: Vector3, radius: float, color: Color) -> void:
+	var segments: int = 32
+	for index: int in segments:
+		var a: float = TAU * index / segments
+		var b: float = TAU * (index + 1) / segments
+		_line(centre + Vector3(cos(a), 0, sin(a)) * radius, centre + Vector3(cos(b), 0, sin(b)) * radius, color)
 
 func _cross(point: Vector3, size: float, color: Color) -> void:
 	_line(point - Vector3(size, 0, 0), point + Vector3(size, 0, 0), color)
@@ -512,6 +556,14 @@ func _legend_value(key: String) -> Variant:
 	var source: String = {"resistance": "planar_drag", "ground_probe": "ground_probe_origin",
 		"collision_planes": "static_collisions", "slide_retries": "static_collisions",
 		"colliding_object": "static_collisions", "clipped_move": "requested_motion"}.get(key, key)
+	match key:
+		"input_intent":
+			var target: Vector3 = _values.get("input_intent", Vector3.ZERO)
+			return "%.2f m/s %s" % [target.length(), _format(target)]
+		"run_speed_cap":
+			return "%.2f m/s %s" % [float(_values.get("run_speed", 0.0)), _value(_local_diagnostics, "run_speed_axis", "")]
+		"run_acceleration":
+			return _run_acceleration_text(_local_diagnostics)
 	var value: Variant = _values.get(source, _values.get(key, null))
 	if value is Array:
 		if source == "static_collisions":
