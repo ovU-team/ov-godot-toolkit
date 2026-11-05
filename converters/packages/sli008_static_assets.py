@@ -459,6 +459,19 @@ def _godot_material(path: Path, policy: str, texture_ref: str | None, *, unshade
     path.write_text("\n".join(lines)+"\n",encoding="utf-8")
 
 
+def _collision_asset_status(details: list[dict[str, Any]]) -> str:
+    """Asset collision status from its Collision-* detail statuses.
+
+    A TSStatic collides with the union of its Collision-* details; a detail
+    with no polygons ("empty") adds nothing and is skipped. Any detail whose
+    geometry cannot be read blocks the asset, so no partial shape is emitted.
+    """
+    statuses={d.get("status") for d in details}
+    if not details: return "unsupported"
+    if "blocked" in statuses: return "blocked"
+    return "source" if "source" in statuses else "empty"
+
+
 def _godot_concave_shape(path: Path, triangles: list[tuple[int,int,int]], vertices: list[list[float]]) -> None:
     points=[]
     for tri in triangles:
@@ -502,7 +515,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         cached=json.loads(meta_path.read_text())
         # Material sidecars are part of the repaired representation; discard
         # pre-repair cache entries instead of silently returning stale assets.
-        if cached.get("representation")==RENDERABLE_REPRESENTATION and "materials" in cached and "conversion_blockers" in cached and "collision" in cached:
+        if cached.get("representation")==RENDERABLE_REPRESENTATION and "materials" in cached and "conversion_blockers" in cached and "skipped_empty_details" in cached.get("collision",{}):
             _write_obj_import_sidecar(obj_path)
             for frame in (cached["mesh"].get("uv_animation") or {}).get("frame_meshes", []):
                 _write_obj_import_sidecar(out_world / frame["path"])
@@ -550,12 +563,15 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
             # (binary 0x83a35c7..0x83a3682), so source meshes are authoritative.
             detail["serialized_poly_count_diagnostic"]={"code":"collision_poly_count_mismatch","serialized_poly_count":int(detail["poly_count"]),"mesh_triangle_count":detail_triangles}
             collision_diagnostics.append({"detail_index":detail["detail_index"],**detail["serialized_poly_count_diagnostic"]})
-        if detail_triangles:
-            detail["status"]="blocked" if detail_geometry_blocked else "source"
-            if not detail_geometry_blocked:
-                collision_meshes.extend(detail_meshes)
-        else:
+        if detail_geometry_blocked:
             detail["status"]="blocked"
+        elif detail_triangles:
+            detail["status"]="source"
+            collision_meshes.extend(detail_meshes)
+        else:
+            # Only authored null slots (or no meshes): Torque's collision
+            # detail adds no polygons, so the part is skipped, not blocking.
+            detail["status"]="empty"
     verts: list[list[float]]=[]; norms: list[list[float]]=[]; uvs: list[list[float]]=[]; faces=[]; material_slots=[]
     mesh_uv_frames: list[dict[str, Any]]=[]
     repaired_normals=0
@@ -734,16 +750,17 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
             frame_meshes.append({"path":str(frame_path.relative_to(out_world)),"keyframe":keyframe,"object_material_frames":state_indices,"sha256":sha(frame_path)})
         uv_animation={"sequence_name":shape.name(sequence.name_index),"sequence_flags":int(sequence.flags),"duration_seconds":float(sequence.duration),"keyframe_count":int(sequence.num_keyframes),"frame_duration_seconds":float(sequence.duration)/int(sequence.num_keyframes),"material_frame_objects":sorted(item["object_index"] for item in mesh_uv_frames if sequence.mat_frame_matters.test(item["object_index"])),"uv_frame_counts":{str(item["object_index"]):item["frame_count"] for item in mesh_uv_frames},"frame_meshes":frame_meshes,"mapping_basis":"DTS Sequence.base_object_state + object_union_ordinal*keyframe_count + keyframe -> ObjectState.mat_frame_index; each mesh UV frame is a vertex_count-sized slice of its tverts array"}
     bounds={"min":[min(v[i] for v in verts) for i in range(3)],"max":[max(v[i] for v in verts) for i in range(3)],"coordinate_space":"godot_asset_local"}
-    collision_doc={"schema":"sli008.collision.v1","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"coordinate_basis":"source_dts_to_godot_once","detail_ranges":detail_rows,"details":collision_rows,"diagnostics":collision_diagnostics}
-    collision_complete=bool(collision_rows) and all(d.get("status")=="source" for d in collision_rows)
-    if collision_vertices and collision_faces and collision_complete:
+    skipped_empty=[d["name"] for d in collision_rows if d.get("status")=="empty"]
+    collision_doc={"schema":"sli008.collision.v1","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"coordinate_basis":"source_dts_to_godot_once","detail_ranges":detail_rows,"details":collision_rows,"diagnostics":collision_diagnostics,"skipped_empty_details":skipped_empty}
+    collision_status=_collision_asset_status(collision_rows)
+    if collision_status=="source":
         collision_dir=out_world/"collisions"/digest; collision_dir.mkdir(parents=True,exist_ok=True)
         collision_obj=collision_dir/"collision.obj"
         collision_obj.write_text("# source-authored DTS collision geometry\n"+"\n".join(f"v {x:.9g} {y:.9g} {z:.9g}" for x,y,z in collision_vertices)+"\n"+"\n".join("f %d %d %d"%f for f in collision_faces)+"\n",encoding="utf-8")
         shape_path=collision_dir/"collision.tres"; _godot_concave_shape(shape_path,collision_faces,collision_vertices)
         collision_doc.update({"status":"source","obj":str(collision_obj.relative_to(out_world)),"sha256":sha(collision_obj),"shape_resource":str(shape_path.relative_to(out_world)),"shape_sha256":sha(shape_path),"vertex_count":len(collision_vertices),"triangle_count":len(collision_faces),"meshes":collision_meshes,"bounds":{"min":[min(v[i] for v in collision_vertices) for i in range(3)],"max":[max(v[i] for v in collision_vertices) for i in range(3)],"coordinate_space":"godot_asset_local"}})
-    elif collision_rows:
-        collision_doc["status"]="blocked" if any(d.get("status")=="blocked" for d in collision_rows) else "empty"
+    elif collision_status in ("blocked","empty"):
+        collision_doc["status"]=collision_status
         collision_doc["diagnostics"].append({"code":"collision_geometry_empty","message":"Explicit Collision-* details contain no supported non-empty mesh geometry."})
     else:
         collision_doc["status"]="unsupported"
@@ -947,7 +964,7 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
         collision=r["renderable"].get("collision",{})
         if collision.get("status")=="source" and collision.get("shape_resource"):
             cid=collision_ids[collision["shape_resource"]]
-            lines += [f'[node name="Collision_{node[7:]}" type="StaticBody3D" parent="."]',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})','',f'[node name="CollisionShape3D" type="CollisionShape3D" parent="Collision_{node[7:]}"]',f'shape = ExtResource("{cid}")','']
+            lines += [f'[node name="Collision_{node[7:]}" type="StaticBody3D" parent="." groups=["sli008_placed_static_collision"]]',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/collision_sha256 = "{collision["shape_sha256"]}"','',f'[node name="CollisionShape3D" type="CollisionShape3D" parent="Collision_{node[7:]}"]',f'shape = ExtResource("{cid}")','']
     for r in records:
         liquid=r.get("liquid_renderable")
         if not liquid: continue
