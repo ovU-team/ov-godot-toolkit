@@ -3,9 +3,16 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from converters.packages.sli008_static_assets import _scene_for, _uv_animation_node_class
+try:
+    from converters.packages.sli008_static_assets import _scene_for, _uv_animation_node_class
+except ImportError as missing:  # dtslib is fetched separately (converters/fetch_dtslib.py)
+    _scene_for = _uv_animation_node_class = None
+    MISSING = f"needs dtslib: {missing}"
+else:
+    MISSING = ""
 
 
+@unittest.skipIf(_scene_for is None, MISSING)
 class AnimationBindingTests(unittest.TestCase):
     def test_regenerated_animated_nodes_match_native_and_legacy_consumers(self):
         with tempfile.TemporaryDirectory() as temporary:
