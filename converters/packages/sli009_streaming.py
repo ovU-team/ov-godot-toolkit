@@ -335,7 +335,7 @@ class ImportProvenanceError(ValueError):
     """A packaged Godot import product cannot be tied to its source and params."""
 
 
-PACKAGED_SLI008_DIRS = ("assets", "renderables", "collisions", "interior_assets", "interior_renderables", "liquids")
+PACKAGED_SLI008_DIRS = ("assets", "renderables", "collisions", "interior_assets", "interior_renderables", "liquids", "blockers")
 GODOT_HOST_SIDECARS = (".import", ".uid")
 
 

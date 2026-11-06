@@ -269,7 +269,49 @@ def object_record(record: dict[str, Any], assets: dict[str, dict[str, Any]], gen
         "collision_profile": record.get("collision_profile", "unknown"), "permission_area_id": record.get("permission_area_id"),
         "diagnostics": diagnostics,
     }
+    if isinstance(record.get("blocker_collider"), dict):
+        out["blocker_collider"] = record["blocker_collider"]
     return out, diagnostics
+
+BLOCKER_SCHEMA = "ovu.source-blockers.v1"
+
+def blocker_record(gw: Path, objects: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """Catalog entry for the world's source blockers, verified against the files.
+
+    Paths are relative to the sli008 world directory, like asset metadata.
+    The record file's sha256 is recomputed and must equal the placement
+    manifest's; every catalog object with the "blocker" profile must have
+    exactly one converted record of the same class and type mask, and every
+    record such an object. Returns None when the world has no blocker output
+    and no blocker objects.
+    """
+    manifest_path = gw / "placement_manifest.json"
+    entry = load_json(manifest_path).get("blocker_colliders") if manifest_path.is_file() else None
+    expected = {oid: obj for oid, obj in objects.items() if obj.get("collision_profile") == "blocker"}
+    if not isinstance(entry, dict):
+        if expected: raise ValueError("blocker objects without blocker_colliders in the placement manifest")
+        return None
+    records_rel, scene_rel = str(entry.get("records_file", "")), str(entry.get("scene", ""))
+    for rel in (records_rel, scene_rel):
+        if not rel or rel.startswith("/") or ".." in Path(rel).parts: raise ValueError(f"unsafe blocker path: {rel}")
+    records_sha = sha_file(gw / records_rel)
+    scene_sha = sha_file(gw / scene_rel)
+    if records_sha != entry.get("records_sha256") or scene_sha != entry.get("scene_sha256"):
+        raise ValueError("blocker output does not match its placement manifest hashes")
+    document = load_json(gw / records_rel)
+    if document.get("schema") != BLOCKER_SCHEMA: raise ValueError("unsupported blocker schema")
+    rows = {str(row.get("object_id")): row for row in document.get("records", [])}
+    if len(rows) != len(document.get("records", [])) or set(rows) != set(expected):
+        raise ValueError("blocker records and catalog blocker objects differ")
+    for oid, row in rows.items():
+        collider = expected[oid].get("blocker_collider") or {}
+        if row.get("class") != expected[oid].get("class") or collider.get("source_type_mask") != row.get("source_type_mask"):
+            raise ValueError(f"blocker record disagrees with its object: {oid}")
+    kinds = [row.get("kind") for row in rows.values()]
+    return {"schema": BLOCKER_SCHEMA, "records_file": records_rel, "records_sha256": records_sha,
+            "scene": scene_rel, "scene_sha256": scene_sha, "source_count": entry.get("source_count"),
+            "converted_count": len(rows), "player_count": kinds.count("player"), "vehicle_count": kinds.count("vehicle"),
+            "activation": entry.get("activation")}
 
 def terrain_record(sli007: dict[str, Any], generated_world: Path) -> dict[str, Any]:
     rows=[]
@@ -436,10 +478,14 @@ def build_catalog(world: str, generated_root: str | Path, source_root: str | Pat
     unresolved=sum(1 for chunk in chunks.values() for status in chunk["dependency_status"].values() if status == "unresolved")
     if unresolved: diagnostics.append({"level":"warning","code":"package_dependency_closure_unresolved","count":unresolved,"message":"Upstream chunk payloads are retained; unresolved source dependencies remain explicit until SLI-009 regeneration"})
     catalog={"schema":"sli010.world-catalog.v1","world_id":world,"base_hash":base_hash,"source_root_hash":source_hash,"source_dependency_hash":dependency_hash,"terrain":terrain_record(sli007,g7),"assets":dict(sorted(assets.items())),"objects":dict(sorted(objects.items())),"chunks":chunks,"permission_areas":dict(sorted(permission.items())),"diagnostics":diagnostics}
+    blockers=blocker_record(gw,objects)
+    if blockers is not None: catalog["blockers"]=blockers
     catalog["stats"]={"assets":len(assets),"objects":len(objects),"chunks":len(catalog["chunks"]),"permission_areas":len(permission),"placeable_objects":sum(bool(o.get("asset_id") and o.get("bounds") and o.get("transform_valid") and not any(d.get("code") in {"unsupported_object","asset_bounds_unknown","invalid_godot_transform"} for d in o.get("diagnostics",[]))) for o in objects.values())}
     interior_objects=[o for o in objects.values() if o.get("class") in ("InteriorInstance","ClientEditInteriorInstance") and o.get("disposition") not in ("blocked","unsupported")]
     catalog["stats"].update({"interior_objects":len(interior_objects),"interior_objects_with_bounds":sum(1 for o in interior_objects if o.get("bounds")),
         "source_collision_objects":sum(1 for o in objects.values() if o.get("collision_profile")=="source" and o.get("bounds") and o.get("transform_valid"))})
+    if blockers is not None:
+        catalog["stats"].update({"player_blockers":blockers["player_count"],"vehicle_blockers":blockers["vehicle_count"]})
     catalog["catalog_sha256"]=sha_bytes(canonical(catalog))
     return catalog
 
@@ -464,6 +510,10 @@ def validate_catalog(catalog: dict[str, Any]) -> list[str]:
         if chunk.get("chunk_key") != key: errors.append(f"chunk key mismatch: {key}")
         for field in ("base_hash", "payload_sha256", "transport_sha256"):
             if not SHA_RE.fullmatch(str(chunk.get(field, ""))): errors.append(f"invalid chunk {field}: {key}")
+    blockers = catalog.get("blockers")
+    if blockers is not None:
+        if not all(SHA_RE.fullmatch(str(blockers.get(key, ""))) for key in ("records_sha256", "scene_sha256")): errors.append("invalid blocker hashes")
+        if blockers.get("player_count", 0) + blockers.get("vehicle_count", 0) != blockers.get("converted_count"): errors.append("blocker counts disagree")
     for area_id, area in (catalog.get("permission_areas", {}) or {}).items():
         if area.get("area_id") != area_id: errors.append(f"permission area key mismatch: {area_id}")
         b = area.get("bounds")
