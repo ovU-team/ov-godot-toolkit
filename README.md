@@ -145,20 +145,44 @@ OV_WEBSOCKET_PORT=45871 python3 tools/native/run_fixture.py --project "$PWD" \
 
 ### Seeding an instance's object storage
 
-`converters/packages/seed_object_storage.py` publishes an SLI-009 world directory
-(`base.pck`, `catalog-manifest.json`) into an ovU instance's `object_storage_dir` in the layout
-its world catalog serves. It is atomic per file, idempotent, and refuses to replace a stored
-package whose hash differs or to proceed over a stored package that no longer matches its
-recorded hash.
+Start with an existing prepared Godot consumer project containing the required native
+add-ons, runtime scripts and package compiler scripts. Use a read-only recovered source
+archive and a mission file inside it. The commands below run from the toolkit checkout;
+`<consumer>` is that prepared project, `<mission>` is its source world mission, and
+`<archive>` is the source archive root. Generation needs Godot and the converter's
+native dependencies. These commands do not prepare those prerequisites.
+
+```sh
+python3 converters/packages/sli005_world_packages.py <mission> --output <consumer>/generated/sli005
+python3 converters/terrain/sli007_terrain_materials.py <mission> --output <consumer>/generated/sli007 --archive-root <archive>
+python3 converters/packages/sli008_static_assets.py <mission> --output <consumer>/generated/sli008
+godot --headless --path <consumer> --editor --import --quit
+python3 converters/packages/sli009_streaming.py Hub2012 --input-root <consumer> --output <consumer>/generated/sli009
+python3 converters/packages/catalog.py --world Hub2012 --generated-root <consumer>/generated --source-root <archive> --output <consumer>/generated/sli010/world_catalog/Hub2012.json
+```
+
+Use the corresponding mission for `Hub2012` in this example. The SLI-010 JSON is a
+separate authority artifact; the seeder publishes the SLI-009 package and its instance
+catalog descriptor, not this JSON. The authority still needs a delivery path to the
+catalog and the collision resources referenced by it.
+
+Create a fresh, existing `object_storage_dir` for the initial seed. The seeder verifies
+`base.pck` against its SLI-009 manifest, writes packages before the world descriptor,
+and refuses corrupt or conflicting stored bytes. Seed with a content-addressed ID:
 
 ```sh
 python3 converters/packages/seed_object_storage.py --storage <object_storage_dir> \
   --client-version <client> --toolkit-version <version> --toolkit-revision <revision> \
-  --converter-output generated/sli009/Hub2012 --world Hub2012
+  --converter-output <consumer>/generated/sli009/Hub2012 --world Hub2012 --content-addressed
 ```
 
-The world id is the lowercase world name (`hub2012`) and the package id is `<world id>-base`.
-Set `ONV_CATALOG_HOST` to a built ovU-backend `catalog_host` example to run the catalog test.
+The world ID is `hub2012`; the package ID is its full verified SHA-256. Repeating the
+command with identical inputs changes nothing. After generating a new package, rerun
+it to publish the new package and update the world descriptor while retaining the old
+package. Without the option, the package ID remains `hub2012-base`, and different bytes
+under that ID are refused. `--content-addressed` requires `--converter-output` and cannot
+be combined with `--package`. Set `ONV_CATALOG_HOST` to a built ovU-backend
+`catalog_host` example to run the catalog test.
 
 ## Credits
 
