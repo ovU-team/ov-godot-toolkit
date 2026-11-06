@@ -96,7 +96,13 @@ Dictionary OVSceneCollisionBinder::prepare_world_bodies(
         const Dictionary collision = resource.get("collision", Dictionary());
         if (String(collision.get("status", "")) == "source" &&
             int64_t(collision.get("shape_count", 0)) > 0) {
-            eligible[String(entry.get("object_id", ""))] = true;
+            Transform3D placement;
+            double angle = 0.0;
+            Vector3 scale;
+            if (!OVStaticShapeCollision::catalog_placement(entry.get("transform", Variant()), placement, angle, scale)) {
+                return make_error_object("interior_collision_transform_invalid", String(entry.get("object_id", "")));
+            }
+            eligible[String(entry.get("object_id", ""))] = placement;
         }
     }
 
@@ -141,8 +147,15 @@ Dictionary OVSceneCollisionBinder::prepare_world_bodies(
         }
     }
 
-    // 6. Only after all validations pass, update collision layer for each body
+    // 6. Only after all validations pass, place and layer each body. The
+    // catalog placement replaces the scene's quaternion form, whose float
+    // basis differs from the authority's in the last bit. A top-level body
+    // holds the placement as given; under its rotated parent it would be
+    // rounded again through the parent's inverse.
+    const Transform3D world_transform = world->get_global_transform();
     for (StaticBody3D *body : bodies) {
+        body->set_as_top_level(true);
+        body->set_global_transform(world_transform * Transform3D(eligible[String(owners[body->get_rid()])]));
         body->set_collision_layer(body->get_collision_layer() | static_cast<uint32_t>(interior_mask));
     }
 

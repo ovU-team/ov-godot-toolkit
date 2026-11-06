@@ -18,6 +18,23 @@ protected:
     static void _bind_methods();
 
 public:
+    /** Binds the interior collision bodies of a world scene to the interior
+     * query layer.
+     *
+     * An interior body is a StaticBody3D whose parent is in interior_group;
+     * its identity is the parent's object_id metadata. Every catalog interior
+     * with source collision (status "source", shape_count > 0, profile not
+     * "none") must have exactly one body and a valid catalog transform, and
+     * any other body on interior_mask fails binding; on failure nothing is
+     * changed and {ok=false,error,object_id?} is returned. Each bound body is
+     * made top-level and moved to world's transform times its catalog
+     * placement (OVStaticShapeCollision::catalog_placement), so with world at
+     * the origin it holds bit for bit the transform the authority places the
+     * same hulls at; the scene's quaternion form is off by float rounding.
+     * The scene owns the bodies.
+     *
+     * @return {ok, owners (body RID -> object_id), interior_bodies}.
+     */
     static Dictionary prepare_world_bodies(
         Node3D *world,
         const Dictionary &catalog,

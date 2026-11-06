@@ -45,7 +45,8 @@ func _build_catalog(scenarios: Array[Dictionary]) -> Dictionary:
 		objects[object_id] = {
 			"object_id": object_id,
 			"asset_id": asset_id,
-			"collision_profile": item.get("collision_profile", "source")
+			"collision_profile": item.get("collision_profile", "source"),
+			"transform": item.get("transform", {"position": [0.0, 0.0, 0.0], "rotation": [0.0, 1.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]})
 		}
 	return {"assets": assets, "objects": objects}
 
@@ -76,8 +77,80 @@ func _run() -> void:
 	_test_custom_group_and_mask()
 	_test_multiple_interiors_and_non_interior_bodies()
 	_test_atomic_failure_rollback()
+	_test_interior_bodies_take_the_catalog_placement()
+	_test_invalid_interior_transform_fails_closed()
 
 	_finish()
+
+# Hub2012 interior 930a40574e7dd951e130 (hub-old/wall_ruins_broken.dif) as the
+# converter writes it: the world scene node carries a quaternion, the catalog
+# an axis-angle rotation of the same placement.
+const WALL_RUINS_POSITION: Array = [219.26253, 1105.9495, -476.81265]
+const WALL_RUINS_ROTATION: Array = [-0.21135490793292275, -0.9541057806687269, -0.21215857792506276, -1.6139616353222952]
+const WALL_RUINS_QUATERNION: Quaternion = Quaternion(0.15264097, 0.689057251, 0.153221382, 0.691682042)
+
+## The transform ovU-backend authority_provider.gd _catalog_transform builds.
+func _authority_placement(transform: Dictionary) -> Transform3D:
+	var r: Array = transform["rotation"]
+	var s: Array = transform["scale"]
+	var p: Array = transform["position"]
+	return Transform3D(Basis(Vector3(r[0], r[1], r[2]).normalized(), r[3]) * Basis.from_scale(Vector3(s[0], s[1], s[2])), Vector3(p[0], p[1], p[2]))
+
+## Protects: a client interior collision body sits at exactly the transform
+## the authority places the same hulls at, not at the scene's quaternion form,
+## so floors 1100 m up agree to the last float bit (A1: the two forms put the
+## wall_ruins floor one ULP apart and client and authority disagreed on
+## snapping at Torque (222.75, 532.25)).
+## Truth: Hub2012 catalog and Hub2012.tscn values for object
+## 930a40574e7dd951e130; the authority form follows ovU-backend
+## authority_provider.gd _catalog_transform, the consumer that loads the hulls.
+func _test_interior_bodies_take_the_catalog_placement() -> void:
+	var transform: Dictionary = {"position": WALL_RUINS_POSITION, "rotation": WALL_RUINS_ROTATION, "scale": [1.0, 1.0, 1.0]}
+	var cat: Dictionary = _build_catalog([{"object_id": "wall_ruins", "asset_id": "wall_ruins_dif", "transform": transform}])
+	var authority: Transform3D = _authority_placement(transform)
+	var results: Array[Dictionary] = []
+	var bodies: Array[StaticBody3D] = []
+	for native: bool in [false, true]:
+		var world := _create_world_node()
+		var parent := Node3D.new()
+		parent.add_to_group("sli008_placed_interior")
+		parent.set_meta("object_id", "wall_ruins")
+		parent.position = Vector3(WALL_RUINS_POSITION[0], WALL_RUINS_POSITION[1], WALL_RUINS_POSITION[2])
+		parent.quaternion = WALL_RUINS_QUATERNION
+		world.add_child(parent)
+		var body := StaticBody3D.new()
+		parent.add_child(body)
+		if not native:
+			_check(body.global_transform != authority, "scene_form_differs_from_authority_form")
+		results.append(ClassDB.class_call_static("OVSceneCollisionBinder", "prepare_world_bodies", world, cat) if native else Reference.prepare_world_bodies(world, cat))
+		bodies.append(body)
+	_check(results[1].get("ok") == true and results[0].get("ok") == true and results[0].get("interior_bodies") == results[1].get("interior_bodies"), "catalog_placement_ok_matches " + str(results))
+	_check(bodies[1].global_transform == authority, "native_body_at_authority_placement %s %s" % [bodies[1].global_transform, authority])
+	_check(bodies[0].global_transform == authority, "reference_body_at_authority_placement")
+	for body: StaticBody3D in bodies:
+		body.get_parent().get_parent().free()
+
+## Protects: an interior whose catalog transform cannot be placed fails binding
+## closed and changes no body, as the authority refuses it
+## (interior_transform_invalid). Truth: ovU-backend authority_provider.gd
+## _load_interiors / _catalog_transform reject a zero scale.
+func _test_invalid_interior_transform_fails_closed() -> void:
+	var cat: Dictionary = _build_catalog([{"object_id": "flat", "asset_id": "flat_dif",
+		"transform": {"position": [1.0, 2.0, 3.0], "rotation": [0.0, 1.0, 0.0, 0.0], "scale": [1.0, 0.0, 1.0]}}])
+	var world := _create_world_node()
+	var parent := Node3D.new()
+	parent.add_to_group("sli008_placed_interior")
+	parent.set_meta("object_id", "flat")
+	world.add_child(parent)
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	parent.add_child(body)
+	var res_nat: Dictionary = ClassDB.class_call_static("OVSceneCollisionBinder", "prepare_world_bodies", world, cat)
+	var res_ref: Dictionary = Reference.prepare_world_bodies(world, cat)
+	_check(res_nat == {"ok": false, "error": "interior_collision_transform_invalid", "object_id": "flat"}, "invalid_transform_error " + str(res_nat))
+	_check(res_ref == res_nat, "invalid_transform_matches_ref")
+	_check(body.collision_layer == 1 and body.global_transform == Transform3D.IDENTITY, "invalid_transform_changes_nothing")
+	world.free()
 
 func _test_world_not_in_tree() -> void:
 	var world := Node3D.new()
