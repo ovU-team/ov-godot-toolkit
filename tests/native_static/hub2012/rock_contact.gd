@@ -78,5 +78,5 @@ func _run() -> void:
 	print(JSON.stringify({"scope": "hub2012_rock_contact", "travel": snappedf(authority["travel"], 0.01), "end": str(authority["end"]),
 		"rejected": authority["rejected"], "longest_still": authority["longest_still"], "client_matches_authority": client["path"] == authority["path"],
 		"directions": directions, "failures": failures, "ok": failures.is_empty()}))
-	hub.world_owner.call("reset")
+	hub.release()
 	quit(0 if failures.is_empty() else 1)

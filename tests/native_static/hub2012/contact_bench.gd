@@ -247,5 +247,5 @@ func _run() -> void:
 		var worst: Dictionary = many(starts, wmoves, wyaws, 12, 10)
 		var solo: float = alone(starts, wmoves, wyaws, 22) if n <= 256 else NAN
 		print("BENCH %s worst n %d us_per_tick %.0f us_per_avatar %.1f rejected %d moving %d blocked %d peak_bytes_per_avatar %.0f static_only_us_per_avatar %.1f" % [label, starts.size(), worst["us_per_tick"], worst["us_per_avatar"], worst["rejected_ticks"], worst["moving"], worst["blocked_at_end"], worst["state_bytes_per_avatar_peak"], solo / starts.size()])
-	hub.world_owner.call("reset")
+	hub.release()
 	quit(0)

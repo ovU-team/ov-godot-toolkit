@@ -7,6 +7,7 @@
 #include "prepared_hulls.hpp"
 #include "resource_registry.hpp"
 #include "scene_collision_binder.hpp"
+#include "source_blockers.hpp"
 #include "source_terrain_samples.hpp"
 #include "stream_runtime.hpp"
 #include "static_authority.hpp"
@@ -29,5 +30,6 @@ void register_content() {
     godot::ClassDB::register_class<godot::OVStaticWorldPolicy>();
     godot::ClassDB::register_class<godot::OVJsonLineJournal>();
     godot::ClassDB::register_class<godot::OVSceneCollisionBinder>();
+    godot::ClassDB::register_class<godot::OVSourceBlockers>();
     godot::ClassDB::register_class<godot::OVWorldDeliveryRuntime>();
 }

@@ -2,8 +2,10 @@ extends RefCounted
 ## Hub2012 collision in both forms, for the checks in this folder: the client
 ## form (the converted scene's interiors plus bound Collision_<id> bodies) and
 ## the authority form (one OVInteriorPhysicsWorld with the parsed DIF hulls and
-## the collected static meshes). Needs a project whose res://generated holds
-## the converted Hub2012 world (sli007 terrain, sli008 scene, sli010 catalog).
+## the collected static meshes), each with the world's player blockers attached
+## by OVSourceBlockers. Needs a project whose res://generated holds the
+## converted Hub2012 world (sli007 terrain, sli008 scene and blockers, sli010
+## catalog). HUB_BLOCKERS=0 leaves the blockers out, to compare costs.
 const MASK: int = 1 << 19
 
 var cat: Dictionary
@@ -16,6 +18,9 @@ var world_owner: Object
 var stats: Dictionary = {}
 var owners: Dictionary = {}
 var boxes: Object
+var blockers: Dictionary = {}
+var client_blockers: Object
+var authority_blockers: Object
 
 func policy(hulls: Object) -> Object:
 	var boxes: Object = ClassDB.instantiate("OVStaticObjectBoxes")
@@ -45,6 +50,11 @@ func load_world(tree: SceneTree) -> void:
 	var st: Dictionary = ClassDB.class_call_static("OVSceneCollisionBinder", "prepare_static_shape_bodies", w, cat, MASK)
 	owners = (prep["owners"] as Dictionary).duplicate()
 	owners.merge(st["owners"])
+	var with_blockers: bool = OS.get_environment("HUB_BLOCKERS") != "0"
+	if with_blockers:
+		blockers = ClassDB.class_call_static("OVSourceBlockers", "collect", cat, "res://generated/sli008/Hub2012", true)
+		client_blockers = ClassDB.instantiate("OVSourceBlockers")
+		owners.merge(client_blockers.call("attach", space, blockers, MASK).get("body_objects", {}))
 	var instances: Array = []
 	var hull_cache: Dictionary = {}
 	for oid: String in cat["objects"]:
@@ -67,10 +77,22 @@ func load_world(tree: SceneTree) -> void:
 	instances.append_array(collected["instances"])
 	world_owner = ClassDB.instantiate("OVInteriorPhysicsWorld")
 	var configured: Dictionary = world_owner.call("configure", instances)
-	stats = {"authority": configured.get("stats"), "client_static_bodies": st.get("static_bodies"), "client_interior_bodies": prep.get("interior_bodies")}
+	var authority_owners: Dictionary = (configured["body_objects"] as Dictionary).duplicate()
+	if with_blockers:
+		authority_blockers = ClassDB.instantiate("OVSourceBlockers")
+		authority_owners.merge(authority_blockers.call("attach", configured["space"], blockers, MASK).get("body_objects", {}))
+	stats = {"authority": configured.get("stats"), "client_static_bodies": st.get("static_bodies"), "client_interior_bodies": prep.get("interior_bodies"),
+		"blockers": blockers.get("stats", {}), "blocker_error": blockers.get("error", "")}
 	await tree.physics_frame
 	await tree.physics_frame
 	client_hulls = hullq(space, owners, MASK)
-	authority_hulls = hullq(configured["space"], configured["body_objects"], 0xFFFFFFFF)
+	authority_hulls = hullq(configured["space"], authority_owners, 0xFFFFFFFF)
 	client = policy(client_hulls)
 	authority = policy(authority_hulls)
+
+## Frees the blocker bodies, then the authority space that holds some of them.
+func release() -> void:
+	for owner: Object in [client_blockers, authority_blockers]:
+		if owner != null:
+			owner.call("reset")
+	world_owner.call("reset")
