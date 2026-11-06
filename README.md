@@ -82,6 +82,43 @@ python3 -m unittest discover -s tests -t . -p "test_*.py"
 
 Tests that need recovered or converted content skip with a reason unless the matching environment variable (for example `ONVERSE_SOURCE_ROOT`, `ONVERSE_SOURCE`, `SLI005_FIXTURES`, `SLI008_FIXTURES`, `OV_GENERATED_ROOT`) is set. Tests that exercise DTS conversion also need dtslib (see License).
 
+### Test guard
+
+Two standard-library tools check that a branch's tests protect its changes:
+
+- `tools/test_guard.py` applies simple textual mutants (flipped comparisons, `and`/`or` swaps,
+  negated `if` conditions, boolean swaps, `return None`/`null`, deleted statements, numeric
+  literal changes) to the changed lines of non-test `.py` and `.gd` files, inside an isolated
+  `git archive` copy of the head revision, and runs the tests against each mutant. A mutant
+  that makes the tests fail is killed.
+- `tools/test_header_lint.py` requires every test added or changed on the branch to carry
+  `Protects:` and `Truth:` lines (Python: method or class docstring; GDScript: the `##`/`#`
+  block above the function or at the top of the file). A `Truth:` that only names the code
+  under test is a warning.
+
+Run both on a lane branch (the base is merge-base'd with `--head`, default `HEAD`):
+```bash
+python3 tools/test_guard.py --base main --changed-tests-only --json guard.json
+python3 tools/test_header_lint.py --base main
+```
+Useful options: `--test-cmd`, `--max-mutants-per-hunk` (default 4), `--hunk-lines` (hunks are
+split into windows of 40 lines), `--timeout`, `--max-runtime`, and `--allow FILE` (lines of
+`path[:first-last]  # reason`). Other languages: `--godot-test res://tests/x.gd` (repeatable,
+run through `tools/native/run_fixture.py`; the project is the isolated copy, so stage the
+addon and `project.godot` into it with `--overlay DIR`, optionally `--godot-marker`), and
+`--cpp-build-cmd` with `--cpp-test-cmd` to mutate `.cpp`/`.hpp` (each mutant rebuilds).
+Without them, `.gd` and C++ hunks are listed as `MANUAL`.
+
+Reading the report: each hunk window shows its mutant and killed counts. `PROTECTED` means at
+least one mutant was killed; `UNPROTECTED` (exit code 1) means mutants ran and none failed a
+test, and the survivors are printed as diffs; `ALLOWED` is an allow-listed `UNPROTECTED`;
+`NO-MUTANTS` means no candidate mutation applied; `MANUAL` was not run. Survivors inside a
+`PROTECTED` hunk still show untested lines. The tool also lists each test function changed on
+the branch and whether it failed under any mutant. Tests skipped for missing fixtures kill
+nothing, so their hunks read `UNPROTECTED` until the fixtures are set. Mutation is textual
+and heuristic: equivalent mutants can survive, and Python mutants are checked with `ast.parse`
+while GDScript mutants are only kept to single-line, in-place replacements.
+
 ### Native build and tests
 
 Produce the API dump and compare its SHA-256 with `extension_api_sha256` in
