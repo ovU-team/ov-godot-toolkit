@@ -1,0 +1,330 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "onverse://schemas/source_blockers/v1",
+  "type": "object",
+  "required": [
+    "schema",
+    "world_id",
+    "source_count",
+    "converted_count",
+    "records",
+    "diagnostics",
+    "scene",
+    "scene_sha256",
+    "activation"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ovu.source-blockers.v1"
+    },
+    "world_id": {
+      "type": "string"
+    },
+    "source_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "converted_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "object_id",
+          "class",
+          "kind",
+          "source_file",
+          "source_hash",
+          "source_span",
+          "source_type_mask",
+          "query_actor",
+          "source_dimensions",
+          "source_transform",
+          "source_local_bounds",
+          "body_transform",
+          "shape",
+          "world_vertices",
+          "world_aabb",
+          "activation"
+        ],
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{20,64}$"
+          },
+          "class": {
+            "enum": [
+              "ClientEditPlayerBlocker",
+              "ClientEditVehicleBlocker"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "player",
+              "vehicle"
+            ]
+          },
+          "source_file": {
+            "type": "string"
+          },
+          "source_hash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "source_span": {
+            "type": "object",
+            "required": [
+              "start_line",
+              "end_line",
+              "start_offset",
+              "end_offset",
+              "sha256"
+            ],
+            "properties": {
+              "start_line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "end_line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "start_offset": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "end_offset": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "additionalProperties": false
+          },
+          "source_type_mask": {
+            "enum": [
+              67174400,
+              65536
+            ]
+          },
+          "query_actor": {
+            "enum": [
+              "player",
+              "vehicle"
+            ]
+          },
+          "source_dimensions": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "source_transform": {
+            "type": "object",
+            "required": [
+              "position",
+              "rotation_axis_angle_degrees",
+              "scale"
+            ],
+            "properties": {
+              "position": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "rotation_axis_angle_degrees": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 4,
+                "maxItems": 4
+              },
+              "scale": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "additionalProperties": false
+          },
+          "source_local_bounds": {
+            "type": "object",
+            "required": [
+              "min",
+              "max"
+            ],
+            "properties": {
+              "min": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "max": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "additionalProperties": false
+          },
+          "body_transform": {
+            "type": "object",
+            "required": [
+              "position",
+              "quaternion"
+            ],
+            "properties": {
+              "position": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "quaternion": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 4,
+                "maxItems": 4
+              }
+            },
+            "additionalProperties": false
+          },
+          "shape": {
+            "type": "object",
+            "required": [
+              "type",
+              "size",
+              "center"
+            ],
+            "properties": {
+              "type": {
+                "const": "BoxShape3D"
+              },
+              "size": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "center": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "additionalProperties": false
+          },
+          "world_vertices": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "minItems": 8,
+            "maxItems": 8
+          },
+          "world_aabb": {
+            "type": "object",
+            "required": [
+              "min",
+              "max"
+            ],
+            "properties": {
+              "min": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "max": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "additionalProperties": false
+          },
+          "activation": {
+            "const": "consumer_actor_layer_required"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "level",
+          "code"
+        ],
+        "properties": {
+          "level": {
+            "enum": [
+              "info",
+              "warning",
+              "error"
+            ]
+          },
+          "code": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "scene": {
+      "const": "blockers/blockers.tscn"
+    },
+    "scene_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "activation": {
+      "const": "consumer_actor_layer_required"
+    }
+  },
+  "additionalProperties": false
+}

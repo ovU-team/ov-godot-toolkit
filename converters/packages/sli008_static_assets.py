@@ -26,6 +26,9 @@ if str(PROJECT_ROOT) not in sys.path:
 from converters.terrain.sli007_terrain_materials import parse_world_records  # noqa: E402
 from converters.terrain.sli008_liquids import convert_water_block  # noqa: E402
 
+from converters.packages.semantic_records import build_semantics
+from converters.packages.source_blockers import emit_blockers, CLASSES as BLOCKER_CLASSES
+
 from converters.dtslib_loader import require_dtslib  # noqa: E402
 require_dtslib()
 from dtslib import PRIM_FAN, PRIM_NO_MATERIAL, PRIM_STRIP, PRIM_TYPE_MASK, read_shape_file  # noqa: E402
@@ -1006,10 +1009,16 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
         if (parent/"data/live_assets").is_dir(): archive=parent; break
     doc=records_document if records_document is not None else parse_world_records(source)
     world=str(doc["world_id"]); world_dir=out/world; world_dir.mkdir(parents=True,exist_ok=True)
-    texture_index=_discover_textures(archive)
-    records=[]; diagnostics=[]; asset_cache={}; interior_cache={}; dif_cache={}; placed=0; placed_liquids=0; placed_interiors=0
     full_hash=sha(source)
     if doc.get("source",{}).get("source_hash") != full_hash: raise ValueError("canonical SLI-007 source hash does not match mission file")
+    if any(r.get("source_hash") != full_hash for r in doc["records"]): raise ValueError("SLI-007 record source hash mismatch")
+    semantics=build_semantics(doc,archive)
+    semantics_path=world_dir/"world_semantics.json"
+    semantics_path.write_bytes(canonical(semantics))
+    blocker_doc=emit_blockers(doc["records"],world_dir,world)
+    blocker_rows={r["object_id"]:r for r in blocker_doc["records"]}
+    texture_index=_discover_textures(archive)
+    records=[]; diagnostics=[]; asset_cache={}; interior_cache={}; dif_cache={}; placed=0; placed_liquids=0; placed_interiors=0
     for original in doc["records"]:
         r=dict(original); r["properties"]=dict(original.get("properties") or {}); r["diagnostics"]=list(original.get("diagnostics") or [])
         if r.get("source_hash")!=full_hash: raise ValueError("SLI-007 record source hash mismatch")
@@ -1115,10 +1124,19 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
                 code="static_source_missing" if isinstance(e,FileNotFoundError) else "static_conversion_blocked"
                 r["diagnostics"].append({"level":"error","code":code,"source_span":r.get("source_span"),"message":str(e)})
                 diagnostics.append({"code":code,"object_id":r["object_id"],"source_span":r.get("source_span"),"message":str(e)})
+        elif r["class"] in BLOCKER_CLASSES:
+            blocker=blocker_rows.get(r["object_id"])
+            r["disposition"]="converted_candidate" if blocker else "blocked"
+            r["collision_profile"]="source" if blocker else "blocked"
+            if blocker:
+                r["blocker_collider"]={"records_file":"blockers/blockers.json","scene":"blockers/blockers.tscn","object_id":r["object_id"],"query_actor":blocker["query_actor"],"source_type_mask":blocker["source_type_mask"],"activation":blocker["activation"]}
+            else:
+                r["diagnostics"].extend(d for d in blocker_doc["diagnostics"] if d["object_id"]==r["object_id"])
         elif r["class"] not in SUPPORTED_METADATA and r["class"] not in INTERIOR_CLASSES:
             r["disposition"]="unsupported"
             r["diagnostics"].append({"level":"warning","code":"unsupported_class_semantics","source_span":r.get("source_span"),"message":"Source metadata retained; no renderable semantics are claimed."})
         records.append(r)
+    diagnostics.extend(blocker_doc["diagnostics"])
     records_path=world_dir/"world_object_records.json"
     records_doc={"schema":"sli008.world-object-records.v1","world_id":world,"source":doc["source"],"records":records,"diagnostics":doc.get("diagnostics",[])}
     records_path.write_bytes(canonical(records_doc))
@@ -1131,6 +1149,8 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
     scene_interiors=scene.read_text(encoding="utf-8").count('groups=["sli008_placed_interior"]')
     if scene_interiors!=placed_interiors: raise AssertionError("scene interior placement count diverges from converted interiors")
     manifest={"schema":SCHEMA,"world_id":world,"source_file":source.name,"source_hash":full_hash,"chunk_key_frame":"floor(source_x/256):floor(source_y/256)=floor(godot_x/256):floor(-godot_z/256)","source_object_count":len(records),"metadata_accounted_count":len(records),"actually_placed_geometry_count":actual,"actually_placed_liquid_count":placed_liquids,"actually_placed_interior_count":placed_interiors,"interior_record_count":sum(r["class"] in INTERIOR_CLASSES for r in records),"renderable_asset_count":sum(1 for a in asset_cache.values() if "error" not in a and not a.get("conversion_blockers")),"interior_asset_count":sum(1 for a in dif_cache.values() if "error" not in a and not a.get("conversion_blockers")),"retained_interior_asset_count":len(interior_cache),"blocked_record_count":sum(r.get("disposition")=="blocked" for r in records),"unsupported_record_count":sum(r.get("disposition")=="unsupported" for r in records),"world_scene":scene.name,"world_scene_sha256":sha(scene),"records_file":records_path.name,"records_sha256":sha(records_path),"diagnostics":diagnostics,"deduplicated_assets":[{"sha256":k,"status":"blocked" if "error" in v or v.get("conversion_blockers") else "converted","error":v.get("error"),"conversion_blockers":v.get("conversion_blockers",[])} for k,v in sorted(asset_cache.items())],"deduplicated_interiors":[{"sha256":k,"status":"blocked" if "error" in v or v.get("conversion_blockers") else "converted","source_reference":v.get("source",{}).get("reference"),"error":v.get("error"),"conversion_blockers":v.get("conversion_blockers",[]),"skipped_features":v.get("reader",{}).get("skipped_features",[]),"orientation":v.get("mesh",{}).get("orientation"),"collision_shapes":v.get("collision",{}).get("shape_count")} for k,v in sorted(dif_cache.items())],"retained_interior_assets":[v for _,v in sorted(interior_cache.items())],"dif_reader_attribution":"converters/interiors/dif reader ported from HiGuyMB/dif (BSD-3-Clause); see tools/third_party/higuy_dif/NOTICE"}
+    manifest["semantic_records"]={"file":"world_semantics.json","sha256":sha(semantics_path),"schema":semantics["schema"],"counts":semantics["counts"],"error_count":sum(d["level"]=="error" for d in semantics["diagnostics"])}
+    manifest["blocker_colliders"]={"records_file":"blockers/blockers.json","records_sha256":sha(world_dir/"blockers/blockers.json"),"scene":blocker_doc["scene"],"scene_sha256":blocker_doc["scene_sha256"],"source_count":blocker_doc["source_count"],"converted_count":blocker_doc["converted_count"],"activation":blocker_doc["activation"]}
     manifest_path=world_dir/"placement_manifest.json"; manifest_path.write_bytes(canonical(manifest))
     return {"world":world,"manifest":str(manifest_path),"records":str(records_path),"scene":str(scene),"source_object_count":len(records),"actually_placed_geometry_count":actual,"actually_placed_interior_count":placed_interiors}
 
