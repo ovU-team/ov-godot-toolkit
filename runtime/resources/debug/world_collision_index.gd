@@ -8,7 +8,7 @@ extends RefCounted
 ## OVSceneCollisionBinder.prepare_world_bodies / prepare_static_shape_bodies
 ## on the client or OVInteriorPhysicsWorld.configure on the authority), the
 ## OVStaticObjectBoxes the policy holds, the OVSourceTerrainSamples terrain and
-## optional trigger or blocker volumes. It reads shapes and transforms through
+## optional trigger or vehicle blocker volumes. It reads shapes and transforms through
 ## PhysicsServer3D and the boxes' recorded colliders; it never changes a body,
 ## a shape or the catalog, so indexing cannot change movement.
 ##
@@ -16,20 +16,23 @@ extends RefCounted
 ## asset path, source sha256, collision_profile and the converter step that
 ## produced it. A body or box whose object_id is not in the catalog has the
 ## step NO_SOURCE and is drawn as a static mesh when its shape is concave,
-## else as an interior hull.
+## else as an interior hull. A body whose catalog object has the "blocker"
+## profile is a player blocker loaded by OVSourceBlockers.
 
 const KIND_TERRAIN: String = "terrain"
 const KIND_HULL: String = "interior_hull"
 const KIND_MESH: String = "static_mesh"
 const KIND_BOX: String = "legacy_box"
 const KIND_VOLUME: String = "volume"
-const KINDS: Array[String] = [KIND_TERRAIN, KIND_HULL, KIND_MESH, KIND_BOX, KIND_VOLUME]
+const KIND_BLOCKER: String = "source_blocker"
+const KINDS: Array[String] = [KIND_TERRAIN, KIND_HULL, KIND_MESH, KIND_BLOCKER, KIND_BOX, KIND_VOLUME]
 const STEPS: Dictionary = {
 	KIND_TERRAIN: "sli007 terrain heightfield",
 	KIND_HULL: "sli008 dif hull",
 	KIND_MESH: "sli008 dts collision mesh",
 	KIND_BOX: "legacy visual box",
 	KIND_VOLUME: "catalog volume",
+	KIND_BLOCKER: "sli008 source blocker",
 }
 const NO_SOURCE: String = "no source"
 const INTERIOR_CLASSES: Array[String] = ["ClientEditInteriorInstance", "InteriorInstance"]
@@ -154,6 +157,8 @@ func _is_interior(entry: Dictionary) -> bool:
 func _body_kind(object_id: String, body: RID) -> String:
 	var entry: Variant = _objects.get(object_id)
 	if entry is Dictionary:
+		if str(entry.get("collision_profile", "")) == "blocker":
+			return KIND_BLOCKER
 		return KIND_HULL if _is_interior(entry) else KIND_MESH
 	for index: int in PhysicsServer3D.body_get_shape_count(body):
 		if PhysicsServer3D.shape_get_type(PhysicsServer3D.body_get_shape(body, index)) == PhysicsServer3D.SHAPE_CONCAVE_POLYGON:

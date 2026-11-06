@@ -33,6 +33,7 @@ func _run() -> void:
 	checks.check(ids.count(CATEGORY_ID) == 1, "registered_once")
 	await _load_world()
 	await _check_provider()
+	await _check_blocker_row()
 	await _check_motion_unchanged()
 	await checks.layout_matrix(CATEGORY_ID)
 	await checks.layout_matrix(CATEGORY_ID, func(shell: Node3D) -> void:
@@ -118,6 +119,36 @@ func _check_provider() -> void:
 	var boxes: Array = category.call("snapshot")["colliders"].filter(func(c: Dictionary) -> bool: return c["kind"] == Index.KIND_BOX)
 	checks.check(boxes.size() == 4 and boxes.all(func(c: Dictionary) -> bool: return c["provenance"]["step"] == "legacy visual box"), "legacy_box_step")
 	made[0].free()
+
+## Protects: a player blocker body (catalog profile "blocker", as
+## OVSourceBlockers loads it) is counted in its own row and carries the blocker
+## converter step, not the interior hull it would be drawn as by shape alone.
+## Truth: the catalog provenance the index reads, on a hand-made blocker object.
+func _check_blocker_row() -> void:
+	var catalog: Dictionary = fixture.catalog.duplicate(true)
+	catalog["objects"]["wall_blocker"] = {"object_id": "wall_blocker", "class": "ClientEditPlayerBlocker", "collision_profile": "blocker"}
+	var body: StaticBody3D = StaticBody3D.new()
+	var holder: CollisionShape3D = CollisionShape3D.new()
+	holder.shape = BoxShape3D.new()
+	body.add_child(holder)
+	body.position = Vector3(-3, 0.5, 3)
+	scene.add_child(body)
+	var index: RefCounted = Index.new()
+	index.configure(catalog, {body.get_rid(): "wall_blocker"}, null, terrain)
+	var made: Array = checks.make(Vector2i(1280, 720), 1.0, 0.0)
+	var shell: Node3D = made[1]
+	shell.call("set_active_category", CATEGORY_ID)
+	shell.call("set_mode", 2)
+	shell.call("set_provider", CATEGORY_ID, _provider(index, Vector3(-3, 0, 3)))
+	shell.call("refresh")
+	await checks.settle()
+	var category: Node3D = shell.call("get_category", CATEGORY_ID)
+	checks.check(category.call("value_text", "source_blocker") == "1" and category.call("value_text", "interior_hull") == "0", "player_blocker_counted_in_its_row")
+	checks.check(category.call("value_text", "nearest_step") == "sli008 source blocker", "player_blocker_step " + category.call("value_text", "nearest_step"))
+	shell.call("publish", "world_collision_blocked", {"ok": false, "error": "static_object_collision", "object_id": "wall_blocker"})
+	checks.check(category.call("value_text", "last_blocked") == "wall_blocker blocker", "player_blocker_last_blocked " + category.call("value_text", "last_blocked"))
+	made[0].free()
+	body.free()
 
 ## Movement results and loaded collision state before, while and after the
 ## category draws the world.

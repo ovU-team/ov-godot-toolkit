@@ -28,6 +28,7 @@ const KIND_ROWS: Array[Dictionary] = [
 	{"key": Index.KIND_TERRAIN, "label": "Terrain squares", "color": Color(0.45, 0.8, 0.35)},
 	{"key": Index.KIND_HULL, "label": "Interior hulls", "color": Color(0.35, 0.7, 1.0)},
 	{"key": Index.KIND_MESH, "label": "Static meshes", "color": Color(1.0, 0.8, 0.2)},
+	{"key": Index.KIND_BLOCKER, "label": "Player blockers", "color": Color(1.0, 0.45, 0.75)},
 	{"key": Index.KIND_BOX, "label": "Legacy boxes", "color": Color(1.0, 0.3, 0.3)},
 	{"key": Index.KIND_VOLUME, "label": "Trigger / blocker", "color": Color(0.85, 0.45, 1.0)},
 ]
@@ -41,7 +42,8 @@ const DETAIL_ROWS: Array[Dictionary] = [
 	{"key": "last_blocked", "label": "Last blocked", "color": Color(1.0, 0.55, 0.3)},
 ]
 ## Converter steps as the "Last blocked" row abbreviates them.
-const SHORT_STEPS: Dictionary = {"sli008 dif hull": "dif hull", "sli008 dts collision mesh": "dts mesh", "legacy visual box": "legacy box"}
+const SHORT_STEPS: Dictionary = {"sli008 dif hull": "dif hull", "sli008 dts collision mesh": "dts mesh", "legacy visual box": "legacy box",
+	"sli008 source blocker": "blocker"}
 ## Value text longer than this is cut with an ellipsis so the column keeps its width.
 const VALUE_CHARACTERS: int = 26
 ## Nearest colliders that get a world label.
