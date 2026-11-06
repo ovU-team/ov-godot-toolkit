@@ -13,6 +13,7 @@
 
 namespace godot {
 namespace {
+constexpr uint8_t kVersion = static_cast<uint8_t>(native_core::protocol::version);
 constexpr int64_t kHeader = 20, kMaxControl = OVLegacyProtocol::MAX_PACKET_BYTES, kMaxHot = native_core::protocol::max_hot_packet_bytes;
 constexpr int64_t kMaxSafe = 9007199254740991LL, kU32 = 4294967295LL;
 constexpr double kFloat32Max = 3.402823e38;
@@ -44,6 +45,22 @@ bool axes(const Variant &value, int count, bool unit = false) {
             (unit && std::abs(double(component)) > 1.0)) return false;
     }
     return true;
+}
+// Input command flag byte. Noclip (development free flight) adds bit 2; the
+// fly axis is bit 3 (up) or bit 4 (down) and may only be set with noclip.
+constexpr uint64_t kJump = 1, kSprint = 2, kNoclip = 4, kFlyUp = 8, kFlyDown = 16;
+/** A command is the five base keys, or those plus "noclip": true and an
+ * integer "fly" of -1, 0 or 1. */
+bool command_valid(const Dictionary &command) {
+    const bool noclip = command.size() == 7;
+    if (noclip ? !exact_keys(command,{"duration_us","move","look","jump","sprint","noclip","fly"})
+               : !exact_keys(command,{"duration_us","move","look","jump","sprint"})) return false;
+    if (!uint_value(command["duration_us"],65535) || !axes(command["move"],2,true) || !axes(command["look"],2,true) ||
+        command["jump"].get_type()!=Variant::BOOL || command["sprint"].get_type()!=Variant::BOOL) return false;
+    if (!noclip) return true;
+    const Variant fly = command["fly"];
+    return command["noclip"].get_type()==Variant::BOOL && bool(command["noclip"]) &&
+           fly.get_type()==Variant::INT && int64_t(fly) >= -1 && int64_t(fly) <= 1;
 }
 Dictionary result_error(const char *error) { Dictionary out; out["ok"] = false; out["error"] = error; return out; }
 Dictionary result_ok(const String &kind, const Dictionary &body, int64_t binding, int64_t generation) {
@@ -191,9 +208,7 @@ bool input_valid(const Dictionary &body) {
     Array commands=commands_value; if(commands.size()>16) return false;
     for(int64_t i=0;i<commands.size();++i) {
         Variant command_value=commands[i]; if(command_value.get_type()!=Variant::DICTIONARY) return false;
-        Dictionary command=command_value;
-        if(!exact_keys(command,{"duration_us","move","look","jump","sprint"}) || !uint_value(command["duration_us"],65535) ||
-           !axes(command["move"],2,true) || !axes(command["look"],2,true) || command["jump"].get_type()!=Variant::BOOL || command["sprint"].get_type()!=Variant::BOOL) return false;
+        if(!command_valid(command_value)) return false;
     }
     return true;
 }
@@ -202,14 +217,20 @@ void write_input(Stream &s,const Dictionary &body) {
     Array commands=body["commands"]; s.put_uint(commands.size(),1);
     for(int64_t i=0;i<commands.size();++i) { Dictionary c=commands[i]; s.put_uint(int64_t(c["duration_us"]),2); Array m=c["move"], l=c["look"];
         for(int64_t j=0;j<2;++j)s.put_float(double(m[j]),4); for(int64_t j=0;j<2;++j)s.put_float(double(l[j]),4);
-        s.put_uint((bool(c["jump"])?1:0)|(bool(c["sprint"])?2:0),1); }
+        uint64_t flags=(bool(c["jump"])?kJump:0)|(bool(c["sprint"])?kSprint:0);
+        if(c.size()==7){const int64_t fly=c["fly"];flags|=kNoclip|(fly>0?kFlyUp:0)|(fly<0?kFlyDown:0);}
+        s.put_uint(flags,1); }
 }
 Dictionary read_input(Stream &s) {
     Dictionary out; out["sequence"]=static_cast<int64_t>(s.get_uint(4)); out["client_send_monotonic_us"]=static_cast<int64_t>(s.get_uint(8)); out["overlay_ack"]=static_cast<int64_t>(s.get_uint(8)); out["commands"]=Array();
     uint64_t count=s.get_uint(1); if(count>16 || !s.room(count*19)){s.valid=false;return Dictionary();}
     Array commands; for(uint64_t i=0;i<count;++i){Dictionary c; c["duration_us"]=static_cast<int64_t>(s.get_uint(2)); Array m,l;
         m.push_back(s.get_float(4));m.push_back(s.get_float(4));l.push_back(s.get_float(4));l.push_back(s.get_float(4));c["move"]=m;c["look"]=l;
-        uint64_t flags=s.get_uint(1);if(flags&~3ULL){s.valid=false;return Dictionary();}c["jump"]=bool(flags&1);c["sprint"]=bool(flags&2);commands.push_back(c);}
+        uint64_t flags=s.get_uint(1);
+        if((flags&~(kJump|kSprint|kNoclip|kFlyUp|kFlyDown))||((flags&(kFlyUp|kFlyDown))&&!(flags&kNoclip))||(flags&kFlyUp&&flags&kFlyDown)){s.valid=false;return Dictionary();}
+        c["jump"]=bool(flags&kJump);c["sprint"]=bool(flags&kSprint);
+        if(flags&kNoclip){c["noclip"]=true;c["fly"]=static_cast<int64_t>(flags&kFlyUp?1:(flags&kFlyDown?-1:0));}
+        commands.push_back(c);}
     out["commands"]=commands; return out;
 }
 bool snapshot_valid(const Dictionary &body) {
@@ -258,13 +279,14 @@ PackedByteArray OVNativeCodec::encode_packet(const String &kind,const Dictionary
     else if(kind=="snapshot_chunk"){if(!snapshot_valid(body))return PackedByteArray();write_snapshot(stream,body);}
     else stream.put_value(Variant(body));
     const int64_t size=kHeader+static_cast<int64_t>(stream.data.size());if(!stream.valid||size>(is_hot(kind)?kMaxHot:kMaxControl))return PackedByteArray();
-    PackedByteArray out;out.resize(kHeader);out[0]=79;out[1]=78;out[2]=2;out[3]=opcode;out.encode_u16(4,0);out.encode_u16(6,stream.data.size());out.encode_u64(8,static_cast<uint64_t>(binding));out.encode_u32(16,static_cast<uint64_t>(generation));
+    PackedByteArray out;out.resize(kHeader);out[0]=79;out[1]=78;out[2]=kVersion;out[3]=opcode;out.encode_u16(4,0);out.encode_u16(6,stream.data.size());out.encode_u64(8,static_cast<uint64_t>(binding));out.encode_u32(16,static_cast<uint64_t>(generation));
     out.append_array(stream.packed());return out;
 }
 
 Dictionary OVNativeCodec::decode_packet(const PackedByteArray &bytes,bool from_server){
     if(bytes.size()<kHeader||bytes.size()>kMaxControl)return result_error("native_packet_rejected");
-    if(bytes[0]!=79||bytes[1]!=78||bytes[2]!=2||bytes.decode_u16(4)!=0||bytes.decode_u16(6)!=bytes.size()-kHeader)return result_error("native_packet_rejected");
+    if(bytes[0]==79&&bytes[1]==78&&bytes[2]!=kVersion)return result_error("protocol_version_mismatch");
+    if(bytes[0]!=79||bytes[1]!=78||bytes.decode_u16(4)!=0||bytes.decode_u16(6)!=bytes.size()-kHeader)return result_error("native_packet_rejected");
     String kind;for(const Opcode &candidate:kOpcodes)if(bytes[3]==candidate.code)kind=candidate.name;
     if(kind.is_empty()||from_server_kind(kind)!=from_server||(is_hot(kind)&&bytes.size()>kMaxHot))return result_error("native_packet_rejected");
     int64_t binding=static_cast<int64_t>(bytes.decode_u64(8));int64_t generation=bytes.decode_u32(16);

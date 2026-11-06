@@ -71,6 +71,21 @@ bool has_only(const Dictionary &dictionary, std::initializer_list<const char *> 
     return true;
 }
 
+/** Copies a step's development noclip state into `command`. A step flies only
+ * with "noclip": true; its "fly" (-1, 0 or 1, default 0) is then sent as an
+ * integer. A nonzero fly without noclip, or any other value, is refused. */
+bool copy_noclip(const Dictionary &step, Dictionary &command) {
+    const Variant noclip = step.get("noclip", Variant(false));
+    const Variant fly = step.get("fly", Variant(0));
+    if (noclip.get_type() != Variant::BOOL || (fly.get_type() != Variant::INT && fly.get_type() != Variant::FLOAT)) return false;
+    const double value = fly;
+    if (value != -1.0 && value != 0.0 && value != 1.0) return false;
+    if (!bool(noclip)) return value == 0.0;
+    command["noclip"] = true;
+    command["fly"] = static_cast<int64_t>(value);
+    return true;
+}
+
 int64_t command_duration(int64_t index) {
     // The selected product contract uses 32 ms command quanta. The previous
     // 16.667 ms source cadence is intentionally not copied into this lineage.
@@ -414,6 +429,7 @@ bool OVNativeV2Transport::native_input(const Vector2 &move, const Vector2 &look,
             command["look"] = step["look"];
             command["jump"] = step["jump"];
             command["sprint"] = step.get("sprint", Variant(sprint));
+            if (!copy_noclip(step, command)) return false;
             commands.push_back(command);
         }
     }
@@ -729,6 +745,7 @@ bool OVNativeV2WebSocketTransport::send_input(const Vector2 &move, const Vector2
             step["sprint"] = source.get("sprint", Variant(sprint));
             step["seconds"] = 0.032;
             step["duration_us"] = duration;
+            if (!copy_noclip(source, step)) return false;
             json_steps.push_back(step);
         }
     }
@@ -808,7 +825,8 @@ Array OVNativeV2Transport::receive_native_packet(const PackedByteArray &bytes, i
     if (now_us < 0) now_us = Time::get_singleton()->get_ticks_usec();
     if (peer_state.is_null()) peer_state.instantiate();
     Dictionary decoded = OVNativeCodec::decode_packet(bytes, true);
-    if (!bool(decoded.get("ok", false))) return reject_native("native_decode_rejected", now_us);
+    if (!bool(decoded.get("ok", false)))
+        return reject_native(String(decoded.get("error", "")) == "protocol_version_mismatch" ? "protocol_version_mismatch" : "native_decode_rejected", now_us);
     const String kind = decoded["type"];
     const bool hot_snapshot = kind == "snapshot_chunk";
     const int64_t expected_channel = hot_snapshot ? kSnapshotChannel : (kind == "input_ack" ? kInputChannel : kControlChannel);

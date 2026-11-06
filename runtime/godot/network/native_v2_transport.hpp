@@ -71,6 +71,9 @@ public:
     bool uses_native_protocol() const;
     bool join(const String &world_id, const String &poi_id = String());
     bool acknowledge_world_ready(const String &world_id, bool resume_overlay = false);
+    /** Sends one input packet. Each step needs "move", "look" and "jump"; a
+     * development noclip step also has "noclip": true and "fly" (-1, 0 or 1).
+     * A nonzero "fly" without noclip, or a malformed value, sends nothing. */
     virtual bool send_input(const Vector2 &move, const Vector2 &look, bool jump,
             const Dictionary &travel_request = Dictionary(),
             const Dictionary &placement_request = Dictionary(), bool sprint = false,

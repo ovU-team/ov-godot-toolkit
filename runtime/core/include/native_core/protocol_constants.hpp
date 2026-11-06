@@ -10,7 +10,12 @@
  */
 namespace native_core::protocol {
 
-inline constexpr std::int64_t version = 1;
+/// Wire format version, carried as the JSON envelope "v" and as byte 2 of every
+/// native packet header; peers of another version are refused with
+/// "protocol_version_mismatch" (native) or "protocol_version_or_shape_rejected"
+/// (JSON). 3 adds the per-command noclip flag and fly axis to native input; the
+/// native header previously carried 2 and the JSON envelope 1, so 3 is new to both.
+inline constexpr std::int64_t version = 3;
 inline constexpr std::int64_t motion_revision = 1;
 inline constexpr const char *motion_policy = "onv.fixed-motion.v1";
 /// Largest packet of any kind, in bytes.

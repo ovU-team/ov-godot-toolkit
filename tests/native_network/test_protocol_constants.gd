@@ -6,7 +6,7 @@ func _initialize() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
-	_expect(ClassDB.class_get_integer_constant("OVLegacyProtocol", "VERSION") == 1, "protocol version changed")
+	_expect(ClassDB.class_get_integer_constant("OVLegacyProtocol", "VERSION") == 3, "protocol version changed")
 	_expect(ClassDB.class_get_integer_constant("OVLegacyProtocol", "MOTION_REVISION") == 1, "motion revision changed")
 	_expect(ClassDB.class_get_integer_constant("OVLegacyProtocol", "MAX_PACKET_BYTES") == 16384, "packet limit changed")
 	_expect(ClassDB.class_get_integer_constant("OVLegacyProtocol", "OVERLAY_PACKET_RESERVE_BYTES") == 512, "overlay reserve changed")
