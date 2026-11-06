@@ -125,6 +125,27 @@ struct RunTarget {
 RunTarget original_run_target(double move_x, double move_y, double yaw,
                               const MovementParameters &parameters = {});
 
+/// One development free-flight (noclip) step. Not an original 2015 behaviour:
+/// ovU records it as a development-only deviation, and only debug builds whose
+/// authority enables it may run it.
+struct NoclipStep {
+    bool ok{};       ///< False for non-finite input, a fly value outside {-1, 0, 1} or a
+                     ///< negative or non-finite speed or duration; nothing else is set.
+    Vec3 position{}; ///< Position after `seconds` of flight, metres.
+    Vec3 velocity{}; ///< Flight velocity, m/s.
+};
+
+/// Advances `position` by free flight that ignores collision and gravity.
+///
+/// `move_x`/`move_y` and `yaw` have the original_run_target() meaning; the
+/// planar direction is the clamped (move_x, move_y) normalized, so any nonzero
+/// move flies at `fly_speed` and a move with squared length at or below 1e-6
+/// stays still. `fly` is -1 (down), 0 or 1 (up) and moves vertically at
+/// `fly_speed`. Client prediction, replay and the authority call this one
+/// function so a flying player is never corrected.
+NoclipStep noclip_step(Vec3 position, double move_x, double move_y, double yaw,
+                       int fly, double fly_speed, double seconds);
+
 struct PreparedMotion {
     Vec3 velocity{};
     bool launched{};

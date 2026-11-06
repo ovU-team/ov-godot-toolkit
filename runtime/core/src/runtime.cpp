@@ -113,6 +113,31 @@ RunTarget original_run_target_recorded(double move_x, double move_y, double yaw,
     return target;
 }
 
+NoclipStep noclip_step(Vec3 position, double move_x, double move_y, double yaw,
+                       int fly, double fly_speed, double seconds) {
+    NoclipStep step;
+    if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
+            !std::isfinite(move_x) || !std::isfinite(move_y) || !std::isfinite(yaw) ||
+            fly < -1 || fly > 1 || !std::isfinite(fly_speed) || fly_speed < 0.0 ||
+            !std::isfinite(seconds) || seconds < 0.0) return step;
+    const double x = std::clamp(move_x, -1.0, 1.0);
+    const double y = std::clamp(move_y, -1.0, 1.0);
+    const double planar_squared = x * x + y * y;
+    if (planar_squared > 1e-6) {
+        const double magnitude = std::sqrt(planar_squared);
+        const double local_x = x * fly_speed / magnitude;
+        const double local_z = -y * fly_speed / magnitude;
+        const double c = std::cos(yaw);
+        const double s = std::sin(yaw);
+        step.velocity.x = local_x * c + local_z * s;
+        step.velocity.z = local_z * c - local_x * s;
+    }
+    step.velocity.y = fly * fly_speed;
+    step.position = position + step.velocity * seconds;
+    step.ok = true;
+    return step;
+}
+
 PreparedMotion prepare_motion(const MovementState &state, Vec3 intent,
                               bool jump, double seconds, bool rooted,
                               bool static_grounded,

@@ -3,6 +3,7 @@
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/vector2.hpp>
+#include <godot_cpp/variant/vector3.hpp>
 #include <native_core/motion_diagnostics.hpp>
 
 namespace godot {
@@ -19,6 +20,12 @@ public:
      * Returns {"velocity": Vector3 world planar target, "speed": float,
      * "axis": "forward" | "backward" | "side" | "none"}. */
     static Dictionary run_target(Vector2 move, double yaw = 0.0);
+    /** Development free flight; see native_core::noclip_step(). `fly` is -1, 0
+     * or 1. Returns {"ok": true, "position": Vector3, "velocity": Vector3}, or
+     * {"ok": false, "error": "noclip_input_invalid"}. Client prediction, replay
+     * and the authority must all use this method so flight is never corrected. */
+    static Dictionary noclip_step(Vector3 position, Vector2 move, double yaw, int64_t fly,
+                                  double fly_speed, double seconds);
     /** Advances every actor in `states` by one movement tick.
      *
      * A command with "interval_start" sets the actor's target velocity either

@@ -62,6 +62,19 @@ bool raw_move(const Dictionary &command, bool &has_move, Vector2 &move, double &
 void OVWorldMovementStep::_bind_methods() {
     ClassDB::bind_static_method("OVWorldMovementStep", D_METHOD("advance", "states", "commands", "queries", "seconds", "prepared", "event_limit", "record_diagnostics"), &OVWorldMovementStep::advance, DEFVAL(-1), DEFVAL(false));
     ClassDB::bind_static_method("OVWorldMovementStep", D_METHOD("run_target", "move", "yaw"), &OVWorldMovementStep::run_target, DEFVAL(0.0));
+    ClassDB::bind_static_method("OVWorldMovementStep", D_METHOD("noclip_step", "position", "move", "yaw", "fly", "fly_speed", "seconds"), &OVWorldMovementStep::noclip_step);
+}
+Dictionary OVWorldMovementStep::noclip_step(Vector3 position, Vector2 move, double yaw, int64_t fly,
+                                           double fly_speed, double seconds) {
+    if (fly < -1 || fly > 1) return motion_error("noclip_input_invalid");
+    const native_core::NoclipStep step = native_core::noclip_step(
+        {position.x, position.y, position.z}, move.x, move.y, yaw, static_cast<int>(fly), fly_speed, seconds);
+    if (!step.ok) return motion_error("noclip_input_invalid");
+    Dictionary result;
+    result["ok"] = true;
+    result["position"] = Vector3(step.position.x, step.position.y, step.position.z);
+    result["velocity"] = Vector3(step.velocity.x, step.velocity.y, step.velocity.z);
+    return result;
 }
 Dictionary OVWorldMovementStep::run_target(Vector2 move, double yaw) {
     const native_core::RunTarget target = native_core::original_run_target(move.x, move.y, yaw);

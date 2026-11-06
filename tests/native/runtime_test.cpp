@@ -99,5 +99,22 @@ int main() {
     assert(rejected[0].state.vertical_velocity == unchanged.vertical_velocity);
     assert(rejected[0].state.grounded == unchanged.grounded);
 
+    // Protects: development noclip flies at its speed along the yawed move,
+    // climbs or sinks with the fly axis, and refuses invalid input untouched.
+    // Truth: hand-derived; Godot rotation.y = +90 degrees turns local forward
+    // (-Z) into world -X, so forward-right (1, 1) at 10 m/s for 0.5 s moves
+    // 5/sqrt(2) m along -X and -Z; fly 1 adds 5 m of height.
+    const auto flight = noclip_step({1.0, 2.0, 3.0}, 1.0, 1.0, std::acos(-1.0) / 2.0, 1, 10.0, 0.5);
+    assert(flight.ok);
+    assert(near(flight.velocity.x, -10.0 / std::sqrt(2.0)) && near(flight.velocity.y, 10.0) && near(flight.velocity.z, -10.0 / std::sqrt(2.0)));
+    assert(near(flight.position.x, 1.0 - 5.0 / std::sqrt(2.0)) && near(flight.position.y, 7.0) && near(flight.position.z, 3.0 - 5.0 / std::sqrt(2.0)));
+    const auto half_stick = noclip_step({}, 0.0, 0.5, 0.0, -1, 4.0, 1.0);
+    assert(half_stick.ok && near(half_stick.position.z, -4.0) && near(half_stick.position.y, -4.0));
+    const auto hover = noclip_step({1.0, 1.0, 1.0}, 0.0005, 0.0, 0.0, 0, 4.0, 1.0);
+    assert(hover.ok && hover.position == (Vec3{1.0, 1.0, 1.0}));
+    assert(!noclip_step({}, 0.0, 1.0, 0.0, 2, 4.0, 1.0).ok);
+    assert(!noclip_step({}, NAN, 1.0, 0.0, 0, 4.0, 1.0).ok);
+    assert(!noclip_step({}, 0.0, 1.0, 0.0, 0, -1.0, 1.0).ok);
+
     std::cout << "native runtime checks passed\n";
 }
