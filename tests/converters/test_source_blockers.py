@@ -1,4 +1,4 @@
-"""Original box equations compared with converted resources, including reflections."""
+"""Converted blocker boxes against the original object box and the shared static transform."""
 import itertools
 import json
 import math
@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from converters.packages.source_blockers import convert_blocker, emit_blockers
-from converters.terrain.sli007_terrain_materials import parse_world_records
+from converters.terrain.sli007_terrain_materials import _canonical_transform, parse_world_records
 
 
 def record(dim='0.5 0.5 1', pos='2 3 4', rot='0 0 1 90', scale='2 3 4', cls='ClientEditPlayerBlocker'):
@@ -19,14 +19,26 @@ def record(dim='0.5 0.5 1', pos='2 3 4', rot='0 0 1 90', scale='2 3 4', cls='Cli
 
 
 def original_vertices(row):
-    # Independent Rodrigues evaluation in Torque space, then basis adaptation.
-    source = row['source_transform'];d=row['source_dimensions'];a=source['rotation_axis_angle_degrees'];n=math.sqrt(sum(v*v for v in a[:3]));axis=[v/n for v in a[:3]] if n else [1,0,0]
-    angle=-math.radians(a[3]);c=math.cos(angle);s=math.sin(angle);out=[]
-    for x,y,z in itertools.product((-d[0],d[0]),(-d[1],d[1]),(0,d[2])):
-        v=[x*source['scale'][0],y*source['scale'][1],z*source['scale'][2]]
-        dot=sum(v[i]*axis[i] for i in range(3));cross=[axis[1]*v[2]-axis[2]*v[1],axis[2]*v[0]-axis[0]*v[2],axis[0]*v[1]-axis[1]*v[0]]
-        p=[v[i]*c+cross[i]*s+axis[i]*dot*(1-c)+source['position'][i] for i in range(3)]
-        out.append([p[0],p[2],-p[1]])
+    """Box corners placed with the shared static-object transform.
+
+    The original object box is (-dx,-dy,0)..(dx,dy,dz) (VehicleBlocker::onAdd
+    0x5104d0). Placement goes through the same _canonical_transform the
+    converted statics use (its Torque matrix convention is cited there), so a
+    blocker cannot drift from the statics it sits beside.
+    """
+    source = row['source_transform']; d = row['source_dimensions']
+    props = {'position': source['position'], 'rotation': source['rotation_axis_angle_degrees'],
+             'scale': source['scale']}
+    transform, _, diagnostics = _canonical_transform(props)
+    assert not diagnostics, diagnostics
+    ax, ay, az, angle = transform['rotation']; c = math.cos(angle); s = math.sin(angle)
+    out = []
+    for x, y, z in itertools.product((-d[0], d[0]), (-d[1], d[1]), (0, d[2])):
+        v = [a * b for a, b in zip((x, z, -y), transform['scale'])]
+        dot = ax * v[0] + ay * v[1] + az * v[2]
+        cross = [ay * v[2] - az * v[1], az * v[0] - ax * v[2], ax * v[1] - ay * v[0]]
+        axis = (ax, ay, az)
+        out.append([v[i] * c + cross[i] * s + axis[i] * dot * (1 - c) + transform['position'][i] for i in range(3)])
     return out
 
 

@@ -1127,7 +1127,10 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
         elif r["class"] in BLOCKER_CLASSES:
             blocker=blocker_rows.get(r["object_id"])
             r["disposition"]="converted_candidate" if blocker else "blocked"
-            r["collision_profile"]="source" if blocker else "blocked"
+            # "source" means a DTS collision mesh to the static collision loaders
+            # (OVStaticShapeCollision, OVSceneCollisionBinder); blockers are boxes
+            # loaded from blocker_collider instead, so they get their own profile.
+            r["collision_profile"]="blocker" if blocker else "blocked"
             if blocker:
                 r["blocker_collider"]={"records_file":"blockers/blockers.json","scene":"blockers/blockers.tscn","object_id":r["object_id"],"query_actor":blocker["query_actor"],"source_type_mask":blocker["source_type_mask"],"activation":blocker["activation"]}
             else:
