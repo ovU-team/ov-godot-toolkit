@@ -210,7 +210,8 @@ func world_trace(policy: Object, start: Vector3, velocity: Vector3, yaw: float, 
 	return {"end": states["a"].call("get_position"), "rejected": rejected, "first_error": first_error}
 
 ## Closed prism over x in [-half_width, half_width] with a convex (z, y)
-## cross-section given counter-clockwise seen from +x.
+## cross-section. Every triangle's front (Plane(a, b, c), clockwise) faces out
+## of the solid, as in converted DTS collision meshes.
 static func prism(section: Array, half_width: float) -> PackedVector3Array:
 	var faces: PackedVector3Array = PackedVector3Array()
 	var at: Callable = func(point: Vector2, x: float) -> Vector3: return Vector3(x, point.y, point.x)
@@ -222,4 +223,13 @@ static func prism(section: Array, half_width: float) -> PackedVector3Array:
 		var b: Vector2 = section[(index + 1) % section.size()]
 		faces.append_array([at.call(a, half_width), at.call(a, -half_width), at.call(b, -half_width)])
 		faces.append_array([at.call(a, half_width), at.call(b, -half_width), at.call(b, half_width)])
+	var centre: Vector3 = Vector3.ZERO
+	for point: Vector3 in faces:
+		centre += point
+	centre /= faces.size()
+	for index: int in range(0, faces.size(), 3):
+		if Plane(faces[index], faces[index + 1], faces[index + 2]).distance_to(centre) > 0.0:
+			var swap: Vector3 = faces[index + 1]
+			faces[index + 1] = faces[index + 2]
+			faces[index + 2] = swap
 	return faces

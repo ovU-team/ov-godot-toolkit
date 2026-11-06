@@ -72,6 +72,59 @@ bool better_contact(const Vector3 &normal, const String &object, bool found, con
     if (normal.y < best.y) return false;
     return object < best_object;
 }
+
+struct Vec3d {
+    double x = 0.0, y = 0.0, z = 0.0;
+    Vec3d() = default;
+    Vec3d(double p_x, double p_y, double p_z) : x(p_x), y(p_y), z(p_z) {}
+    explicit Vec3d(const Vector3 &v) : x(v.x), y(v.y), z(v.z) {}
+    Vec3d operator-(const Vec3d &o) const { return {x - o.x, y - o.y, z - o.z}; }
+    double dot(const Vec3d &o) const { return x * o.x + y * o.y + z * o.z; }
+    Vec3d cross(const Vec3d &o) const { return {y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x}; }
+    double length() const { return std::sqrt(dot(*this)); }
+};
+
+/** First time t in [0, 1] at which an axis-aligned box (half extents `half`,
+ * centre at the origin at t = 0) moving by `path` overlaps triangle a, b, c by
+ * more than `skin` on every separating axis; 0 when it already does, and a
+ * negative value when it never does. Separating-axis test over the box axes,
+ * the triangle normal and the nine edge cross products. */
+double first_overlap_time(const Vec3d &a, const Vec3d &b, const Vec3d &c, const Vec3d &half, const Vec3d &path, double skin) {
+    const Vec3d edges[3] = {b - a, c - b, a - c};
+    Vec3d axes[13];
+    int count = 0;
+    axes[count++] = {1.0, 0.0, 0.0};
+    axes[count++] = {0.0, 1.0, 0.0};
+    axes[count++] = {0.0, 0.0, 1.0};
+    axes[count++] = edges[0].cross(edges[1]);
+    for (const Vec3d &edge : edges) {
+        axes[count++] = Vec3d(1.0, 0.0, 0.0).cross(edge);
+        axes[count++] = Vec3d(0.0, 1.0, 0.0).cross(edge);
+        axes[count++] = Vec3d(0.0, 0.0, 1.0).cross(edge);
+    }
+    double enter = -INFINITY, leave = INFINITY;
+    for (int i = 0; i < count; ++i) {
+        const Vec3d &axis = axes[i];
+        const double length = axis.length();
+        if (length < 1e-12) continue;
+        const double pa = a.dot(axis), pb = b.dot(axis), pc = c.dot(axis);
+        const double margin = skin * length;
+        const double reach = half.x * std::abs(axis.x) + half.y * std::abs(axis.y) + half.z * std::abs(axis.z) - margin;
+        const double low = std::min({pa, pb, pc}) - reach, high = std::max({pa, pb, pc}) + reach;
+        const double speed = path.dot(axis);
+        if (std::abs(speed) < 1e-12 * length) {
+            if (low >= 0.0 || high <= 0.0) return -1.0;
+            continue;
+        }
+        double t0 = low / speed, t1 = high / speed;
+        if (t0 > t1) std::swap(t0, t1);
+        enter = std::max(enter, t0);
+        leave = std::min(leave, t1);
+        if (enter >= leave) return -1.0;
+    }
+    if (leave <= 0.0 || enter > 1.0) return -1.0;
+    return std::max(enter, 0.0);
+}
 } // namespace
 
 Dictionary OVStaticHullQueries::constants() {
@@ -97,7 +150,11 @@ bool OVStaticHullQueries::configure(const RID &p_space, const Dictionary &p_body
     if (box_shape.is_null()) box_shape.instantiate();
     if (contact_query.is_null()) contact_query.instantiate();
     if (contact_shape.is_null()) contact_shape.instantiate();
-    if (ray_query.is_null() || body_query.is_null() || box_shape.is_null() || contact_query.is_null() || contact_shape.is_null()) return false;
+    if (reach_query.is_null()) reach_query.instantiate();
+    if (reach_shape.is_null()) reach_shape.instantiate();
+    mesh_triangles.clear();
+    if (ray_query.is_null() || body_query.is_null() || box_shape.is_null() || contact_query.is_null() || contact_shape.is_null() ||
+            reach_query.is_null() || reach_shape.is_null()) return false;
     ray_query->set_collision_mask(collision_mask);
     ray_query->set_collide_with_bodies(true);
     ray_query->set_collide_with_areas(false);
@@ -115,6 +172,11 @@ bool OVStaticHullQueries::configure(const RID &p_space, const Dictionary &p_body
     contact_query->set_collide_with_bodies(true);
     contact_query->set_collide_with_areas(false);
     contact_query->set_margin(0.0f);
+    reach_query->set_shape(Ref<Resource>(reach_shape));
+    reach_query->set_collision_mask(collision_mask);
+    reach_query->set_collide_with_bodies(true);
+    reach_query->set_collide_with_areas(false);
+    reach_query->set_margin(0.0f);
     return space.is_valid();
 }
 
@@ -167,12 +229,9 @@ String OVStaticHullQueries::sweep(const Vector3 &from_feet, const Vector3 &to_fe
     return sweep_to_contact(from_feet, to_feet, contact_feet);
 }
 
-String OVStaticHullQueries::sweep_to_contact(const Vector3 &from_feet, const Vector3 &to_feet, Vector3 &contact_feet) {
-    contact_feet = from_feet;
-    PhysicsDirectSpaceState3D *state = direct_state();
-    if (state == nullptr || body_query.is_null()) return "";
-    const Vector3 path = to_feet - from_feet;
-    if (path.length_squared() < 1e-12) return penetration(to_feet);
+String OVStaticHullQueries::hull_sweep(PhysicsDirectSpaceState3D *state, const Vector3 &from_feet, const Vector3 &path, double &contact_t) {
+    contact_t = 0.0;
+    const Vector3 to_feet = from_feet + path;
     if (!penetration(from_feet).is_empty()) {
         const String endpoint = penetration(to_feet);
         if (!endpoint.is_empty()) return endpoint;
@@ -183,11 +242,112 @@ String OVStaticHullQueries::sweep_to_contact(const Vector3 &from_feet, const Vec
     body_query->set_motion(Vector3());
     if (fractions.size() == 2 && fractions[1] >= 1.0f) return "";
     const double contact = fractions.size() == 2 ? fractions[1] : 1.0;
-    contact_feet = from_feet + path * (fractions.size() == 2 ? double(fractions[0]) : 0.0);
+    contact_t = fractions.size() == 2 ? double(fractions[0]) : 0.0;
     const double probe_t = std::min(1.0, contact + CONTACT_PROBE_DISTANCE / path.length());
     String blocker = penetration(from_feet + path * probe_t);
     if (blocker.is_empty()) blocker = penetration(to_feet);
     return blocker.is_empty() ? String("interior_hull") : blocker;
+}
+
+const OVStaticHullQueries::MeshTriangles &OVStaticHullQueries::world_triangles(PhysicsServer3D *server, const RID &body, int32_t index) {
+    auto &shapes = mesh_triangles[body.get_id()];
+    auto found = shapes.find(index);
+    if (found != shapes.end()) return found->second;
+    MeshTriangles &mesh = shapes[index];
+    mesh.object = object_id(body);
+    const RID shape = server->body_get_shape(body, index);
+    const Variant data = server->shape_get_data(shape);
+    const PackedVector3Array faces = data.get_type() == Variant::DICTIONARY ? PackedVector3Array(Dictionary(data).get("faces", PackedVector3Array())) : PackedVector3Array();
+    const Transform3D xform = Transform3D(server->body_get_state(body, PhysicsServer3D::BODY_STATE_TRANSFORM)) * server->body_get_shape_transform(body, index);
+    const Vector3 *points = faces.ptr();
+    mesh.triangles.reserve(faces.size() / 3);
+    for (int64_t f = 0; f + 2 < faces.size(); f += 3) {
+        MeshTriangle triangle;
+        triangle.a = xform.xform(points[f]);
+        triangle.b = xform.xform(points[f + 1]);
+        triangle.c = xform.xform(points[f + 2]);
+        if ((triangle.b - triangle.a).cross(triangle.c - triangle.a).length_squared() < 1e-18) continue;
+        triangle.normal = Plane(triangle.a, triangle.b, triangle.c).normal;
+        triangle.min = triangle.a.min(triangle.b).min(triangle.c);
+        triangle.max = triangle.a.max(triangle.b).max(triangle.c);
+        mesh.triangles.push_back(triangle);
+    }
+    return mesh;
+}
+
+String OVStaticHullQueries::sweep_to_contact(const Vector3 &from_feet, const Vector3 &to_feet, Vector3 &contact_feet) {
+    contact_feet = from_feet;
+    PhysicsDirectSpaceState3D *state = direct_state();
+    PhysicsServer3D *server = PhysicsServer3D::get_singleton();
+    if (state == nullptr || server == nullptr || body_query.is_null() || reach_query.is_null()) return "";
+    const Vector3 path = to_feet - from_feet;
+    if (path.length_squared() < 1e-12) {
+        // Mesh polygons are culled against the motion (0x40fa50); a body
+        // that does not move meets none, so only a hull can hold it.
+        body_query->set_transform(body_origin(to_feet));
+        const TypedArray<Dictionary> overlaps = state->intersect_shape(body_query, 32);
+        for (int64_t i = 0; i < overlaps.size(); ++i) {
+            const Dictionary hit = overlaps[i];
+            const RID body = hit.get("rid", RID());
+            if (server->shape_get_type(server->body_get_shape(body, int32_t(hit.get("shape", 0)))) != PhysicsServer3D::SHAPE_CONCAVE_POLYGON)
+                return object_id(body);
+        }
+        return "";
+    }
+    // Everything the swept body box can reach: an empty result clears the path
+    // without a swept query.
+    const Vector3 start = body_origin(from_feet).origin;
+    const Vector3 half(BODY_RADIUS, (BODY_TOP - BODY_BOTTOM) * 0.5, BODY_RADIUS);
+    const Vector3 reach_margin(0.01, 0.01, 0.01);
+    const Vector3 low = start.min(start + path) - half - reach_margin;
+    const Vector3 high = start.max(start + path) + half + reach_margin;
+    reach_shape->set_size(high - low);
+    reach_query->set_transform(Transform3D(Basis(), (low + high) * 0.5));
+    int32_t limit = 64;
+    TypedArray<Dictionary> hits = state->intersect_shape(reach_query, limit);
+    if (hits.size() >= limit) hits = state->intersect_shape(reach_query, limit = 1024);
+    if (hits.is_empty()) return "";
+    TypedArray<RID> meshes;
+    std::vector<std::pair<RID, int32_t>> mesh_shapes;
+    bool hulls = false;
+    for (int64_t i = 0; i < hits.size(); ++i) {
+        const Dictionary hit = hits[i];
+        const RID body = hit.get("rid", RID());
+        const int32_t index = int32_t(hit.get("shape", 0));
+        if (server->shape_get_type(server->body_get_shape(body, index)) != PhysicsServer3D::SHAPE_CONCAVE_POLYGON) { hulls = true; continue; }
+        mesh_shapes.emplace_back(body, index);
+        if (!meshes.has(body)) meshes.push_back(body);
+    }
+    double best = INFINITY;
+    String blocker;
+    if (hulls) {
+        double hull_t = 0.0;
+        if (!meshes.is_empty()) body_query->set_exclude(meshes);
+        const String hull = hull_sweep(state, from_feet, path, hull_t);
+        if (!meshes.is_empty()) body_query->set_exclude(TypedArray<RID>());
+        if (!hull.is_empty()) { best = hull_t; blocker = hull; contact_feet = from_feet + path * hull_t; }
+    }
+    // Mesh triangles, one-sided against the motion (ExtrudedPolyList::end 0x40fa50).
+    const Vec3d origin(start), extents(half), motion(path);
+    double mesh_t = INFINITY;
+    String mesh_blocker;
+    for (const auto &entry : mesh_shapes) {
+        const MeshTriangles &mesh = world_triangles(server, entry.first, entry.second);
+        for (const MeshTriangle &triangle : mesh.triangles) {
+            if (triangle.max.x < low.x || triangle.max.y < low.y || triangle.max.z < low.z ||
+                    triangle.min.x > high.x || triangle.min.y > high.y || triangle.min.z > high.z) continue;
+            if (triangle.normal.dot(path) > 0.0f) continue;
+            const double t = first_overlap_time(Vec3d(triangle.a) - origin, Vec3d(triangle.b) - origin, Vec3d(triangle.c) - origin,
+                                                extents, motion, CONTACT_SKIN);
+            if (t < 0.0) continue;
+            if (t < mesh_t || (t == mesh_t && mesh.object < mesh_blocker)) { mesh_t = t; mesh_blocker = mesh.object; }
+        }
+    }
+    if (!mesh_blocker.is_empty()) {
+        const double safe_t = std::max(0.0, mesh_t - CONTACT_SKIN / path.length());
+        if (blocker.is_empty() || safe_t < best) { blocker = mesh_blocker; contact_feet = from_feet + path * safe_t; }
+    }
+    return blocker;
 }
 
 Dictionary OVStaticHullQueries::contact(const Vector3 &feet) {

@@ -15,11 +15,13 @@
 
 #include <cstdint>
 #include <unordered_map>
+#include <vector>
 
 namespace godot {
 class OVSourceTerrainSamples;
 class Object;
 class PhysicsDirectSpaceState3D;
+class PhysicsServer3D;
 
 /** Queries a borrowed interior-only physics space and resolves hit RIDs through
  * the immutable map supplied by the world loader. The loader must keep both
@@ -34,10 +36,28 @@ class OVStaticHullQueries : public RefCounted {
     Ref<BoxShape3D> box_shape;
     Ref<PhysicsShapeQueryParameters3D> contact_query;
     Ref<BoxShape3D> contact_shape;
+    Ref<PhysicsShapeQueryParameters3D> reach_query;
+    Ref<BoxShape3D> reach_shape;
     std::unordered_map<uint64_t, PackedVector3Array> concave_faces;  // shape RID id -> local faces
+    /** One concave mesh triangle in world space: its front normal
+     * (Plane(a, b, c), the face the converter keeps as the source front) and
+     * its bounds. */
+    struct MeshTriangle {
+        Vector3 a, b, c, normal, min, max;
+    };
+    struct MeshTriangles {
+        std::vector<MeshTriangle> triangles;
+        String object;
+    };
+    /** Body RID id -> shape index -> world-space triangles. Static bodies do
+     * not move while this object queries them, so entries live until
+     * configure(). */
+    std::unordered_map<uint64_t, std::unordered_map<int32_t, MeshTriangles>> mesh_triangles;
     PhysicsDirectSpaceState3D *direct_state() const;
     String object_id(const RID &body) const;
     static Transform3D body_origin(const Vector3 &feet);
+    const MeshTriangles &world_triangles(PhysicsServer3D *server, const RID &body, int32_t index);
+    String hull_sweep(PhysicsDirectSpaceState3D *state, const Vector3 &from_feet, const Vector3 &path, double &contact_t);
 protected:
     static void _bind_methods();
 public:
@@ -47,10 +67,28 @@ public:
     /** Player::findContact (0x492540) extends the player box down by 0.03 m
      * (0x7e8b78) before collecting the polygons it touches. */
     static constexpr double CONTACT_DISTANCE = 0.03;
+    /** Depth a mesh triangle must overlap the swept box by before it blocks,
+     * and the distance a blocked sweep's contact backs off from it, so a body
+     * resting against a face can still move along or away from it. */
+    static constexpr double CONTACT_SKIN = 0.0001;
     static Dictionary constants();
     bool configure(const RID &p_space, const Dictionary &p_body_objects, int64_t p_collision_mask = 0xffffffffU);
     Dictionary top_below(double x, double z, double y_max);
     String penetration(const Vector3 &feet);
+    /** Object id of the first static surface the body box meets moving
+     * straight from from_feet to to_feet, or "" when the path is clear.
+     *
+     * Concave meshes (DTS collision meshes) block one-sidedly relative to the
+     * motion, as ExtrudedPolyList::end (0x40fa50) does for Player::updatePos
+     * (0x496150): a triangle whose front normal has a positive dot product
+     * with the motion (compared against 0.0 at 0x7531a0) is skipped, so a body
+     * that starts inside or overlapping a mesh can leave through the faces it
+     * is behind. Any other triangle blocks at the first time the swept box
+     * overlaps it by more than CONTACT_SKIN, at once when it already does.
+     * Convex hulls (interiors, blockers) keep the engine's two-sided swept
+     * test: a body that starts overlapping one can leave only by a move whose
+     * end position is clear of it.
+     * A zero-length sweep reports only a hull the body overlaps. */
     String sweep(const Vector3 &from_feet, const Vector3 &to_feet);
     /** sweep() that also reports the feet position where the body box first
      * touches the blocker (from_feet when it starts blocked). */
