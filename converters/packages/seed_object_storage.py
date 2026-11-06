@@ -119,7 +119,8 @@ def plan_package(storage: Path, package_id: str, source: Path) -> tuple[str, boo
 
 def seed(storage: Path, *, client_version: str, toolkit_version: str, toolkit_revision: str,
          world_id: str, title: str, entry_scene: str, packages: list[tuple[str, Path]],
-         uid_registry: dict[str, str] | None = None, update_meta: bool = False) -> list[str]:
+         uid_registry: dict[str, str] | None = None, update_meta: bool = False,
+         content_addressed: bool = False) -> list[str]:
     """Seed ``storage`` and return the relative keys that were written (empty when nothing changed)."""
     _check_id("world", world_id)
     if not packages:
@@ -144,6 +145,9 @@ def seed(storage: Path, *, client_version: str, toolkit_version: str, toolkit_re
                         "pass --update-meta only if every stored package was rebuilt for the new pair")
 
     plans = [(package_id, source, *plan_package(storage, package_id, source)) for package_id, source in packages]
+
+    if content_addressed and any(package_id != digest for package_id, _, digest, _ in plans):
+        raise SeedError("converter package changed after manifest verification")
 
     descriptor: dict[str, Any] = {"title": title, "entry_scene": entry_scene, "packages": ids}
     if uid_registry is not None:
@@ -172,7 +176,7 @@ def seed(storage: Path, *, client_version: str, toolkit_version: str, toolkit_re
     return written
 
 
-def from_converter_output(directory: Path, world: str) -> dict[str, Any]:
+def from_converter_output(directory: Path, world: str, *, content_addressed: bool = False) -> dict[str, Any]:
     """Defaults for one SLI-009 world directory; the package hash must agree with the manifest."""
     manifest_path = directory / "catalog-manifest.json"
     pck = directory / "base.pck"
@@ -189,7 +193,7 @@ def from_converter_output(directory: Path, world: str) -> dict[str, Any]:
         "world_id": world_id,
         "title": world.replace("_", " "),
         "entry_scene": f"res://generated/sli008/{world}/{world}.tscn",
-        "packages": [(f"{world_id}-base", pck)],
+        "packages": [(recorded if content_addressed else f"{world_id}-base", pck)],
     }
     provenance = manifest.get("import_provenance", {})
     registry_sha = provenance.get("uid_registry_sha256")
@@ -206,6 +210,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--toolkit-revision", required=True)
     parser.add_argument("--update-meta", action="store_true", help="replace an existing, different catalog-meta.json")
     parser.add_argument("--converter-output", type=Path, help="SLI-009 world directory (base.pck, catalog-manifest.json)")
+    parser.add_argument("--content-addressed", action="store_true",
+                        help="use the verified package SHA-256 as its immutable id (converter output only)")
     parser.add_argument("--world", help="source world name for --converter-output, for example Hub2012")
     parser.add_argument("--world-id", help="catalog world id (default: lowercase --world)")
     parser.add_argument("--title")
@@ -214,10 +220,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="package in mount order; replaces the converter-output package")
     args = parser.parse_args(argv)
     try:
+        if args.content_addressed and (not args.converter_output or args.package):
+            raise SeedError("--content-addressed requires --converter-output and cannot be combined with --package")
         if args.converter_output:
             if not args.world:
                 raise SeedError("--converter-output needs --world")
-            defaults = from_converter_output(args.converter_output, args.world)
+            defaults = from_converter_output(args.converter_output, args.world, content_addressed=args.content_addressed)
         else:
             defaults = {"packages": []}
         packages = defaults["packages"]
@@ -236,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
         written = seed(args.storage, client_version=args.client_version, toolkit_version=args.toolkit_version,
                        toolkit_revision=args.toolkit_revision, world_id=world_id, title=title,
                        entry_scene=entry_scene, packages=packages, uid_registry=defaults.get("uid_registry"),
-                       update_meta=args.update_meta)
+                       update_meta=args.update_meta, content_addressed=args.content_addressed)
     except SeedError as error:
         print(f"seed refused: {error}", file=sys.stderr)
         return 1

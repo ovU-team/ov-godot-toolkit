@@ -73,6 +73,34 @@ class SeedObjectStorageTest(unittest.TestCase):
         self.assertEqual(run(self.storage, other), 1)
         self.assertEqual(snapshot(self.storage), before)
 
+    def test_content_addressed_generations_and_idempotence(self):
+        first = hashlib.sha256(b"PCK-fixture-bytes").hexdigest()
+        self.assertEqual(run(self.storage, self.out, "--content-addressed"), 0)
+        before = snapshot(self.storage)
+        self.assertEqual(run(self.storage, self.out, "--content-addressed"), 0)
+        self.assertEqual(snapshot(self.storage), before)
+        (self.root / "other").mkdir()
+        other = make_output(self.root / "other", b"second generation")
+        second = hashlib.sha256(b"second generation").hexdigest()
+        self.assertEqual(run(self.storage, other, "--content-addressed"), 0)
+        self.assertEqual((self.storage / f"packages/{first}.pck").read_bytes(), b"PCK-fixture-bytes")
+        self.assertEqual((self.storage / f"packages/{second}.pck").read_bytes(), b"second generation")
+        self.assertEqual((self.storage / f"packages/{first}.pck.sha256").read_text(), first + "\n")
+        self.assertEqual((self.storage / f"packages/{second}.pck.sha256").read_text(), second + "\n")
+        self.assertEqual(json.loads((self.storage / "worlds/hub2012.json").read_text())["packages"], [second])
+        before = snapshot(self.storage)
+        self.assertEqual(run(self.storage, other, "--content-addressed"), 0)
+        self.assertEqual(snapshot(self.storage), before)
+
+    def test_content_addressed_rejects_mismatch_and_flag_combinations(self):
+        (self.out / "base.pck").write_bytes(b"edited")
+        self.assertEqual(run(self.storage, self.out, "--content-addressed"), 1)
+        self.assertEqual(run(self.storage, self.out, "--content-addressed", "--package", "x=missing"), 1)
+        self.assertEqual(seed.main(["--storage", str(self.storage), "--client-version", "v",
+                                    "--toolkit-version", "v", "--toolkit-revision", "r",
+                                    "--content-addressed"]), 1)
+        self.assertEqual(list(self.storage.iterdir()), [])
+
     def test_tampered_stored_package_is_reported(self):
         run(self.storage, self.out)
         pck = self.storage / "packages/hub2012-base.pck"
