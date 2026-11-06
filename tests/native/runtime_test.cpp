@@ -114,6 +114,9 @@ int main() {
     assert(hover.ok && hover.position == (Vec3{1.0, 1.0, 1.0}));
     assert(!noclip_step({}, 0.0, 1.0, 0.0, 2, 4.0, 1.0).ok);
     assert(!noclip_step({}, NAN, 1.0, 0.0, 0, 4.0, 1.0).ok);
+    assert(!noclip_step({NAN, 0.0, 0.0}, 0.0, 1.0, 0.0, 0, 4.0, 1.0).ok);
+    assert(!noclip_step({0.0, NAN, 0.0}, 0.0, 1.0, 0.0, 0, 4.0, 1.0).ok);
+    assert(!noclip_step({0.0, 0.0, INFINITY}, 0.0, 1.0, 0.0, 0, 4.0, 1.0).ok);
     assert(!noclip_step({}, 0.0, 1.0, 0.0, 0, -1.0, 1.0).ok);
 
     std::cout << "native runtime checks passed\n";

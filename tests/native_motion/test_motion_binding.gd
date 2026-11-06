@@ -106,6 +106,7 @@ func _run() -> void:
 	_test_world_steps(world)
 	_test_single_mover()
 	body.free()
+	_check_noclip_step()
 	_finish()
 
 func _wire(tick: int, session: String, resolved: int, cursor: Dictionary) -> Dictionary:
@@ -190,6 +191,20 @@ func _test_single_mover() -> void:
 					_check(actual == expected, "single_mover_failure_exact")
 				_check(state.snapshot() == native_state.snapshot(), "single_mover_input_unchanged")
 				_check(peer.snapshot() == native_peer.snapshot(), "single_mover_peer_input_unchanged")
+
+## Protects: the OVWorldMovementStep.noclip_step binding passes its arguments
+## to the shared core step and refuses fly outside -1..1 and non-finite input
+## with noclip_input_invalid.
+## Truth: hand-derived; yaw 0 forward (move y 1) is world -Z, so one 0.5 s step
+## at 4 m/s with fly 1 from (1, 2, 3) ends at (1, 4, 1).
+func _check_noclip_step() -> void:
+	var flight: Dictionary = OVWorldMovementStep.noclip_step(Vector3(1.0, 2.0, 3.0), Vector2(0.0, 1.0), 0.0, 1, 4.0, 0.5)
+	_check(bool(flight.get("ok", false)) and flight["position"].is_equal_approx(Vector3(1.0, 4.0, 1.0)) and flight["velocity"].is_equal_approx(Vector3(0.0, 4.0, -4.0)), "noclip_step_binding_flies: %s" % flight)
+	for fly: int in [-1, 0]:
+		_check(bool(OVWorldMovementStep.noclip_step(Vector3.ZERO, Vector2.ZERO, 0.0, fly, 4.0, 0.5).get("ok", false)), "noclip_step_binding_accepts_fly_%d" % fly)
+	for fly: int in [-2, 2]:
+		_check(OVWorldMovementStep.noclip_step(Vector3.ZERO, Vector2.ZERO, 0.0, fly, 4.0, 0.5).get("error") == "noclip_input_invalid", "noclip_step_binding_refuses_fly_%d" % fly)
+	_check(OVWorldMovementStep.noclip_step(Vector3(NAN, 0.0, 0.0), Vector2.ZERO, 0.0, 0, 4.0, 0.5).get("error") == "noclip_input_invalid", "noclip_step_binding_refuses_nan_position")
 
 func _check(condition: bool, label: String) -> void:
 	checks += 1
