@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from converters.terrain.sli007_terrain_materials import (  # noqa: E402
     artifact_set_hash, convert_world, decode_empty_squares, decode_ter_v5,
-    parse_world_records, read_control_map, _float_height_map_bytes,
+    parse_world_records, read_control_map, resolve_asset_reference, _float_height_map_bytes,
     _source_to_import_col, _source_to_import_row, encode_terrain3d_controls,
 )
 
@@ -72,6 +72,10 @@ class TestSli007TerrainMaterials(unittest.TestCase):
             self.assertEqual(ter["control_map_dimensions"], [256, 256])
 
     def test_two_fresh_runs_for_both_worlds_and_control_readback(self):
+        """Protects: terrain conversion is repeatable for both worlds and exports each
+        terrain texture as the unmodified source file with a mipmapped Godot import.
+        Truth: the recovered mission and terrain files, and the bytes and SHA-256 of
+        each source texture they reference."""
         if self.project_root is None:
             self.skipTest("set SLI007_PROJECT_ROOT to the prepared Godot consumer")
         expected_empty = {"Hub2012.builder.mis": (23, 29), "Volcano_Island.builder.mis": (24, 26)}
@@ -139,13 +143,16 @@ class TestSli007TerrainMaterials(unittest.TestCase):
                     if texture_ref and texture_ref.get("exists"):
                         self.assertTrue(texture_ref["import_mipmaps"])
                         texture = Path(a["world_dir"]) / "terrain" / terrain["object_id"] / texture_ref["resource_path"]
-                        self.assertEqual(texture.suffix, ".webp")
-                        self.assertEqual(texture.read_bytes()[:4], b"RIFF")
-                        self.assertEqual(texture.read_bytes()[8:12], b"WEBP")
+                        source_texture = resolve_asset_reference(texture_ref["source_reference"], self.fixture)
+                        self.assertIsNotNone(source_texture)
+                        self.assertEqual(texture.read_bytes(), source_texture.read_bytes())
+                        self.assertEqual(texture_ref["source_sha256"], hashlib.sha256(source_texture.read_bytes()).hexdigest())
                         self.assertEqual(hashlib.sha256(texture.read_bytes()).hexdigest(), texture_ref["sha256"])
                         sidecar = Path(a["world_dir"]) / "terrain" / terrain["object_id"] / texture_ref["import_sidecar"]
                         self.assertIn("mipmaps/generate=true\n", sidecar.read_text())
-                        self.assertIn("detect_3d/compress_to=0\n", sidecar.read_text())
+                        self.assertIn('importer="texture"\n', sidecar.read_text())
+                        self.assertIn('type="CompressedTexture2D"\n', sidecar.read_text())
+                        self.assertIn(texture.name, sidecar.read_text())
                 self.assertEqual(artifact_set_hash(a["world_dir"]), a["artifact_set_sha256"])
                 self.assertTrue((Path(a["world_dir"]) / "terrain-world.tscn").is_file())
                 # The emitted scene must reference the exported scripts/ runtime,

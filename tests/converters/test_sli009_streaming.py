@@ -162,6 +162,11 @@ func _textured_count(node):
             decode_transport(bytes(corrupt))
 
     def test_compile_both_worlds_emits_stable_typed_chunks_and_pck(self):
+        """Protects: each world compiles to the same typed chunks and base package on
+        repeat, every package entry traces to a source hash, and Godot loads the
+        package on its own without errors.
+        Truth: the package bytes read back by the independent PCK inspector, the
+        source hashes in the provenance record, and Godot's own load output."""
         if not (PROJECT_ROOT / "project.godot").is_file():
             self.skipTest("set SLI009_PROJECT_ROOT to the prepared Godot consumer")
         with tempfile.TemporaryDirectory() as temp:
@@ -191,13 +196,12 @@ func _textured_count(node):
                     self.assertEqual(len(row["params_sha256"]), 64)
                     self.assertTrue(row["products"] and all(len(p["sha256"]) == 64 for p in row["products"]))
                 self.assertEqual(manifest["base_package_sha256"], sha((world_dir / "base.pck").read_bytes()))
-                images = inspect_pck_webp_payloads(world_dir / "base.pck")
-                self.assertGreater(images["ctex_count"], 0)
-                self.assertGreater(images["standalone_webp_count"], 0)
-                self.assertGreater(images["ctex_mip_count"], images["ctex_count"])
-                self.assertTrue(provenance["source_entries"])
-                self.assertTrue(provenance["webp_conversions"])
-                print(f"WEBP_STREAMING_OK world={world} ctex={images['ctex_count']} mips={images['ctex_mip_count']} webp={images['standalone_webp_count']}")
+                images = inspect_pck_webp_payloads(world_dir / "base.pck", require_webp=False)
+                self.assertEqual(images["entry_count"], provenance["final_pck_entry_count"])
+                self.assertGreater(sum(count for codec, count in images["codec_counts"].items() if codec.startswith("ctex:")), 0)
+                self.assertTrue(all(row["source_sha256"] for row in provenance["entries"]))
+                self.assertEqual(len(provenance["final_pck_entry_sha256"]), 64)
+                print(f"TEXTURE_STREAMING_OK world={world} entries={images['entry_count']} codecs={images['codec_counts']}")
                 chunk_fields = {"world_id", "base_hash", "chunk_key", "resource_hashes", "uncompressed_bytes", "payload_sha256", "transport_sha256", "dependencies"}
                 self.assertTrue(all(set(entry) == chunk_fields for entry in manifest["chunks"]))
                 self.assertGreater(result["chunk_count"], 0)

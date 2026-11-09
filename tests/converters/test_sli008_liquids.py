@@ -18,6 +18,10 @@ SOURCE_TEST_READY=bool(os.environ.get("SLI008_FIXTURES")) and PROJECT_ROOT is no
 class TestSli008Liquids(unittest.TestCase):
     @unittest.skipUnless(SOURCE_TEST_READY, "set SLI008_FIXTURES and SLI008_PROJECT_ROOT")
     def test_source_lava_block_emits_provenance_material_and_approximation_diagnostic(self):
+        """Protects: the Volcano Island lava block converts with its source properties,
+        placement and an unmodified copy of its surface texture.
+        Truth: the block's record in the recovered Volcano_Island.builder.mis and the
+        bytes of the surface texture file it names."""
         source=ARCHIVE/"server/data/Volcano_Island.builder.mis"
         from converters.terrain.sli007_terrain_materials import parse_world_records
         record=next(r for r in parse_world_records(source)["records"] if r["class"]=="ClientEditWaterBlock")
@@ -32,11 +36,8 @@ class TestSli008Liquids(unittest.TestCase):
             source_texture=ARCHIVE/"data/live_assets"/record["properties"]["surfaceTexture"].removeprefix("~/data/live_assets/")
             self.assertEqual(result["source_texture"]["sha256"],__import__("hashlib").sha256(source_texture.read_bytes()).hexdigest())
             texture=project/"generated/world"/result["source_texture"]["resource_path"]
-            self.assertEqual(texture.suffix,".webp")
-            self.assertEqual(texture.read_bytes()[:4],b"RIFF")
-            self.assertEqual(texture.read_bytes()[8:12],b"WEBP")
-            self.assertEqual(result["exported_texture_sha256"],__import__("hashlib").sha256(texture.read_bytes()).hexdigest())
-            self.assertIn("detect_3d/compress_to=0\n",texture.with_suffix(".webp.import").read_text())
+            self.assertEqual(texture.read_bytes(),source_texture.read_bytes())
+            self.assertEqual(result["source_texture"]["sha256"],__import__("hashlib").sha256(texture.read_bytes()).hexdigest())
             self.assertEqual(result["source_properties"]["liquidType"],"Lava")
             transform=result["plane"]["transform"]
             self.assertEqual(transform["grid_origin_source_xy"],[-56.0,-24.0])
