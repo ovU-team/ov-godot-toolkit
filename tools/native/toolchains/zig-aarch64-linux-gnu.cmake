@@ -11,3 +11,6 @@ set(CMAKE_AR "${_ov_tc}/zig-ar")
 set(CMAKE_RANLIB "${_ov_tc}/zig-ranlib")
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+# Export only the GDExtension entry point; libc++ and godot-cpp symbols stay private.
+# Quoted so a checkout path with spaces survives.
+set(CMAKE_SHARED_LINKER_FLAGS_INIT "\"-Wl,--version-script=${_ov_tc}/ov_toolkit.version\"")
