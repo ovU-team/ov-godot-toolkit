@@ -38,14 +38,14 @@ def validate_library(platform: str, library: Path) -> None:
     elif platform.startswith(("linux.", "android.")):
         expected = 183 if platform.endswith("arm64") else 62
         if len(header) < 20 or header[:6] != b"\x7fELF\2\1" or struct.unpack_from("<H", header, 16)[0] != 3 or struct.unpack_from("<H", header, 18)[0] != expected:
-            raise ValueError("Linux library must be an ELF shared object of the selected architecture")
+            raise ValueError(("Android" if platform.startswith("android.") else "Linux") + " library must be an ELF shared object of the selected architecture")
     elif platform == "windows.x86_64":
         pe = struct.unpack_from("<I", header, 0x3C)[0] if len(header) >= 0x40 else 0
-        if (header[:2] != b"MZ" or pe < 0x40 or pe + 24 > len(header) or header[pe:pe + 4] != b"PE\0\0"
+        if (header[:2] != b"MZ" or pe < 0x40 or pe + 26 > len(header) or header[pe:pe + 4] != b"PE\0\0"
                 or struct.unpack_from("<H", header, pe + 4)[0] != 0x8664
                 or not struct.unpack_from("<H", header, pe + 22)[0] & 0x2000
                 or struct.unpack_from("<H", header, pe + 24)[0] != 0x20B):
-            raise ValueError("Windows library must be an x86-64 PE32+ DLL")
+            raise ValueError("Windows library must be an x86-64 PE32+ DLL (header missing, truncated or out of range)")
     elif platform == "macos.arm64":
         if len(header) < 16 or header[:4] != b"\xcf\xfa\xed\xfe" or struct.unpack_from("<I", header, 4)[0] != 0x0100000c or struct.unpack_from("<I", header, 12)[0] != 6:
             raise ValueError("macOS library must be an ARM64 Mach-O dylib")

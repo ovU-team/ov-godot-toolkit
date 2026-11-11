@@ -65,6 +65,34 @@ class LibraryHeaderTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.check("windows.x86_64", data)
 
+    def test_windows_truncated_or_out_of_range_headers_raise_value_error(self) -> None:
+        """Protects: short files and bad e_lfanew values give ValueError, never struct.error.
+        Truth: the optional header magic is 2 bytes at e_lfanew + 24; e_lfanew must be >= 0x40, past the DOS header."""
+        good = pe()
+        pe_at = 0x40
+        coff = struct.pack("<HHIIIHH", 0x8664, 1, 0, 0, 0, 240, 0x2022)
+        overlapped = b"MZ" + bytes(0x1E) + b"PE\0\0" + coff + struct.pack("<H", 0x20B) + bytes(2) + struct.pack("<I", 0x20) + bytes(64)
+        cases = {
+            "cut after COFF header": good[:pe_at + 24],
+            "cut inside magic": good[:pe_at + 25],
+            "empty": b"",
+            "shorter than e_lfanew field": b"MZ" + bytes(10),
+            "e_lfanew at end of 256 bytes": good[:0x3C] + struct.pack("<I", 254) + good[0x40:].ljust(256, b"\0")[:216],
+            "e_lfanew beyond header": good[:0x3C] + struct.pack("<I", 0x10000) + good[0x40:],
+            "e_lfanew inside DOS header": overlapped,
+        }
+        for name, data in cases.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                self.check("windows.x86_64", data)
+
+    def test_android_error_names_android(self) -> None:
+        """Protects: an Android failure is not reported as a Linux one.
+        Truth: the packet requires the Android branch message to say Android."""
+        with self.assertRaisesRegex(ValueError, "^Android"):
+            self.check("android.arm64", elf(machine=62))
+        with self.assertRaisesRegex(ValueError, "^Linux"):
+            self.check("linux.arm64", elf(machine=62))
+
     def test_android_accepts_arm64_elf_shared_object(self) -> None:
         """Protects: a valid Android arm64 library is packaged.
         Truth: ELF64 little-endian ET_DYN with e_machine 183 (EM_AARCH64)."""
