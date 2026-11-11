@@ -441,7 +441,8 @@ def package_world(ir: dict[str, Any], output_dir: str | Path, source_path: str |
     root = Path(output_dir)
     root.mkdir(parents=True, exist_ok=True)
     world_name = Path(ir["source"]["name"]).name.removesuffix(".builder.mis")
-    if world_name not in {"Hub2012", "Volcano_Island"}:
+    from converters.worlds.world_poi_data import packageable_world_names  # lazy: that module imports this one
+    if world_name not in packageable_world_names():
         raise ValueError(f"unapproved world package name: {world_name}")
     world_dir = root / world_name
     world_dir.mkdir(parents=True, exist_ok=True)
@@ -487,7 +488,9 @@ def package_world(ir: dict[str, Any], output_dir: str | Path, source_path: str |
                 terrain_assets.append(asset)
             except (OSError, ValueError, UnicodeError, struct.error) as error:
                 record["terrain_import_diagnostic"] = {"status": "blocked", "code": "terrain_decode_failed", "message": str(error), "source_reference": source_ref}
-        avatar_source = root / "generated/sli005/avatar/male-bind-pose.json"
+        # The avatar conversion sits beside the world folders when --output is
+        # <consumer>/generated/sli005, and under <output>/generated/sli005 otherwise.
+        avatar_source = next((c for c in (root / "avatar/male-bind-pose.json", root / "generated/sli005/avatar/male-bind-pose.json") if c.is_file()), root / "avatar/male-bind-pose.json")
         if not avatar_source.is_file():
             raise ValueError("representative AvatarMale DTS conversion output is missing")
         avatar_dir = world_dir / "avatar"

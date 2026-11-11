@@ -1,6 +1,13 @@
 extends SceneTree
 
-const VALID_WORLD_NAMES: Array[String] = ["Hub2012", "Volcano_Island"]
+# World names are validated by the Python converters against the mission list
+# (converters/worlds/world_poi_data.py); this only refuses names that are not plain
+# identifiers so a name can never reach a path.
+const WORLD_NAME_PATTERN := "^[A-Za-z0-9_]+$"
+
+func _valid_world_name(name: String) -> bool:
+	var pattern := RegEx.create_from_string(WORLD_NAME_PATTERN)
+	return pattern.search(name) != null
 const LIQUID_RUNTIME_PATHS: Array[String] = ["scripts/source_liquids/dts_uv_animation.gd", "scripts/source_liquids/water_block.gdshader"]
 const SOURCE_PREFIXES: Array[String] = ["res://generated/sli007/", "res://generated/sli008/", "res://.godot/imported/"]
 const UID_REGISTRY_SCHEMA := "ov.resource-uid-registry/v1"
@@ -10,7 +17,7 @@ func _initialize() -> void:
 
 func _compile() -> void:
 	var args: PackedStringArray = OS.get_cmdline_user_args()
-	if (args.size() != 3 and args.size() != 4) or not VALID_WORLD_NAMES.has(args[0]):
+	if (args.size() != 3 and args.size() != 4) or not _valid_world_name(args[0]):
 		push_error("expected <world> <entry-list-json> <output-pck> [<staging-root>]")
 		quit(2)
 		return

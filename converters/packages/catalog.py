@@ -10,7 +10,15 @@ import argparse, functools, hashlib, json, math, os, re, shutil
 from pathlib import Path
 from typing import Any, Iterable
 
-WORLD_NAMES = ("Hub2012", "Volcano_Island")
+import sys
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
+from converters.worlds.world_poi_data import packageable_world_names  # noqa: E402
+
+WORLD_NAMES = packageable_world_names()
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 
 def canonical(value: Any) -> bytes:

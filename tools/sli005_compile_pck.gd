@@ -1,13 +1,20 @@
 extends SceneTree
 
-const VALID_WORLD_NAMES: Array[String] = ["Hub2012", "Volcano_Island"]
+# World names are validated by the Python converters against the mission list
+# (converters/worlds/world_poi_data.py); this only refuses names that are not plain
+# identifiers so a name can never reach a path.
+const WORLD_NAME_PATTERN := "^[A-Za-z0-9_]+$"
+
+func _valid_world_name(name: String) -> bool:
+	var pattern := RegEx.create_from_string(WORLD_NAME_PATTERN)
+	return pattern.search(name) != null
 
 func _initialize() -> void:
 	call_deferred("_compile")
 
 func _compile() -> void:
 	var args: PackedStringArray = OS.get_cmdline_user_args()
-	if args.size() != 3 or not VALID_WORLD_NAMES.has(args[0]):
+	if args.size() != 3 or not _valid_world_name(args[0]):
 		push_error("expected <world> <entry-list-json> <output-pck>")
 		quit(2)
 		return

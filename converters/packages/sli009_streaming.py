@@ -18,6 +18,7 @@ import re
 import shutil
 import sqlite3
 import struct
+import sys
 import subprocess
 import tempfile
 import time
@@ -30,7 +31,17 @@ try:
 except ImportError:  # pragma: no cover - supported hosts use Python 3.14+
     zstd = None
 
-WORLD_NAMES = ("Hub2012", "Volcano_Island")
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
+
+def _world_names() -> tuple[str, ...]:
+    from converters.worlds.world_poi_data import packageable_world_names
+    return packageable_world_names()
+
+
+WORLD_NAMES = _world_names()
 GRID_SIZE = 256
 CHUNK_MAGIC = b"OVCH"
 TRANSPORT_MAGIC = b"OVZ1"
