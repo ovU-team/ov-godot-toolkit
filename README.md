@@ -148,8 +148,8 @@ Pass it to `package_runtime.py` as `--library linux.arm64=<renamed .so>` (or
 To cross-build the Windows x86_64 library (a DLL that imports only KERNEL32 and
 the Universal CRT forwarders, exports only `ov_toolkit_library_init`, no
 libstdc++, libgcc or winpthread DLLs), use `zig-x86_64-windows-gnu.cmake` the same
-way; the output is `build-windows/libov_toolkit.dll`. `package_runtime.py` does not
-yet accept a Windows platform key.
+way; the output is `build-windows/libov_toolkit.dll`. Pass it to
+`package_runtime.py` as `--library windows.x86_64=<renamed .dll>`.
 
 The library is written to `build/addon/bin/libov_toolkit.<ext>`. The build also
 writes `build/addon/protocol_constants.json`, generated from
@@ -163,7 +163,9 @@ for example `libov_toolkit.macos.arm64.dylib`; platforms are listed in
 python3 tools/native/package_runtime.py build --output <new dir> --version "$(cat VERSION)" \
   --source-identity sha256:<64 hex> --source-commit <full commit> \
   --dependency-lock tools/native/dependencies.json \
-  --library macos.arm64=<renamed library> --resources runtime/resources \
+  --library macos.arm64=<renamed library> --library linux.x86_64=<renamed library> \
+  --library windows.x86_64=<renamed library> --library android.arm64=<renamed library> \
+  --resources runtime/resources \
   --protocol-constants build/addon/protocol_constants.json
 python3 tools/native/package_runtime.py verify <new dir>/addons/ov_toolkit
 ```
