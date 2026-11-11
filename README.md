@@ -145,6 +145,12 @@ cmake --build build-linux --target ov_toolkit -j4   # build-linux/addon/bin/libo
 Pass it to `package_runtime.py` as `--library linux.arm64=<renamed .so>` (or
 `linux.x86_64=...`) next to the macOS one.
 
+To cross-build the Windows x86_64 library (a DLL that imports only KERNEL32 and
+the Universal CRT forwarders, exports only `ov_toolkit_library_init`, no
+libstdc++, libgcc or winpthread DLLs), use `zig-x86_64-windows-gnu.cmake` the same
+way; the output is `build-windows/libov_toolkit.dll`. `package_runtime.py` does not
+yet accept a Windows platform key.
+
 The library is written to `build/addon/bin/libov_toolkit.<ext>`. The build also
 writes `build/addon/protocol_constants.json`, generated from
 `runtime/core/include/native_core/protocol_constants.hpp`; the package carries it

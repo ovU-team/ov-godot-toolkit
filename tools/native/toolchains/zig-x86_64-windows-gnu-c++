@@ -1,0 +1,11 @@
+#!/bin/sh
+# Zig enables UBSan in unoptimised builds, which godot-cpp rejects, and its
+# linker driver does not know the GNU --exclude-libs option godot-cpp passes
+# for libstdc++ (Zig links its own libc++ statically instead). godot-cpp's
+# -static flags make Zig treat the DLL link as a static one and refuse it;
+# Zig's output has no libgcc or libstdc++ DLL dependency anyway.
+for a in "$@"; do
+  shift
+  case "$a" in -Wl,--exclude-libs=*|-static|-static-libgcc|-static-libstdc++) ;; *) set -- "$@" "$a" ;; esac
+done
+exec zig c++ -target x86_64-windows-gnu -fno-sanitize=undefined "$@"
