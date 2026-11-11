@@ -133,8 +133,8 @@ Build the GDExtension (the build never fetches godot-cpp; the paths are required
 cmake -S . -B build -DOV_GODOT_CPP_DIR=<godot-cpp checkout> -DOV_EXTENSION_API=<extension_api.json>
 cmake --build build -j
 ```
-To cross-build the Linux arm64 library (glibc 2.34 or newer, libm, libc++
-linked statically) with `zig` on `PATH`, build only the library target; the
+To cross-build the Linux arm64 or x86_64 library (glibc 2.34 or newer, libm,
+libc++ linked statically; use `zig-x86_64-linux-gnu.cmake` for x86_64) with `zig` on `PATH`, build only the library target; the
 protocol constants generator would be a Linux binary, so take
 `protocol_constants.json` from the native build above:
 ```bash
@@ -142,7 +142,8 @@ cmake -S . -B build-linux -DCMAKE_TOOLCHAIN_FILE=tools/native/toolchains/zig-aar
   -DOV_GODOT_CPP_DIR=<godot-cpp checkout> -DOV_EXTENSION_API=<extension_api.json>
 cmake --build build-linux --target ov_toolkit -j4   # build-linux/addon/bin/libov_toolkit.so
 ```
-Pass it to `package_runtime.py` as `--library linux.arm64=<renamed .so>` next to the macOS one.
+Pass it to `package_runtime.py` as `--library linux.arm64=<renamed .so>` (or
+`linux.x86_64=...`) next to the macOS one.
 
 The library is written to `build/addon/bin/libov_toolkit.<ext>`. The build also
 writes `build/addon/protocol_constants.json`, generated from
