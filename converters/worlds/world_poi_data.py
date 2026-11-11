@@ -185,6 +185,24 @@ def world_name(relative: str) -> str:
     return base.replace(".builder", "")
 
 
+# Source kinds that are Onverse worlds players can be sent to. Templates and file
+# copies are never worlds of their own.
+WORLD_KINDS = ("real", "test", "stub")
+
+
+def packageable_world_names() -> tuple[str, ...]:
+    """World names the package pipeline accepts, from ``SOURCE_KIND`` (UNB-204).
+
+    Only files under ``onverse/server/data`` count, because the other paths are
+    older copies of the same worlds. Sorted, so the result is deterministic.
+    """
+    prefix = "onverse/server/data/"
+    return tuple(sorted(
+        world_name(path) for path, kind in SOURCE_KIND.items()
+        if kind in WORLD_KINDS and path.startswith(prefix) and path.endswith(".builder.mis")
+    ))
+
+
 def build_world(root: Path, relative: str) -> dict[str, Any]:
     if relative not in SOURCE_KIND:
         raise KeyError(f"WORLD-source-kind-missing: {relative} is not in SOURCE_KIND")
