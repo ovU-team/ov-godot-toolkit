@@ -35,7 +35,7 @@ require_dtslib()
 from dtslib import PRIM_FAN, PRIM_NO_MATERIAL, PRIM_STRIP, PRIM_TYPE_MASK, read_shape_file  # noqa: E402
 
 SCHEMA = "sli008.static-placement.v1"
-RENDERABLE_REPRESENTATION = "sli008.renderable.v7"
+RENDERABLE_REPRESENTATION = "sli008.renderable.v8"
 SUPPORTED_METADATA = {"ClientEditSky", "ClientEditSun", "ClientEditPOI", "ClientEditPoiPoint", "ClientEditHomeArea", "ClientEditHomePoint"}
 INTERIOR_CLASSES = {"InteriorInstance", "ClientEditInteriorInstance"}
 INTERACTIVE_CLASS = "ClientEditInteractiveObject"
@@ -749,7 +749,11 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
             if slot>=len(shape.materials): raise ValueError("DTS surface references missing material slot")
             for tri in tris: faces.append((slot,(base+tri[0]+1, base+tri[1]+1, base+tri[2]+1)))
             material_slots.append(slot)
-    if not verts or not faces: raise ValueError("DTS contains no supported static renderable geometry")
+    # A shape with only Collision-* geometry (platform_collision.dts) draws nothing in the
+    # original and still collides, so it converts as an invisible static; the check that
+    # collision really exists comes with the collision document below.
+    collision_only=not verts or not faces
+    if collision_only and not collision_faces: raise ValueError("DTS contains no supported static renderable geometry")
     agreement=0
     for _,(a,b,c) in faces:
         pa,pb,pc=verts[a-1],verts[b-1],verts[c-1]
@@ -884,7 +888,8 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
             write_obj(frame_path,frame_uvs)
             frame_meshes.append({"path":str(frame_path.relative_to(out_world)),"keyframe":keyframe,"object_material_frames":state_indices,"sha256":sha(frame_path)})
         uv_animation={"sequence_name":shape.name(sequence.name_index),"sequence_flags":int(sequence.flags),"duration_seconds":float(sequence.duration),"keyframe_count":int(sequence.num_keyframes),"frame_duration_seconds":float(sequence.duration)/int(sequence.num_keyframes),"material_frame_objects":sorted(item["object_index"] for item in mesh_uv_frames if sequence.mat_frame_matters.test(item["object_index"])),"uv_frame_counts":{str(item["object_index"]):item["frame_count"] for item in mesh_uv_frames},"frame_meshes":frame_meshes,"mapping_basis":"DTS Sequence.base_object_state + object_union_ordinal*keyframe_count + keyframe -> ObjectState.mat_frame_index; each mesh UV frame is a vertex_count-sized slice of its tverts array"}
-    bounds={"min":[min(v[i] for v in verts) for i in range(3)],"max":[max(v[i] for v in verts) for i in range(3)],"coordinate_space":"godot_asset_local"}
+    bound_points=collision_vertices if collision_only else verts
+    bounds={"min":[min(v[i] for v in bound_points) for i in range(3)],"max":[max(v[i] for v in bound_points) for i in range(3)],"coordinate_space":"godot_asset_local"}
     skipped_empty=[d["name"] for d in collision_rows if d.get("status")=="empty"]
     collision_doc={"schema":"sli008.collision.v1","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"coordinate_basis":"source_dts_to_godot_once","detail_ranges":detail_rows,"details":collision_rows,"diagnostics":collision_diagnostics,"skipped_empty_details":skipped_empty}
     collision_status=_collision_asset_status(collision_rows)
@@ -900,7 +905,8 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
     else:
         collision_doc["status"]="unsupported"
         collision_doc["diagnostics"].append({"code":"collision_detail_absent","message":"No explicit Collision-* detail exists in source DTS."})
-    document={"schema":"sli008.renderable.v1","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"mesh":{"obj":str(obj_path.relative_to(out_world)),"mtl":str(mtl_path.relative_to(out_world)),"sha256":sha(obj_path),"material_slots":surface_slots,"surface_order":surface_order,"vertex_count":len(verts),"triangle_count":len(faces),"has_normals":True,"has_uvs":bool(uvs),"uv_animation":uv_animation,"orientation":{"torque_front_face":"GL_CW","godot_front_face":"clockwise","obj_face_order":"a,c,b (Godot OBJ importer swaps corners 0 and 1)","normal_agreement_triangles":agreement,"triangle_count":len(faces),"repaired_zero_normals":repaired_normals}},"representation":RENDERABLE_REPRESENTATION,"bounds":bounds,"textures":textures,"materials":materials,"conversion_blockers":conversion_blockers,"collision":collision_doc,"diagnostics":material_diag}
+    if collision_only and collision_status!="source": raise ValueError("DTS contains no supported static renderable geometry")
+    document={"collision_only":collision_only,"schema":"sli008.renderable.v1","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"mesh":{"obj":str(obj_path.relative_to(out_world)),"mtl":str(mtl_path.relative_to(out_world)),"sha256":sha(obj_path),"material_slots":surface_slots,"surface_order":surface_order,"vertex_count":len(verts),"triangle_count":len(faces),"has_normals":True,"has_uvs":bool(uvs),"uv_animation":uv_animation,"orientation":{"torque_front_face":"GL_CW","godot_front_face":"clockwise","obj_face_order":"a,c,b (Godot OBJ importer swaps corners 0 and 1)","normal_agreement_triangles":agreement,"triangle_count":len(faces),"repaired_zero_normals":repaired_normals}},"representation":RENDERABLE_REPRESENTATION,"bounds":bounds,"textures":textures,"materials":materials,"conversion_blockers":conversion_blockers,"collision":collision_doc,"diagnostics":material_diag}
     _write_obj_import_sidecar(obj_path)
     for frame in (uv_animation or {}).get("frame_meshes", []):
         _write_obj_import_sidecar(out_world / frame["path"])
@@ -1070,7 +1076,7 @@ def _project_relative(world_dir: Path, consumer_root: Path | None, world: str) -
 
 def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_prefix: Path,
                uv_animation_node_class: str = "MeshInstance3D") -> int:
-    assets=sorted({path for r in records if r.get("renderable") for path in [r["renderable"]["mesh"]["obj"], *[frame["path"] for frame in (r["renderable"]["mesh"].get("uv_animation") or {}).get("frame_meshes",[])] ]})
+    assets=sorted({path for r in records if r.get("renderable") and not r["renderable"].get("collision_only") for path in [r["renderable"]["mesh"]["obj"], *[frame["path"] for frame in (r["renderable"]["mesh"].get("uv_animation") or {}).get("frame_meshes",[])] ]})
     ids={p:i+1 for i,p in enumerate(assets)}
     material_paths={}
     for r in records:
@@ -1115,20 +1121,22 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
         animation=r["renderable"]["mesh"].get("uv_animation")
         node_class=uv_animation_node_class if animation else "MeshInstance3D"
         node="Static_"+re.sub(r"[^A-Za-z0-9_]","_",r["object_id"])
-        rid=ids[r["renderable"]["mesh"]["obj"]]
-        interactive=r.get("class")==INTERACTIVE_CLASS
-        group="sli008_placed_interactive" if interactive else "sli008_placed_static"
-        lines += [f'[node name="{node}" type="{node_class}" parent="." groups=["{group}"]]',f'mesh = ExtResource("{rid}")',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/bounds = {json.dumps(r["bounds"],separators=(",",":")) if r["bounds"] else "null"}',*([f'metadata/datablock = {json.dumps(str(r["properties"].get("dataBlock","")))}'] if interactive else []),'']
-        order={slot:i for i,slot in enumerate(r["renderable"]["mesh"].get("surface_order",[]))}
-        for material in sorted((x for x in r["renderable"].get("materials",[]) if x.get("used_by_surface") and x.get("godot_resource")),key=lambda x:order.get(x["material_slot"],x["material_slot"])):
-            surface_index=order[material["material_slot"]]
-            lines.insert(len(lines)-1,f'surface_material_override/{surface_index} = ExtResource("{mat_ids[(r["renderable"]["mesh"]["obj"],material["material_slot"])]}")')
-        if animation:
-            frame_resources=", ".join(f'ExtResource("{ids[frame["path"]]}")' for frame in animation["frame_meshes"])
-            lines.insert(len(lines)-1,f'script = ExtResource("{animation_script_id}")')
-            lines.insert(len(lines)-1,f'animation_frames = Array[Mesh]([{frame_resources}])')
-            lines.insert(len(lines)-1,f'animation_duration = {float(animation["duration_seconds"]):.9g}')
-            lines.insert(len(lines)-1,f'animation_cyclic = {str(bool(animation["sequence_flags"] & 16)).lower()}')
+        collision_only=bool(r["renderable"].get("collision_only"))
+        if not collision_only:
+            rid=ids[r["renderable"]["mesh"]["obj"]]
+            interactive=r.get("class")==INTERACTIVE_CLASS
+            group="sli008_placed_interactive" if interactive else "sli008_placed_static"
+            lines += [f'[node name="{node}" type="{node_class}" parent="." groups=["{group}"]]',f'mesh = ExtResource("{rid}")',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/bounds = {json.dumps(r["bounds"],separators=(",",":")) if r["bounds"] else "null"}',*([f'metadata/datablock = {json.dumps(str(r["properties"].get("dataBlock","")))}'] if interactive else []),'']
+            order={slot:i for i,slot in enumerate(r["renderable"]["mesh"].get("surface_order",[]))}
+            for material in sorted((x for x in r["renderable"].get("materials",[]) if x.get("used_by_surface") and x.get("godot_resource")),key=lambda x:order.get(x["material_slot"],x["material_slot"])):
+                surface_index=order[material["material_slot"]]
+                lines.insert(len(lines)-1,f'surface_material_override/{surface_index} = ExtResource("{mat_ids[(r["renderable"]["mesh"]["obj"],material["material_slot"])]}")')
+            if animation:
+                frame_resources=", ".join(f'ExtResource("{ids[frame["path"]]}")' for frame in animation["frame_meshes"])
+                lines.insert(len(lines)-1,f'script = ExtResource("{animation_script_id}")')
+                lines.insert(len(lines)-1,f'animation_frames = Array[Mesh]([{frame_resources}])')
+                lines.insert(len(lines)-1,f'animation_duration = {float(animation["duration_seconds"]):.9g}')
+                lines.insert(len(lines)-1,f'animation_cyclic = {str(bool(animation["sequence_flags"] & 16)).lower()}')
         collision=r["renderable"].get("collision",{})
         if collision.get("status")=="source" and collision.get("shape_resource"):
             cid=collision_ids[collision["shape_resource"]]
@@ -1281,6 +1289,7 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
                     records.append(r)
                     continue
                 r["renderable"]={"asset_hash":digest,"mesh":asset["mesh"],"bounds":asset["bounds"],"materials":asset.get("materials",[])}
+                if asset.get("collision_only"): r["renderable"]["collision_only"]=True
                 r["renderable"]["collision"]=asset.get("collision",{})
                 # Bounds are the asset-local unscaled AABB. Collision is explicit
                 # and remains outside this placement conversion.
