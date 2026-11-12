@@ -538,6 +538,13 @@ def encode_terrain3d_controls(
 
 def _texture_path_for_material(reference: str, archive_root: Path | None, output_dir: Path, index: int) -> dict[str, Any]:
     resolved = resolve_asset_reference(reference, archive_root)
+    if resolved is None and isinstance(reference, str) and reference and not reference.lower().endswith((".jpg", ".png", ".gif", ".bmp")):
+        # A .ter may name a material without an extension (Enchanted_Megaplots: ".../terrain/grid08_B");
+        # the client's texture loader tries the same extension table as DTS materials: '', .jpg, .png, .gif, .bmp.
+        for extension in (".jpg", ".png", ".gif", ".bmp"):
+            resolved = resolve_asset_reference(reference + extension, archive_root)
+            if resolved is not None:
+                break
     if resolved is None:
         return {"index": index, "source_reference": reference, "exists": False, "sha256": None, "resource_path": None}
     name = f"{index:02d}-{resolved.name}"
