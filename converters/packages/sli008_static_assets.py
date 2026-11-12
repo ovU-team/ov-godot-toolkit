@@ -37,6 +37,7 @@ SCHEMA = "sli008.static-placement.v1"
 RENDERABLE_REPRESENTATION = "sli008.renderable.v6"
 SUPPORTED_METADATA = {"ClientEditSky", "ClientEditSun", "ClientEditPOI", "ClientEditPoiPoint", "ClientEditHomeArea", "ClientEditHomePoint"}
 INTERIOR_CLASSES = {"InteriorInstance", "ClientEditInteriorInstance"}
+INTERACTIVE_CLASS = "ClientEditInteractiveObject"
 SUPPORTED_IMAGES = {".png", ".jpg", ".jpeg", ".tga", ".bmp"}
 # TSMaterialList flag bits as consumed by TSMesh::setMaterial (onverse.bin
 # 0x8390f00) and TSMaterialList::read (0x838dd4a..0x838ddcc).
@@ -1010,6 +1011,21 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
     return sum(1 for r in records if r.get("renderable") or r.get("liquid_renderable"))
 
 
+def _interactive_shape_index(semantics: dict[str, Any]) -> dict[str, str]:
+    """Map each resolved datablock name (case-folded) to its `shapeFile`.
+
+    ClientEditInteractiveObject carries no shape of its own: the client reads
+    the model from the InteractiveObjectData datablock named by `dataBlock`.
+    Only datablocks the closure resolved and that declare a shape are listed.
+    """
+    index: dict[str, str] = {}
+    for block in semantics.get("datablock_closure", {}).get("datablocks", []):
+        shape = (block.get("effective_fields") or {}).get("shapefile")
+        if shape:
+            index[str(block["name"]).casefold()] = shape
+    return index
+
+
 def compile_world(source: str|Path, output: str|Path, records_document: dict[str,Any]|None=None) -> dict[str,Any]:
     source=Path(source); out=Path(output); archive=None
     resolved_output = out.resolve()
@@ -1025,6 +1041,7 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
     semantics=build_semantics(doc,archive)
     semantics_path=world_dir/"world_semantics.json"
     semantics_path.write_bytes(canonical(semantics))
+    shape_by_datablock=_interactive_shape_index(semantics)
     blocker_doc=emit_blockers(doc["records"],world_dir,world)
     blocker_rows={r["object_id"]:r for r in blocker_doc["records"]}
     texture_index=_discover_textures(archive)
@@ -1096,11 +1113,16 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
                 message="DIF reference is missing, unsafe, or outside data/live_assets; source-located blocker retained."
                 r["diagnostics"].append({"level":"error","code":"interior_source_missing","source_span":r.get("source_span"),"message":message})
                 diagnostics.append({"code":"interior_source_missing","object_id":r["object_id"],"source_span":r.get("source_span"),"asset_reference":ref})
-        if r["class"]=="ClientEditTSStatic":
+        interactive_shape=None
+        if r["class"]==INTERACTIVE_CLASS:
+            interactive_shape=shape_by_datablock.get(str(r["properties"].get("dataBlock","")).casefold())
+            if interactive_shape is None:
+                r["diagnostics"].append({"level":"warning","code":"interactive_shape_unresolved","source_span":r.get("source_span"),"message":"The datablock named by dataBlock has no shapeFile in the resolved datablock closure; source metadata retained."})
+        if r["class"]=="ClientEditTSStatic" or interactive_shape is not None:
             try:
                 r.update(adapt_transform(r))
                 reconcile_chunk_key(r)
-                ref=r["properties"].get("shapeName") or r.get("asset_id")
+                ref=interactive_shape or r["properties"].get("shapeName") or r.get("asset_id")
                 src=safe_asset(ref,archive)
                 if src is None: raise FileNotFoundError("asset reference is missing, unsafe, or outside data/live_assets")
                 digest=sha(src)
