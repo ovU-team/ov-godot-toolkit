@@ -588,6 +588,8 @@ def convert_corpus(source_root: str | Path, output_dir: str | Path, project_root
         for i, root in enumerate(roots if source_valid_utf8 else []):
             root_name=root.get("name") or ""
             root_callbacks=[fn for fn in callbacks_global.get(root_name, []) if len(roots_global.get(root_name, [])) == 1]
+            # The file that declares the container keeps its own callbacks when another file redefines one.
+            root_callbacks.sort(key=lambda fn: fn.get("source_file",relative) != relative)
             related_controls=set(); collect_names(root,related_controls)
             callbacks_gd=[]; translated_callbacks=[]; seen_gd_names={}
             for fn in root_callbacks:
@@ -596,7 +598,10 @@ def convert_corpus(source_root: str | Path, output_dir: str | Path, project_root
                     callback_records.append({k:v for k,v in fn.items() if k != "body"} | {"body":fn["body"],"namespace":fn["name"].partition("::")[0],"disposition":"blocked_unbound"})
                 gd_name=_gd_identifier(fn["name"].partition("::")[-1])
                 if gd_name in seen_gd_names:
-                    local_diags.append({"code":"UI-CB-008","severity":"error","rule":"duplicate_generated_callback_name","file":relative,"line":fn["start_line"],"start_byte":fn["start_byte"],"end_byte":fn["end_byte"],"message":f"Callback name {fn['name']} collides with {seen_gd_names[gd_name]} after GDScript name normalization"})
+                    # Original bug kept visible, not blocking: Directory_Casino.gui redefines Directory_IceFall_Container::onWake
+                    # (directoryGUI.cs execs it after Directory_IceFall.gui). The declaring file's definition stays; the foreign one is inert.
+                    foreign_redefinition = fn.get("source_file",relative) != relative
+                    local_diags.append({"code":"UI-CB-008","severity":"warning" if foreign_redefinition else "error","rule":"duplicate_generated_callback_name","file":relative,"line":fn["start_line"],"start_byte":fn["start_byte"],"end_byte":fn["end_byte"],"message":f"Callback name {fn['name']} collides with {seen_gd_names[gd_name]} after GDScript name normalization"})
                     record=next(item for item in callback_records if item["name"]==fn["name"] and item["start_byte"]==fn["start_byte"] and item.get("source_file",relative)==fn.get("source_file",relative))
                     record["disposition"]="unsupported_inert"
                     processed_callback_bytes.add(fn["start_byte"]); callback_counts["blocked"]+=1
