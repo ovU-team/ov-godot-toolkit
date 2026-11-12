@@ -925,6 +925,16 @@ def _uv_animation_node_class(consumer_root: Path | None) -> str:
     return match.group(1)
 
 
+def _project_relative(world_dir: Path, consumer_root: Path | None, world: str) -> Path:
+    """World folder relative to the Godot project root, for res:// paths in the world scene.
+
+    Taken from the project that holds the output, never from the process's working directory: a run started from
+    the repository root once wrote res://client/generated/... and the liquid materials were missing from the package.
+    """
+    try: return world_dir.resolve().relative_to(consumer_root.resolve()) if consumer_root else Path("generated/sli008")/world
+    except ValueError: return Path("generated/sli008")/world
+
+
 def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_prefix: Path,
                uv_animation_node_class: str = "MeshInstance3D") -> int:
     assets=sorted({path for r in records if r.get("renderable") for path in [r["renderable"]["mesh"]["obj"], *[frame["path"] for frame in (r["renderable"]["mesh"].get("uv_animation") or {}).get("frame_meshes",[])] ]})
@@ -1144,8 +1154,7 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
     records_doc={"schema":"sli008.world-object-records.v1","world_id":world,"source":doc["source"],"records":records,"diagnostics":doc.get("diagnostics",[])}
     records_path.write_bytes(canonical(records_doc))
     scene=world_dir/(world+".tscn")
-    try: project_relative=world_dir.resolve().relative_to(Path.cwd().resolve())
-    except ValueError: project_relative=Path("generated/sli008")/world
+    project_relative=_project_relative(world_dir,consumer_root,world)
     animation_node_class=_uv_animation_node_class(consumer_root) if any(r.get("renderable",{}).get("mesh",{}).get("uv_animation") for r in records) else "MeshInstance3D"
     actual=_scene_for(world,records,scene,project_relative,animation_node_class)
     if actual!=placed+placed_liquids: raise AssertionError("scene placement count diverges from converted geometry")
