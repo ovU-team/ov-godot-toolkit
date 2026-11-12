@@ -394,19 +394,26 @@ def decode_legacy_ter_heightmap(source: str | Path) -> dict[str, Any]:
     alpha_maps = data[offset:alpha_end]
     # The two legacy script lengths are source-format fields; the remaining edge
     # payload is retained as opaque evidence because its semantics are unproven.
-    if alpha_end + 8 > len(data):
-        raise ValueError("truncated TER v5 script-length fields")
-    texture_script_len = struct.unpack_from("<I", data, alpha_end)[0]
-    texture_start = alpha_end + 4
-    height_script_len_offset = texture_start + texture_script_len
-    if height_script_len_offset + 4 > len(data):
-        raise ValueError("invalid TER v5 texture script length")
-    height_script_len = struct.unpack_from("<I", data, height_script_len_offset)[0]
-    scripts_end = height_script_len_offset + 4 + height_script_len
-    if scripts_end > len(data):
-        raise ValueError("invalid TER v5 height script length")
+    # Some missions (Ancient_Moon, Candy_Coast, Guidehall; UNB-204) carry the script text without the length fields
+    # this decoder reads; their suffix is then everything after the alpha planes, flagged `script_fields: unparsed`.
+    script_fields = "parsed"
+    scripts_end = alpha_end
+    try:
+        if alpha_end + 8 > len(data):
+            raise ValueError("truncated TER v5 script-length fields")
+        texture_script_len = struct.unpack_from("<I", data, alpha_end)[0]
+        texture_start = alpha_end + 4
+        height_script_len_offset = texture_start + texture_script_len
+        if height_script_len_offset + 4 > len(data):
+            raise ValueError("invalid TER v5 texture script length")
+        height_script_len = struct.unpack_from("<I", data, height_script_len_offset)[0]
+        scripts_end = height_script_len_offset + 4 + height_script_len
+        if scripts_end > len(data):
+            raise ValueError("invalid TER v5 height script length")
+    except ValueError:
+        script_fields, scripts_end = "unparsed", alpha_end
     opaque_suffix = data[scripts_end:]
-    return {"version": 5, "size": 256, "samples": samples, "base_material_map": base_material_map, "alpha_maps": alpha_maps, "materials": materials, "source_sha256": hashlib.sha256(data).hexdigest(), "min_fixed": min(samples), "max_fixed": max(samples), "min_height": min(samples) / 32.0, "max_height": max(samples) / 32.0, "base_material_map_sha256": hashlib.sha256(base_material_map).hexdigest(), "alpha_maps_sha256": hashlib.sha256(alpha_maps).hexdigest(), "material_conversion": "source_maps_preserved_terrain3d_control_mapping_deferred", "opaque_suffix_offset": scripts_end, "opaque_suffix_bytes": len(opaque_suffix), "opaque_suffix_sha256": hashlib.sha256(opaque_suffix).hexdigest()}
+    return {"version": 5, "size": 256, "samples": samples, "base_material_map": base_material_map, "alpha_maps": alpha_maps, "materials": materials, "source_sha256": hashlib.sha256(data).hexdigest(), "min_fixed": min(samples), "max_fixed": max(samples), "min_height": min(samples) / 32.0, "max_height": max(samples) / 32.0, "base_material_map_sha256": hashlib.sha256(base_material_map).hexdigest(), "alpha_maps_sha256": hashlib.sha256(alpha_maps).hexdigest(), "material_conversion": "source_maps_preserved_terrain3d_control_mapping_deferred", "opaque_suffix_offset": scripts_end, "script_fields": script_fields, "opaque_suffix_bytes": len(opaque_suffix), "opaque_suffix_sha256": hashlib.sha256(opaque_suffix).hexdigest()}
 
 
 def _canonical_bytes(value: Any) -> bytes:

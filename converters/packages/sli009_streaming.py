@@ -143,8 +143,11 @@ def _sli008_asset_meta(world: str, records: list[dict[str, Any]], placement: dic
             raise ValueError(f"asset {asset_id} has conflicting SLI-008 renderable metadata")
         meta[entry["asset_id"]] = entry
     expected = placement.get("renderable_asset_count")
-    if expected != len(meta):
-        raise ValueError(f"SLI-008 renderable_asset_count {expected} disagrees with {len(meta)} placed assets")
+    # SLI-008 counts converted assets by DTS hash; two references (for example tree_blossom_cherry.dts and
+    # tree_blossom_cherry_owned.dts in Ancient_Cultures) can name byte-identical files, so count distinct hashes.
+    distinct = len({entry["source_sha256"] for entry in meta.values()})
+    if expected != distinct:
+        raise ValueError(f"SLI-008 renderable_asset_count {expected} disagrees with {distinct} placed assets")
     return dict(sorted(meta.items()))
 
 
