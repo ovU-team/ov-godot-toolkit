@@ -24,9 +24,32 @@ SCREENS = ['client/ui/mainMenu.gui', 'client/ui/optionsDlg.gui',
            f'{DIRECTORY}/directoryGUI.gui', f'{DIRECTORY}/Directory_World.gui',
            f'{DIRECTORY}/Directory_Hub.gui', f'{DIRECTORY}/Directory_Island.gui']
 
+def _gui_file_for_identity(directory: Path, identity: str) -> str:
+    """The .gui file that declares `<identity>_Container`; the file name is not always the identity
+    (Directory_ForestLand.gui declares Directory_ForestLands)."""
+    exact = directory / f'{identity}.gui'
+    if exact.is_file():
+        return exact.name
+    declaration = re.compile(rf'^\s*new\s+GuiControl\(\s*{re.escape(identity)}_Container\s*\)', re.MULTILINE)
+    for candidate in sorted(directory.glob('*.gui')):
+        if declaration.search(candidate.read_text(encoding='utf-8', errors='replace')):
+            return candidate.name
+    raise SystemExit(f'no .gui file declares {identity}_Container in {directory}')
+
 def selected_screens(source: Path) -> list[str]:
-    regions, _ = _extract_directory_registrations(source / DIRECTORY / 'directoryGUI.cs', source / DIRECTORY)
-    return SCREENS + [f'{DIRECTORY}/{region["directory_ui"]}.gui' for region in regions]
+    """Fixed screens, every registered region page and every registered location page (UNB-204).
+
+    Original reference: directoryGUI.cs `addRegion`/`addLocation` calls in initializeActiveDirectoryList;
+    each location registers the page the Travel Map shows for it, so each one is converted.
+    """
+    directory = source / DIRECTORY
+    regions, locations = _extract_directory_registrations(directory / 'directoryGUI.cs', directory)
+    screens = list(SCREENS)
+    for row in regions + locations:
+        screen = f'{DIRECTORY}/{_gui_file_for_identity(directory, row["directory_ui"])}'
+        if screen not in screens:
+            screens.append(screen)
+    return screens
 
 def build(source: Path, project: Path, world_records_root: Path | None = None) -> dict:
     output = project / 'generated/legacy_ui'
