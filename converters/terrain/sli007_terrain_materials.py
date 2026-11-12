@@ -626,7 +626,10 @@ def _terrain_resource(record: dict[str, Any], ter_path: Path, archive_root: Path
                 sidecar = _write_texture_import_sidecar(destination, terrain_dir)
                 extra_texture_refs[field] = {"source_reference": reference, "exists": True, "source_sha256": _sha(resolved), "sha256": _sha(destination), "resource_path": str(destination.relative_to(terrain_dir)), "import_sidecar": str(sidecar.relative_to(terrain_dir)), "import_mipmaps": True, "source_file": resolved.name}
             texture_refs.append({"property": field, **extra_texture_refs[field]})
-    empty_raw = str(properties.get("emptySquares", ""))
+    # The mission parser turns a run of numbers into a list; the source text is the
+    # space-separated form (Icefall: "106206 117711 119712 187241").
+    empty_source = properties.get("emptySquares", "")
+    empty_raw = " ".join(str(item) for item in empty_source) if isinstance(empty_source, (list, tuple)) else str(empty_source)
     empty_tokens = [token for token in empty_raw.split() if token]
     empty_values: list[int] = []
     for token in empty_tokens:
