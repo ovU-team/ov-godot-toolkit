@@ -38,6 +38,14 @@ SCHEMA = "sli008.static-placement.v1"
 RENDERABLE_REPRESENTATION = "sli008.renderable.v6"
 SUPPORTED_METADATA = {"ClientEditSky", "ClientEditSun", "ClientEditPOI", "ClientEditPoiPoint", "ClientEditHomeArea", "ClientEditHomePoint"}
 INTERIOR_CLASSES = {"InteriorInstance", "ClientEditInteriorInstance"}
+INTERACTIVE_CLASS = "ClientEditInteractiveObject"
+# Icefall holds stock Torque `TSStatic` objects beside the ClientEdit ones.
+STATIC_CLASSES = {"ClientEditTSStatic", "TSStatic"}
+# TSMesh types: 0 standard, 1 skin, 2 decal, 3 sorted. A sorted mesh keeps its
+# vertices and primitives like a standard one (its extra data only orders
+# translucent clusters); skin meshes keep the rest pose in initial_verts.
+PLAIN_VERTEX_MESH_TYPES = (0, 3)
+SUPPORTED_MESH_TYPES = (0, 1, 3)
 SUPPORTED_IMAGES = {".png", ".jpg", ".jpeg", ".tga", ".bmp"}
 # TSMaterialList flag bits as consumed by TSMesh::setMaterial (onverse.bin
 # 0x8390f00) and TSMaterialList::read (0x838dd4a..0x838ddcc).
@@ -70,14 +78,23 @@ def canonical(value: Any) -> bytes:
     return (json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode()
 
 
+ASSET_ROOTS = ("~/data/live_assets/", "~/data/KrakroX/")
+
+
 def safe_asset(reference: Any, archive_root: Path | None) -> Path | None:
-    if not isinstance(reference, str) or not reference.startswith("~/data/live_assets/") or archive_root is None:
+    """Resolve a `~/data/...` reference to a file under one of ASSET_ROOTS.
+
+    `~` is the mod root, so the original also loads `~/data/KrakroX/*`
+    (Icefall's stock-class statics and interiors) from the same data folder.
+    """
+    prefix = next((p for p in ASSET_ROOTS if isinstance(reference, str) and reference.startswith(p)), None)
+    if prefix is None or archive_root is None:
         return None
-    rel = reference.removeprefix("~/data/live_assets/").replace("\\", "/")
+    rel = reference.removeprefix(prefix).replace("\\", "/")
     pure = PurePosixPath(rel)
     if pure.is_absolute() or not rel or any(part in ("", ".", "..") for part in pure.parts):
         return None
-    root = (archive_root / "data/live_assets").resolve()
+    root = (archive_root / prefix.removeprefix("~/").rstrip("/")).resolve()
     candidate = root.joinpath(*pure.parts)
     try:
         resolved = candidate.resolve(strict=True)
@@ -167,14 +184,14 @@ def _rotate(q: tuple[float, float, float, float], v: list[float]) -> list[float]
 
 
 def _node_pose(shape: Any, index: int) -> tuple[list[float], tuple[float, float, float, float]]:
+    if index == -1:
+        # An object attached to no node (skinned meshes are driven by bones) sits in model space.
+        return [0.0, 0.0, 0.0], (0.0, 0.0, 0.0, 1.0)
     if index < 0 or index >= len(shape.nodes):
         raise ValueError("DTS object has invalid node index")
-    if any(abs(float(s) - 1.0) > 1e-6 for s in shape.node_uniform_scales):
-        raise ValueError("unsupported DTS default node scale")
-    if any(any(abs(float(c) - 1.0) > 1e-6 for c in s) for s in shape.node_aligned_scales):
-        raise ValueError("unsupported DTS default aligned scale")
-    if shape.node_arbitrary_scale_factors:
-        raise ValueError("unsupported DTS default arbitrary scale")
+    # node_uniform_scales / node_aligned_scales / node_arbitrary_scale_factors are the
+    # keyframe pools that sequences index (dtslib mapping/sequences.py appends to them
+    # per sequence); a node has no default scale, so they never affect the rest pose.
     chain: list[int] = []
     n = index
     while n >= 0:
@@ -525,7 +542,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
                 _write_obj_import_sidecar(out_world / frame["path"])
             return cached
     shape=read_shape_file(path)
-    if any(m is not None and int(m.mesh_type) not in (0,1) for m in shape.meshes):
+    if any(m is not None and int(m.mesh_type) not in SUPPORTED_MESH_TYPES for m in shape.meshes):
         raise ValueError("unsupported DTS mesh type (decal/sorted/other)")
     detail_rows=_detail_table(shape); collision_rows=_collision_details(shape)
     render_detail=next((d for d in sorted(detail_rows,key=lambda x:(-x["size"],x["detail_index"]))
@@ -543,11 +560,11 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
                 detail_geometry_blocked=detail_geometry_blocked or not ref["mesh_slot_valid"]
                 continue
             mesh=shape.meshes[ref["mesh_index"]]
-            if mesh is None or int(mesh.mesh_type) not in (0,1):
+            if mesh is None or int(mesh.mesh_type) not in SUPPORTED_MESH_TYPES:
                 collision_diagnostics.append({"code":"collision_mesh_unsupported","detail_index":detail["detail_index"],"mesh_index":ref["mesh_index"],"object_index":ref["object_index"]})
                 detail_geometry_blocked=True
                 continue
-            vs=mesh.verts if int(mesh.mesh_type)==0 else mesh.initial_verts
+            vs=mesh.verts if int(mesh.mesh_type) in PLAIN_VERTEX_MESH_TYPES else mesh.initial_verts
             if not vs:
                 collision_diagnostics.append({"code":"collision_mesh_empty","detail_index":detail["detail_index"],"mesh_index":ref["mesh_index"],"object_index":ref["object_index"]})
                 detail_geometry_blocked=True
@@ -584,12 +601,12 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         if not ref["mesh_present"]: continue
         node_pos,node_q=_node_pose(shape,int(obj.node_index))
         mesh=shape.meshes[mi]
-        if mesh is None or int(mesh.mesh_type) not in (0,1): raise ValueError("unsupported selected DTS detail mesh type")
+        if mesh is None or int(mesh.mesh_type) not in SUPPORTED_MESH_TYPES: raise ValueError("unsupported selected DTS detail mesh type")
         if any(int(prim.mat_index)&PRIM_NO_MATERIAL for prim in mesh.primitives):
             # TSMesh::setMaterial (0x8390f19) renders NoMaterial primitives untextured.
             raise ValueError("render detail primitive uses the DTS NoMaterial flag")
-        vs=mesh.verts if int(mesh.mesh_type)==0 else mesh.initial_verts
-        ns=mesh.norms if int(mesh.mesh_type)==0 else mesh.initial_norms
+        vs=mesh.verts if int(mesh.mesh_type) in PLAIN_VERTEX_MESH_TYPES else mesh.initial_verts
+        ns=mesh.norms if int(mesh.mesh_type) in PLAIN_VERTEX_MESH_TYPES else mesh.initial_norms
         ts=mesh.tverts
         if not vs or len(ns)!=len(vs): raise ValueError("DTS mesh lacks complete vertex/normal arrays")
         frame_count=int(mesh.num_mat_frames)
@@ -986,7 +1003,9 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
         node_class=uv_animation_node_class if animation else "MeshInstance3D"
         node="Static_"+re.sub(r"[^A-Za-z0-9_]","_",r["object_id"])
         rid=ids[r["renderable"]["mesh"]["obj"]]
-        lines += [f'[node name="{node}" type="{node_class}" parent="." groups=["sli008_placed_static"]]',f'mesh = ExtResource("{rid}")',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/bounds = {json.dumps(r["bounds"],separators=(",",":")) if r["bounds"] else "null"}','']
+        interactive=r.get("class")==INTERACTIVE_CLASS
+        group="sli008_placed_interactive" if interactive else "sli008_placed_static"
+        lines += [f'[node name="{node}" type="{node_class}" parent="." groups=["{group}"]]',f'mesh = ExtResource("{rid}")',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/bounds = {json.dumps(r["bounds"],separators=(",",":")) if r["bounds"] else "null"}',*([f'metadata/datablock = {json.dumps(str(r["properties"].get("dataBlock","")))}'] if interactive else []),'']
         order={slot:i for i,slot in enumerate(r["renderable"]["mesh"].get("surface_order",[]))}
         for material in sorted((x for x in r["renderable"].get("materials",[]) if x.get("used_by_surface") and x.get("godot_resource")),key=lambda x:order.get(x["material_slot"],x["material_slot"])):
             surface_index=order[material["material_slot"]]
@@ -1013,6 +1032,21 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
     return sum(1 for r in records if r.get("renderable") or r.get("liquid_renderable"))
 
 
+def _interactive_shape_index(semantics: dict[str, Any]) -> dict[str, str]:
+    """Map each resolved datablock name (case-folded) to its `shapeFile`.
+
+    ClientEditInteractiveObject carries no shape of its own: the client reads
+    the model from the InteractiveObjectData datablock named by `dataBlock`.
+    Only datablocks the closure resolved and that declare a shape are listed.
+    """
+    index: dict[str, str] = {}
+    for block in semantics.get("datablock_closure", {}).get("datablocks", []):
+        shape = (block.get("effective_fields") or {}).get("shapefile")
+        if shape:
+            index[str(block["name"]).casefold()] = shape
+    return index
+
+
 def compile_world(source: str|Path, output: str|Path, records_document: dict[str,Any]|None=None) -> dict[str,Any]:
     source=Path(source); out=Path(output); archive=None
     resolved_output = out.resolve()
@@ -1028,6 +1062,7 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
     semantics=build_semantics(doc,archive)
     semantics_path=world_dir/"world_semantics.json"
     semantics_path.write_bytes(canonical(semantics))
+    shape_by_datablock=_interactive_shape_index(semantics)
     blocker_doc=emit_blockers(doc["records"],world_dir,world)
     blocker_rows={r["object_id"]:r for r in blocker_doc["records"]}
     texture_index=_discover_textures(archive)
@@ -1104,11 +1139,16 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
                 message="DIF reference is missing, unsafe, or outside data/live_assets; source-located blocker retained."
                 r["diagnostics"].append({"level":"error","code":"interior_source_missing","source_span":r.get("source_span"),"message":message})
                 diagnostics.append({"code":"interior_source_missing","object_id":r["object_id"],"source_span":r.get("source_span"),"asset_reference":ref})
-        if r["class"]=="ClientEditTSStatic":
+        interactive_shape=None
+        if r["class"]==INTERACTIVE_CLASS:
+            interactive_shape=shape_by_datablock.get(str(r["properties"].get("dataBlock","")).casefold())
+            if interactive_shape is None:
+                r["diagnostics"].append({"level":"warning","code":"interactive_shape_unresolved","source_span":r.get("source_span"),"message":"The datablock named by dataBlock has no shapeFile in the resolved datablock closure; source metadata retained."})
+        if r["class"] in STATIC_CLASSES or interactive_shape is not None:
             try:
                 r.update(adapt_transform(r))
                 reconcile_chunk_key(r)
-                ref=r["properties"].get("shapeName") or r.get("asset_id")
+                ref=interactive_shape or r["properties"].get("shapeName") or r.get("asset_id")
                 src=safe_asset(ref,archive)
                 if src is None: raise FileNotFoundError("asset reference is missing, unsafe, or outside data/live_assets")
                 digest=sha(src)
