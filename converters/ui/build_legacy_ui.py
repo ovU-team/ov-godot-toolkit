@@ -2,7 +2,8 @@
 """Build the bounded archive UI corpus and explicit application binding data.
 
 This composes source GUI scenes; it does not translate arbitrary TorqueScript.
-Archive paths are read only. Rebuild: python3 -m converters.ui.build_legacy_ui --source-root PATH
+Archive paths are read only. Rebuild: python3 -m converters.ui.build_legacy_ui --source-root PATH --project-root CLIENT_DIR
+The client's scripts/ (CLIENT_DIR/scripts) decide which nodes get toolkit native control types.
 """
 from __future__ import annotations
 import argparse
@@ -15,6 +16,7 @@ import re
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+sys.path.insert(0, str(PROJECT_ROOT / 'converters' / 'ui'))  # gui_converter_pilot imports ui_profiles as a top-level module
 from converters.ui.ui_conversion import convert_corpus
 from converters.ui.gui_converter_pilot import _extract_directory_registrations, command_registry_key
 
@@ -24,14 +26,74 @@ SCREENS = ['client/ui/mainMenu.gui', 'client/ui/optionsDlg.gui',
            f'{DIRECTORY}/directoryGUI.gui', f'{DIRECTORY}/Directory_World.gui',
            f'{DIRECTORY}/Directory_Hub.gui', f'{DIRECTORY}/Directory_Island.gui']
 
+def _gui_file_for_identity(directory: Path, identity: str) -> str:
+    """The .gui file that declares `<identity>_Container`; the file name is not always the identity
+    (Directory_ForestLand.gui declares Directory_ForestLands)."""
+    exact = directory / f'{identity}.gui'
+    if exact.is_file():
+        return exact.name
+    declaration = re.compile(rf'^\s*new\s+GuiControl\(\s*{re.escape(identity)}_Container\s*\)', re.MULTILINE)
+    for candidate in sorted(directory.glob('*.gui')):
+        if declaration.search(candidate.read_text(encoding='utf-8', errors='replace')):
+            return candidate.name
+    raise SystemExit(f'no .gui file declares {identity}_Container in {directory}')
+
 def selected_screens(source: Path) -> list[str]:
-    regions, _ = _extract_directory_registrations(source / DIRECTORY / 'directoryGUI.cs', source / DIRECTORY)
-    return SCREENS + [f'{DIRECTORY}/{region["directory_ui"]}.gui' for region in regions]
+    """Fixed screens, every registered region page and every registered location page (UNB-204).
+
+    Original reference: directoryGUI.cs `addRegion`/`addLocation` calls in initializeActiveDirectoryList;
+    each location registers the page the Travel Map shows for it, so each one is converted.
+    """
+    directory = source / DIRECTORY
+    regions, locations = _extract_directory_registrations(directory / 'directoryGUI.cs', directory)
+    screens = list(SCREENS)
+    for row in regions + locations:
+        screen = f'{DIRECTORY}/{_gui_file_for_identity(directory, row["directory_ui"])}'
+        if screen not in screens:
+            screens.append(screen)
+    return screens
+
+NATIVE_CLASS = re.compile(r'^extends\s+(OVGui\w+)\s*$', re.MULTILINE)
+EXT_SCRIPT = re.compile(r'^\[ext_resource type="Script" path="res://([^"]+)" id="([^"]+)"\]', re.MULTILINE)
+NODE_HEADER = re.compile(r'^\[node name="[^"]*" type="(\w+)"')
+
+def bind_native_node_types(scene_text: str, scripts_root: Path) -> tuple[str, int]:
+    """Declare the native class on every node whose script extends a toolkit native control.
+
+    The converter writes such nodes as plain `Control`/`Node` with a script; the script `extends OVGui...`, and Godot
+    refuses a script whose native base differs from the node type. Returns the new text and the nodes changed.
+    """
+    native_by_id = {}
+    for path, identifier in EXT_SCRIPT.findall(scene_text):
+        if not path.startswith('scripts/'):
+            continue
+        script = scripts_root / path.removeprefix('scripts/')
+        if script.is_file() and (match := NATIVE_CLASS.search(script.read_text())):
+            native_by_id[identifier] = match.group(1)
+    lines = scene_text.splitlines(keepends=True)
+    changed = 0
+    for index, line in enumerate(lines):
+        header = NODE_HEADER.match(line)
+        if not header:
+            continue
+        end = next((i for i in range(index + 1, len(lines)) if lines[i].startswith('[')), len(lines))
+        for body in lines[index + 1:end]:
+            bound = re.match(r'\s*script = ExtResource\("([^"]+)"\)', body)
+            if bound and bound.group(1) in native_by_id and header.group(1) != native_by_id[bound.group(1)]:
+                lines[index] = line.replace(f'type="{header.group(1)}"', f'type="{native_by_id[bound.group(1)]}"', 1)
+                changed += 1
+    return ''.join(lines), changed
 
 def build(source: Path, project: Path, world_records_root: Path | None = None) -> dict:
     output = project / 'generated/legacy_ui'
     result = convert_corpus(source, output, project, source_asset_root=source / 'data/live_assets', screens=selected_screens(source))
     regions, locations = _extract_directory_registrations(source / DIRECTORY / 'directoryGUI.cs', source / DIRECTORY)
+    # Native control types: scripts live in the consuming project (project/scripts); without them nothing is rebound.
+    if (project / 'scripts').is_dir():
+        for scene_path in sorted((output / 'scenes').glob('*.tscn')):
+            text, changed = bind_native_node_types(scene_path.read_text(), project / 'scripts')
+            if changed:
+                scene_path.write_text(text)
     scenes = {}
     for row in result['files_manifest']:
         for scene in row['scenes']:
