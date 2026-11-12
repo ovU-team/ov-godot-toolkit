@@ -92,6 +92,19 @@ class TestTerrainAlignment(unittest.TestCase):
                 self.assertEqual(decoded["script_fields"], "parsed")
                 self.assertEqual(decoded["opaque_suffix_offset"], world.path.stat().st_size)
 
+    def test_roleplay_and_other_short_name_tables_decode(self):
+        # Protects: terrains with fewer than 8 names (they failed to decode, so those worlds had no terrain at all).
+        # Truth: Win 2015 0x6055c6 (13 name slots, empty names dropped): RolePlay's table holds 7 names, Learning_Center's 4, and both
+        # files parse exactly to their end.
+        root = _root()
+        for world_name, layers in (("RolePlay", 7), ("Learning_Center", 4)):
+            world = _World(root, world_name)
+            decoded = decode_legacy_ter_heightmap(world.path)
+            with self.subTest(world=world_name):
+                self.assertEqual(decoded["layer_count"], layers)
+                self.assertEqual(decoded["script_fields"], "parsed")
+                self.assertEqual(decoded["opaque_suffix_offset"], world.path.stat().st_size)
+
     def test_layer_maps_hold_the_original_values_at_known_texels(self):
         # Protects: each layer map is read from its own bytes and keeps source row order (no shift, no y mirror).
         # Truth: HubDay spawn_main stands on 255 long_grass_medium (layer 8, UNB-058 research from the original TER reader);
