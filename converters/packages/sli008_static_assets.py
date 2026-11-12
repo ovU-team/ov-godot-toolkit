@@ -25,6 +25,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 from converters.terrain.sli007_terrain_materials import parse_world_records  # noqa: E402
 from converters.terrain.sli008_liquids import convert_water_block  # noqa: E402
+from converters.images.texture_import_sidecar import write_mipmapped_texture_import_sidecar  # noqa: E402
 
 from converters.packages.semantic_records import build_semantics
 from converters.packages.source_blockers import emit_blockers, CLASSES as BLOCKER_CLASSES
@@ -665,6 +666,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
             th=sha(tex); tex_dir=asset_dir/"textures"; tex_dir.mkdir(exist_ok=True)
             tex_out=tex_dir/(th+tex.suffix.lower())
             if not tex_out.exists(): shutil.copyfile(tex,tex_out)
+            write_mipmapped_texture_import_sidecar(tex_out)
             rel=f"textures/{tex_out.name}"; mtl.append(f"map_Kd {rel}")
             live_root=next((p for p in tex.parents if p.name=="live_assets"),None)
             trace_path=("data/live_assets/"+tex.relative_to(live_root).as_posix()) if live_root else tex.name
@@ -802,6 +804,7 @@ def _interior_material(slot: int, name: str, dif_path: Path, asset_dir: Path, ou
         th=sha(tex); tex_dir=asset_dir/"textures"; tex_dir.mkdir(parents=True,exist_ok=True)
         tex_out=tex_dir/(th+tex.suffix.lower())
         if not tex_out.exists(): shutil.copyfile(tex,tex_out)
+        write_mipmapped_texture_import_sidecar(tex_out)
         live_root=next((p for p in tex.parents if p.name=="live_assets"),None)
         trace=("data/live_assets/"+tex.relative_to(live_root).as_posix()) if live_root else tex.name
         try: facts=_texture_facts(tex)
@@ -1054,6 +1057,11 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
             continue
         if r["class"] in SUPPORTED_METADATA:
             r["disposition"]="converted_source_metadata"
+            if r["class"]=="ClientEditSky" and archive is not None:
+                from converters.terrain.sli008_sky import export_sky
+                sky=export_sky(r,archive,world_dir)
+                r["sky_record"]="sky/sky.json"
+                r["diagnostics"].extend(sky["diagnostics"])
         elif r["class"] in INTERIOR_CLASSES:
             r["disposition"]="blocked"
             ref=r["properties"].get("interiorFile") or r.get("asset_id")
