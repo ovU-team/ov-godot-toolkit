@@ -158,6 +158,78 @@
   ],
   "world": "HubDay"
  },
+ "terrain_hubday": {
+  "lightmap": "tempBuilder_ter_10017.lm",
+  "max": 22,
+  "texels": [
+   {
+    "raw": [
+     10,
+     12,
+     14
+    ],
+    "xy": [
+     0,
+     0
+    ]
+   },
+   {
+    "raw": [
+     10,
+     12,
+     14
+    ],
+    "xy": [
+     100,
+     10
+    ]
+   },
+   {
+    "raw": [
+     6,
+     5,
+     5
+    ],
+    "xy": [
+     256,
+     256
+    ]
+   },
+   {
+    "raw": [
+     6,
+     5,
+     5
+    ],
+    "xy": [
+     300,
+     420
+    ]
+   },
+   {
+    "raw": [
+     10,
+     12,
+     14
+    ],
+    "xy": [
+     511,
+     511
+    ]
+   },
+   {
+    "raw": [
+     10,
+     12,
+     14
+    ],
+    "xy": [
+     250,
+     260
+    ]
+   }
+  ]
+ },
  "volcano": {
   "dif": "housing/volcano_island/1room.dif",
   "lightmap": "tempBuilder_ter_10020.lm",

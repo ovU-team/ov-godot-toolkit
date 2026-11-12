@@ -147,6 +147,25 @@ class DiscoveryTests(unittest.TestCase):
         self.assertIsNone(self.make(["a_ter_10017.lm", "b_ter_10017.lm"])[0])
 
 
+class TerrainPageTests(unittest.TestCase):
+    """Protects: 5-bit page values expand as GL does and the page maps onto the centred terrain block.
+    Truth: GL expands a 5-bit channel c to c/31 of full scale (hand: 0->0, 22->181 (22*255/31=180.97), 31->255);
+    the block is 256 squares centred on the origin (TerrainBlock::onAdd 0x08370e3c), so squareSize 8 gives corner
+    -1024 and extent 2048, squareSize 6 gives corner -768 and extent 1536 (hand-derived).
+    """
+    def test_expand(self):
+        from converters.lighting.terrain_lightmap import expand5
+        self.assertEqual([expand5(c) for c in (0, 1, 22, 31)], [0, 8, 181, 255])
+        with self.assertRaises(ValueError):
+            expand5(32)
+
+    def test_mapping(self):
+        from converters.lighting.terrain_lightmap import source_to_page_uv
+        self.assertEqual(source_to_page_uv(-1024, -1024, 8), (0.0, 0.0))
+        self.assertEqual(source_to_page_uv(1024, 0, 8), (1.0, 0.5))
+        self.assertEqual(source_to_page_uv(0, -768, 6), (0.5, 0.0))
+
+
 FIXTURE = Path(__file__).parents[1] / "fixtures/interior_instance_texels.json"
 
 
@@ -163,6 +182,8 @@ class OriginalInstancePageTests(unittest.TestCase):
         from converters.terrain.sli007_terrain_materials import parse_world_records
         root = Path(os.environ["OV_UNB057_ROOT"])
         for name, case in json.loads(FIXTURE.read_text()).items():
+            if name.startswith("terrain_"):
+                continue
             with self.subTest(case=name):
                 lm = (root / "data/live_assets/engine/terrain" / case["lightmap"]).read_bytes()
                 mission = root / "server/data" / case["mission"]
@@ -176,6 +197,19 @@ class OriginalInstancePageTests(unittest.TestCase):
                     x, y = texel["xy"]
                     offset = (y * width + x) * 3
                     self.assertEqual(list(rgb[offset:offset + 3]), texel["restored"], texel)
+
+    def test_terrain_page_known_texels(self):
+        """Truth: ImageMagick decode of the terrain PNG span in the HubDay cache (independent of lightmap.py)."""
+        from converters.lighting.lightmap import decode_lightmap
+        from converters.lighting.terrain_lightmap import expand_page, terrain_chunk
+        case = json.loads(FIXTURE.read_text())["terrain_hubday"]
+        decoded = decode_lightmap((Path(os.environ["OV_UNB057_ROOT"]) / "data/live_assets/engine/terrain" / case["lightmap"]).read_bytes())
+        rgb = decoded.artifacts[terrain_chunk(decoded)["pages"][0]["rgb_file"]]
+        self.assertEqual(max(rgb), case["max"])
+        for texel in case["texels"]:
+            x, y = texel["xy"]
+            self.assertEqual(list(rgb[(y * 512 + x) * 3:(y * 512 + x) * 3 + 3]), texel["raw"])
+        self.assertEqual(len(expand_page(rgb)), 512 * 512 * 3)
 
     def test_wrong_order_is_refused(self):
         from converters.terrain.sli007_terrain_materials import parse_world_records
