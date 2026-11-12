@@ -38,6 +38,11 @@ RENDERABLE_REPRESENTATION = "sli008.renderable.v6"
 SUPPORTED_METADATA = {"ClientEditSky", "ClientEditSun", "ClientEditPOI", "ClientEditPoiPoint", "ClientEditHomeArea", "ClientEditHomePoint"}
 INTERIOR_CLASSES = {"InteriorInstance", "ClientEditInteriorInstance"}
 INTERACTIVE_CLASS = "ClientEditInteractiveObject"
+# TSMesh types: 0 standard, 1 skin, 2 decal, 3 sorted. A sorted mesh keeps its
+# vertices and primitives like a standard one (its extra data only orders
+# translucent clusters); skin meshes keep the rest pose in initial_verts.
+PLAIN_VERTEX_MESH_TYPES = (0, 3)
+SUPPORTED_MESH_TYPES = (0, 1, 3)
 SUPPORTED_IMAGES = {".png", ".jpg", ".jpeg", ".tga", ".bmp"}
 # TSMaterialList flag bits as consumed by TSMesh::setMaterial (onverse.bin
 # 0x8390f00) and TSMaterialList::read (0x838dd4a..0x838ddcc).
@@ -167,14 +172,14 @@ def _rotate(q: tuple[float, float, float, float], v: list[float]) -> list[float]
 
 
 def _node_pose(shape: Any, index: int) -> tuple[list[float], tuple[float, float, float, float]]:
+    if index == -1:
+        # An object attached to no node (skinned meshes are driven by bones) sits in model space.
+        return [0.0, 0.0, 0.0], (0.0, 0.0, 0.0, 1.0)
     if index < 0 or index >= len(shape.nodes):
         raise ValueError("DTS object has invalid node index")
-    if any(abs(float(s) - 1.0) > 1e-6 for s in shape.node_uniform_scales):
-        raise ValueError("unsupported DTS default node scale")
-    if any(any(abs(float(c) - 1.0) > 1e-6 for c in s) for s in shape.node_aligned_scales):
-        raise ValueError("unsupported DTS default aligned scale")
-    if shape.node_arbitrary_scale_factors:
-        raise ValueError("unsupported DTS default arbitrary scale")
+    # node_uniform_scales / node_aligned_scales / node_arbitrary_scale_factors are the
+    # keyframe pools that sequences index (dtslib mapping/sequences.py appends to them
+    # per sequence); a node has no default scale, so they never affect the rest pose.
     chain: list[int] = []
     n = index
     while n >= 0:
@@ -525,7 +530,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
                 _write_obj_import_sidecar(out_world / frame["path"])
             return cached
     shape=read_shape_file(path)
-    if any(m is not None and int(m.mesh_type) not in (0,1) for m in shape.meshes):
+    if any(m is not None and int(m.mesh_type) not in SUPPORTED_MESH_TYPES for m in shape.meshes):
         raise ValueError("unsupported DTS mesh type (decal/sorted/other)")
     detail_rows=_detail_table(shape); collision_rows=_collision_details(shape)
     render_detail=next((d for d in sorted(detail_rows,key=lambda x:(-x["size"],x["detail_index"]))
@@ -543,11 +548,11 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
                 detail_geometry_blocked=detail_geometry_blocked or not ref["mesh_slot_valid"]
                 continue
             mesh=shape.meshes[ref["mesh_index"]]
-            if mesh is None or int(mesh.mesh_type) not in (0,1):
+            if mesh is None or int(mesh.mesh_type) not in SUPPORTED_MESH_TYPES:
                 collision_diagnostics.append({"code":"collision_mesh_unsupported","detail_index":detail["detail_index"],"mesh_index":ref["mesh_index"],"object_index":ref["object_index"]})
                 detail_geometry_blocked=True
                 continue
-            vs=mesh.verts if int(mesh.mesh_type)==0 else mesh.initial_verts
+            vs=mesh.verts if int(mesh.mesh_type) in PLAIN_VERTEX_MESH_TYPES else mesh.initial_verts
             if not vs:
                 collision_diagnostics.append({"code":"collision_mesh_empty","detail_index":detail["detail_index"],"mesh_index":ref["mesh_index"],"object_index":ref["object_index"]})
                 detail_geometry_blocked=True
@@ -584,12 +589,12 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         if not ref["mesh_present"]: continue
         node_pos,node_q=_node_pose(shape,int(obj.node_index))
         mesh=shape.meshes[mi]
-        if mesh is None or int(mesh.mesh_type) not in (0,1): raise ValueError("unsupported selected DTS detail mesh type")
+        if mesh is None or int(mesh.mesh_type) not in SUPPORTED_MESH_TYPES: raise ValueError("unsupported selected DTS detail mesh type")
         if any(int(prim.mat_index)&PRIM_NO_MATERIAL for prim in mesh.primitives):
             # TSMesh::setMaterial (0x8390f19) renders NoMaterial primitives untextured.
             raise ValueError("render detail primitive uses the DTS NoMaterial flag")
-        vs=mesh.verts if int(mesh.mesh_type)==0 else mesh.initial_verts
-        ns=mesh.norms if int(mesh.mesh_type)==0 else mesh.initial_norms
+        vs=mesh.verts if int(mesh.mesh_type) in PLAIN_VERTEX_MESH_TYPES else mesh.initial_verts
+        ns=mesh.norms if int(mesh.mesh_type) in PLAIN_VERTEX_MESH_TYPES else mesh.initial_norms
         ts=mesh.tverts
         if not vs or len(ns)!=len(vs): raise ValueError("DTS mesh lacks complete vertex/normal arrays")
         frame_count=int(mesh.num_mat_frames)
