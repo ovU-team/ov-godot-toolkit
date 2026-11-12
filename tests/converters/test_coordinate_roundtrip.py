@@ -18,7 +18,7 @@ class CoordinateRoundtripTests(unittest.TestCase):
         self.assertEqual(report["worlds"]["Hub2012"]["poi_count"], 75)
         self.assertEqual(report["worlds"]["Volcano_Island"]["poi_count"], 11)
         for world in report["worlds"].values():
-            self.assertEqual(len(world["terrain"]["materials"]), 8)
+            self.assertIn(len(world["terrain"]["materials"]), (11, 12))
             self.assertTrue(all(len(p["source_position"]) == 3 for p in world["pois"]))
 
     @unittest.skipUnless(SOURCE_ROOT, "select the read-only archive with ONVERSE_SOURCE_ROOT")

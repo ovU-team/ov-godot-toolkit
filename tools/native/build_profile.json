@@ -84,6 +84,7 @@
     "TextServer",
     "TextServerManager",
     "Texture2D",
+    "Texture2DArray",
     "TextureRect",
     "Theme",
     "Thread",

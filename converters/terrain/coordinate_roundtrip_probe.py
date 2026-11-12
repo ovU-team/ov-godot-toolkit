@@ -10,6 +10,9 @@ import os
 import re
 import struct
 from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 def _source_root(path: str | Path) -> Path:
     selected = Path(path).expanduser().resolve()
@@ -49,19 +52,10 @@ def pois(path: Path) -> list[dict]:
 
 
 def terrain_samples(path: Path) -> dict:
-    data = path.read_bytes()
-    if not data or data[0] != 5:
-        raise ValueError(f"unsupported TER: {path}")
-    samples = struct.unpack_from("<65536H", data, 1)
-    offset = 1 + 65536 * 2 + 65536
-    names = []
-    for _ in range(8):
-        length = data[offset]
-        offset += 1
-        names.append(data[offset : offset + length].decode("utf-8"))
-        offset += length
-    alpha = data[offset : offset + 8 * 65536]
-    return {"sha256": sha(path), "samples": samples, "materials": names, "alpha": alpha}
+    # One shared TER decoder: 13 name slots, empty names dropped, one layer map per kept name (UNB-058 research).
+    from converters.packages.sli005_world_packages import decode_legacy_ter_heightmap
+    decoded = decode_legacy_ter_heightmap(path)
+    return {"sha256": sha(path), "samples": decoded["samples"], "materials": decoded["materials"], "alpha": decoded["alpha_maps"]}
 
 
 def candidate(row: dict, terrain: dict, origin: tuple[float, float]) -> dict:
@@ -77,7 +71,7 @@ def candidate(row: dict, terrain: dict, origin: tuple[float, float]) -> dict:
     index = iy * 256 + ix
     result["terrain_height"] = terrain["samples"][index] / 32.0
     result["residual"] = elevation - result["terrain_height"]
-    result["alpha_weights"] = [terrain["alpha"][layer * 65536 + index] for layer in range(8)]
+    result["alpha_weights"] = [terrain["alpha"][layer * 65536 + index] for layer in range(len(terrain["materials"]))]
     return result
 
 

@@ -86,8 +86,9 @@ func _test_synthetic_load() -> void:
     _expect(terrain.get_surface_height(Vector3.ZERO) == 0.0, "synthetic source sampler did not return the expected floor")
     var retained_sampler: RefCounted = terrain.get("_source_samples") as RefCounted
     _expect(retained_sampler != null and retained_sampler.call("height_at", 0.0, 0.0) == 0.0, "migration sampler property must expose the prepared source heights")
-    _expect(report.get("collision_adapter", {}).get("triangle_count", -1) == 2, "synthetic collision triangle count mismatch")
-    _expect(report.get("source_surface", {}).get("vertex_count", -1) == 4, "synthetic mesh vertex count mismatch")
+    # A 2x2-sample block has 2x2 squares: the last square joins sample 1 to the wrapped sample 0 (original index & 0xff), so 8 triangles and 3x3 vertices.
+    _expect(report.get("collision_adapter", {}).get("triangle_count", -1) == 8, "synthetic collision triangle count mismatch")
+    _expect(report.get("source_surface", {}).get("vertex_count", -1) == 9, "synthetic mesh vertex count mismatch")
     _expect(report.get("source_surface", {}).get("alpha_planes", "") == "loaded", "synthetic alpha textures were not loaded")
     _expect(report.get("render_surface", "") == "source_mesh" and report.get("terrain3d", "") == "unavailable", "Terrain3D fallback report mismatch")
     terrain.queue_free()
