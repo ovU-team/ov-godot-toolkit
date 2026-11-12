@@ -42,7 +42,20 @@ TERRAIN_SOURCE_WIDTH = 256
 TERRAIN_SOURCE_HEIGHT = 256
 TERRAIN_IMPORT_WIDTH = 512
 TERRAIN_IMPORT_HEIGHT = 512
-TERRAIN_IMPORT_ORIGIN = [-2048.0, 0.0, -2048.0]
+TERRAIN_IMPORT_ORIGIN = [-2048.0, 0.0, -2048.0]  # squareSize 8; see terrain_grid_origins for other sizes
+
+
+def terrain_grid_origins(square_size: float) -> tuple[list[float], list[float]]:
+    """Return (source grid origin XY, Terrain3D import origin XYZ) for one squareSize.
+
+    The 256-sample block is centred on the world origin, so its corner sits at
+    -128 squares; the 512-sample canvas starts a further 128 squares out. The
+    values were once fixed at -1024/-2048, which is only right for squareSize 8;
+    RolePlay uses squareSize 6 and its objects fit a -768 corner (UNB-058/BASE-024 alignment check).
+    """
+    corner = -(TERRAIN_SOURCE_WIDTH // 2) * square_size
+    canvas = -(TERRAIN_IMPORT_WIDTH // 2) * square_size
+    return [corner, corner], [canvas, 0.0, canvas]
 TERRAIN_SOURCE_OFFSET_X = 128
 TERRAIN_SOURCE_OFFSET_Y = 129
 TERRAIN_HOLE_BIT = 2
@@ -672,7 +685,7 @@ def _terrain_resource(record: dict[str, Any], ter_path: Path, archive_root: Path
         "height_resource": {"path": str(height_path.relative_to(output_dir)), "samples": TERRAIN_IMPORT_WIDTH * TERRAIN_IMPORT_HEIGHT, "source_samples": decoded["size"] ** 2, "width": TERRAIN_IMPORT_WIDTH, "height": TERRAIN_IMPORT_HEIGHT, "sha256": _sha(height_path), "format": "little_endian_float32_fixed_u16_div_32_centered_512x512_canvas"},
         "padding": {"height_rows": height_encoding["padding_rows"], "height_row_count": height_encoding["padding_row_count"], "hole_bit": TERRAIN_HOLE_BIT, "control_hole_pixels": control_encoding["padding_hole_pixels"], "semantics": "deterministic edge heights marked Terrain3D holes; source emptySquares retained separately with unknown index space"},
         "opaque_suffix": {"path": str(opaque_path.relative_to(output_dir)), "bytes": opaque_path.stat().st_size, "sha256": _sha(opaque_path), "semantics": "unknown_preserved"},
-        "origin_adaptation": {"source_grid_origin": [-1024.0, -1024.0], "target_grid_origin": TERRAIN_IMPORT_ORIGIN, "source_square_size": square_size, "target_vertex_spacing": square_size, "region_size": TERRAIN_REGION_SIZE, "import_dimensions": [TERRAIN_IMPORT_WIDTH, TERRAIN_IMPORT_HEIGHT], "source_canvas_offset": [TERRAIN_SOURCE_OFFSET_X, TERRAIN_SOURCE_OFFSET_Y], "expected_regions": [[-1, -1], [0, -1], [-1, 0], [0, 0]], "axis_mapping": ["godot_x=source_x", "godot_y=source_height", "godot_z=-source_y"], "row_order": "canvas_x=128+source_x, canvas_y=384-source_y; source (0,0) maps to (-1024, +1024); padding pixels are explicit hole support", "origin_status": "binary_verified_TerrainBlock_onAdd_0x08370e3c_centered_origin"},
+        "origin_adaptation": {"source_grid_origin": terrain_grid_origins(square_size)[0], "target_grid_origin": terrain_grid_origins(square_size)[1], "source_square_size": square_size, "target_vertex_spacing": square_size, "region_size": TERRAIN_REGION_SIZE, "import_dimensions": [TERRAIN_IMPORT_WIDTH, TERRAIN_IMPORT_HEIGHT], "source_canvas_offset": [TERRAIN_SOURCE_OFFSET_X, TERRAIN_SOURCE_OFFSET_Y], "expected_regions": [[-1, -1], [0, -1], [-1, 0], [0, 0]], "axis_mapping": ["godot_x=source_x", "godot_y=source_height", "godot_z=-source_y"], "row_order": "canvas_x=128+source_x, canvas_y=384-source_y; source (0,0) maps to (-128*squareSize, +128*squareSize); padding pixels are explicit hole support", "origin_status": "binary_verified_TerrainBlock_onAdd_0x08370e3c_centered_origin"},
         "terrain3d_material_parity": "manual_approximation_no_historical_parity",
     }
     source_base_histogram = {str(value): decoded["base_material_map"].count(bytes([value])) for value in sorted(set(decoded["base_material_map"]))}
