@@ -231,6 +231,11 @@ func _textured_count(node):
             (asset / "textures").mkdir(parents=True)
             (world_dir / "placement_manifest.json").write_text('{"world_scene": null}\n')
             (world_dir / "world_object_records.json").write_text("{}\n")
+            # Protects: UNB-051 a staged package lists the world's sky record.
+            # Truth: the sky record is read by the client at res://generated/sli008/<world>/sky/sky.json
+            # (scripts/source_sky.gd), so a package without it silently shows the placeholder sky.
+            (world_dir / "sky").mkdir()
+            (world_dir / "sky/sky.json").write_text("{}\n")
             terrain_dir = project / "generated/sli007/Hub2012"
             terrain_dir.mkdir(parents=True)
             (terrain_dir / "manifest.json").write_text('{"artifact_hashes": {"terrain-world.tscn": "fixture-hash"}}\n')
@@ -297,6 +302,7 @@ func _textured_count(node):
                 "generated/sli007/Hub2012/terrain-world.tscn",
                 "generated/sli008/Hub2012/world_object_records.json",
                 "generated/sli008/Hub2012/placement_manifest.json",
+                "generated/sli008/Hub2012/sky/sky.json",
                 "generated/sli008/Hub2012/renderables/abc/mesh.obj", "generated/sli008/Hub2012/renderables/abc/mesh.obj.import",
                 "generated/sli008/Hub2012/renderables/abc/textures/t.webp", "generated/sli008/Hub2012/renderables/abc/textures/t.webp.import",
                 f".godot/imported/{mesh_product}", f".godot/imported/{tex_product}"})
