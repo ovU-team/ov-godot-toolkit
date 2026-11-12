@@ -35,7 +35,7 @@ require_dtslib()
 from dtslib import PRIM_FAN, PRIM_NO_MATERIAL, PRIM_STRIP, PRIM_TYPE_MASK, read_shape_file  # noqa: E402
 
 SCHEMA = "sli008.static-placement.v1"
-RENDERABLE_REPRESENTATION = "sli008.renderable.v6"
+RENDERABLE_REPRESENTATION = "sli008.renderable.v7"
 SUPPORTED_METADATA = {"ClientEditSky", "ClientEditSun", "ClientEditPOI", "ClientEditPoiPoint", "ClientEditHomeArea", "ClientEditHomePoint"}
 INTERIOR_CLASSES = {"InteriorInstance", "ClientEditInteriorInstance"}
 INTERACTIVE_CLASS = "ClientEditInteractiveObject"
@@ -264,7 +264,7 @@ def _collision_details(shape: Any) -> list[dict[str, Any]]:
             if detail["name"].casefold().startswith("collision-")]
 
 
-def _material_policy(flags: int, alpha: dict[str, Any] | None = None) -> tuple[str,str,str,list[dict[str,Any]]]:
+def _material_policy(flags: int, alpha: dict[str, Any] | None = None, ifl_resolved: bool = False) -> tuple[str,str,str,list[dict[str,Any]]]:
     """Render policy decided by DTS material flags exactly as TSMesh::setMaterial.
 
     onverse.bin 0x8390f00: Translucent (0x4) enables GL_BLEND and disables depth
@@ -277,8 +277,8 @@ def _material_policy(flags: int, alpha: dict[str, Any] | None = None) -> tuple[s
     disabled (0x839102c). Texture alpha statistics do not change this choice,
     so they are retained as metadata only.
     """
-    if flags & MAT_IFL_MATERIAL:
-        return "unresolved","ifl_material","low",[{"code":"material_ifl_animation_unsupported","message":"IFL material names are nulled by TSMaterialList::read (0x838ddcc); animated IFL frames are not converted."}]
+    if flags & MAT_IFL_MATERIAL and not ifl_resolved:
+        return "unresolved","ifl_material","low",[{"code":"material_ifl_animation_unsupported","message":"The IFL frame list could not be resolved to a texture; the material stays blocked."}]
     if flags & MAT_TRANSLUCENT:
         if flags & MAT_ADDITIVE:
             return "additive","dts_translucent_additive_flags_glBlendFunc_src_alpha_one","high",[]
@@ -288,6 +288,106 @@ def _material_policy(flags: int, alpha: dict[str, Any] | None = None) -> tuple[s
     if flags & MAT_NEVER_ENV_MAP:
         return "cutout","dts_never_env_map_opaque_alpha_test_greater_0_5","high",[]
     return "opaque","dts_opaque_flags_blend_and_alpha_test_disabled","high",[]
+
+
+# TSShape::readIflMaterials (2015 client 0x6277e0): one row per non-empty line of the .ifl,
+# "<bitmap>[.ext] [dwell]"; dwell defaults to 1 when absent or zero. Row end times are the
+# cumulative dwell count times the float 0x78ea70 (0.03333333507180214, about 1/30 s).
+IFL_SECONDS_PER_DWELL = struct.unpack("<d", bytes.fromhex("000000201111a13f"))[0]
+
+
+def _f32(value: float) -> float:
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def parse_ifl(text: str) -> list[dict[str, Any]]:
+    """Parse an IFL file the way TSShape::readIflMaterials does (0x6277e0)."""
+    rows: list[dict[str, Any]] = []
+    cumulative = 0
+    for line in text.splitlines():
+        line = line.replace("\t", " ").lstrip(" ")
+        if not line:
+            continue
+        name, _, rest = line.partition(" ")
+        rest = rest.lstrip(" ")
+        digits = re.match(r"[+-]?\d+", rest)
+        dwell = int(digits.group()) if digits else 0
+        if dwell == 0:
+            dwell = 1
+        name = name.split(".", 1)[0]
+        if not name:
+            continue
+        cumulative += dwell
+        rows.append({"name": name, "dwell": dwell, "end_seconds": _f32(_f32(float(cumulative)) * _f32(IFL_SECONDS_PER_DWELL))})
+    return rows
+
+
+def ifl_frame_at(rows: list[dict[str, Any]], seconds: float) -> int:
+    """Frame TSShapeInstance::animateIfls (0x615330) shows at sequence time `seconds`.
+
+    The first row whose cumulative end time is not before the time; a time past the
+    last end time wraps by whole multiples of the total.
+    """
+    total = rows[-1]["end_seconds"]
+    if seconds > total > 0:
+        seconds = seconds - total * math.floor(seconds / total)
+    for index, row in enumerate(rows):
+        if seconds <= row["end_seconds"]:
+            return index
+    return len(rows) - 1
+
+
+def _find_ifl(shape_path: Path, name: str) -> Path | None:
+    """The .ifl is opened as "<shape directory>/<name>" (0x6277e0); match case-insensitively."""
+    wanted = name.replace("\\", "/").casefold()
+    folder = shape_path.parent
+    try:
+        for entry in folder.iterdir():
+            if entry.name.casefold() == wanted and entry.is_file():
+                return entry
+    except OSError:
+        return None
+    return None
+
+
+def _ifl_animation(shape: Any, shape_path: Path, slot: int) -> tuple[int, str, list[dict[str, Any]]] | None:
+    """(ifl index, ifl file name, parsed rows) for the IFL material that drives `slot`."""
+    for index, entry in enumerate(shape.ifl_materials):
+        raw = entry.raw if hasattr(entry, "raw") else entry
+        if int(raw[1]) != slot:
+            continue
+        name = str(shape.names[int(raw[0])])
+        path = _find_ifl(shape_path, name)
+        if path is None:
+            return None
+        rows = parse_ifl(path.read_text(encoding="latin-1"))
+        return (index, name, rows) if rows else None
+    return None
+
+
+def _ifl_record(ifl: tuple[int, str, list[dict[str, Any]]], lookups: list[dict[str, Any]], asset_dir: Path, shape_path: Path) -> dict[str, Any]:
+    """Copy each resolved frame texture beside the mesh and describe the frame timeline.
+
+    The timeline is source data for a runtime to play (frame = ifl_frame_at at the time of the
+    driving sequence); the static material uses frame 0.
+    """
+    tex_dir = asset_dir / "textures"; tex_dir.mkdir(exist_ok=True)
+    frames: list[dict[str, Any]] = []; unresolved: list[str] = []
+    for row, lookup in zip(ifl[2], lookups):
+        frame = {"name": row["name"], "dwell": row["dwell"], "end_seconds": row["end_seconds"], "export_path": None}
+        tex = lookup.get("path") if lookup["status"] == "resolved" else None
+        if tex is not None and tex.suffix.lower() in GODOT_IMPORTABLE_IMAGES and not lookup.get("alpha_companion"):
+            out = tex_dir / (sha(tex) + tex.suffix.lower())
+            if not out.exists(): shutil.copyfile(tex, out)
+            write_mipmapped_texture_import_sidecar(out)
+            frame["export_path"] = f"textures/{out.name}"
+        else:
+            unresolved.append(row["name"])
+        frames.append(frame)
+    return {"ifl_file": ifl[1], "ifl_index": ifl[0], "frames": frames, "total_seconds": frames[-1]["end_seconds"],
+            "unresolved_frames": unresolved,
+            "timing": {"seconds_per_dwell": IFL_SECONDS_PER_DWELL, "dwell_source": "TSShape::readIflMaterials 0x6277e0 (constant 0x78ea70)",
+                       "frame_selection": "TSShapeInstance::animateIfls 0x615330: first row with sequence time <= end_seconds, wrapping by the total"}}
 
 
 def _material_render_options(flags: int) -> dict[str, Any]:
@@ -670,7 +770,13 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         mtl.extend([f"newmtl {name}","Ka 0.200000 0.200000 0.200000","Kd 0.800000 0.800000 0.800000","Ks 0.000000 0.000000 0.000000","d 1.0","illum 2"])
         flags=int(mat.flags); policy,basis,confidence,policy_diags=_material_policy(flags)
         options=_material_render_options(flags)
-        lookup=resolve_torque_texture(texture_index,path,"" if flags&MAT_IFL_MATERIAL else str(mat.basename))
+        ifl=_ifl_animation(shape,path,slot) if flags&MAT_IFL_MATERIAL else None
+        if ifl:
+            # Each row names a bitmap loaded like any material texture; the first row is the static frame.
+            frame_lookups=[resolve_torque_texture(texture_index,path,row["name"]) for row in ifl[2]]
+            lookup=frame_lookups[0]
+        else:
+            lookup=resolve_torque_texture(texture_index,path,"" if flags&MAT_IFL_MATERIAL else str(mat.basename))
         lookup_record={"status":lookup["status"],"resource_path":lookup.get("resource_path"),"attempt_count":len(lookup["attempts"]),"rule":"MaterialList::loadMaterial %s/%s + TextureManager::loadTexture parent walk, extensions ['',.jpg,.png,.gif,.bmp], case-insensitive"}
         texture=None
         tex=lookup.get("path") if lookup["status"]=="resolved" else None
@@ -698,7 +804,14 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
             reason=unsupported_reason or ("material_ifl_animation_unsupported" if flags&MAT_IFL_MATERIAL else lookup["status"])
             material_diag.append({"code":reason,"material_slot":slot,"source_name":mat.name,"torque_lookup":lookup_record,"candidate_count":lookup.get("candidate_count",0)})
             policy_diags=[*policy_diags,{"code":reason,"message":"Texture resolution is unresolved; no texture is assigned to the explicit Godot material."}]
-        policy,basis,confidence,alpha_diags=_material_policy(flags, texture)
+        ifl_record=None
+        if ifl and texture is not None:
+            ifl_record=_ifl_record(ifl,frame_lookups,asset_dir,path)
+            if ifl_record["unresolved_frames"]:
+                material_diag.append({"code":"ifl_frame_unresolved","material_slot":slot,"source_name":mat.name,"frames":ifl_record["unresolved_frames"]})
+            sequences=[{"name":str(shape.names[int(q.name_index)]),"duration_seconds":float(q.duration),"cyclic":bool(int(q.flags)&16)} for q in shape.sequences if q.ifl_matters.test(ifl[0])]
+            ifl_record["sequences"]=sequences
+        policy,basis,confidence,alpha_diags=_material_policy(flags, texture, ifl_resolved=ifl_record is not None)
         policy_diags=[*policy_diags,*alpha_diags]
         if options.get("diagnostic"): policy_diags=[*policy_diags,options["diagnostic"]]
         if texture and texture.get("diagnostic"):
@@ -718,7 +831,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
             _godot_material(material_path,policy,texture_ext,unshaded=options["unshaded"],texture_repeat=options["texture_repeat"])
             resource_ref=str(material_path.relative_to(out_world))
         decoded={"translucent":bool(flags&MAT_TRANSLUCENT),"additive":bool(flags&MAT_ADDITIVE),"subtractive":bool(flags&MAT_SUBTRACTIVE),"self_illuminating":bool(flags&MAT_SELF_ILLUMINATING),"never_env_map":bool(flags&MAT_NEVER_ENV_MAP),"s_wrap":bool(flags&MAT_S_WRAP),"t_wrap":bool(flags&MAT_T_WRAP),"ifl":bool(flags&MAT_IFL_MATERIAL)}
-        materials.append({"material_slot":slot,"used_by_surface":used,"source_name":mat.name,"raw_flags":flags,"decoded_intent":decoded,"declared_policy":policy,"policy_basis":basis,"confidence":confidence,"render_options":{k:v for k,v in options.items() if k!="diagnostic"},"texture":texture,"texture_lookup":lookup_record,"godot_resource":resource_ref,"diagnostics":policy_diags})
+        materials.append({"material_slot":slot,"used_by_surface":used,"source_name":mat.name,"raw_flags":flags,"decoded_intent":decoded,"declared_policy":policy,"policy_basis":basis,"confidence":confidence,"render_options":{k:v for k,v in options.items() if k!="diagnostic"},"texture":texture,"texture_lookup":lookup_record,"godot_resource":resource_ref,"ifl_animation":ifl_record,"diagnostics":policy_diags})
         mtl.append("")
     def write_obj(destination: Path, uv_values: list[list[float]]) -> None:
         obj=["# deterministic SLI-008 conversion","mtllib mesh.mtl"]
