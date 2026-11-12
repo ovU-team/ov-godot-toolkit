@@ -7,14 +7,17 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 
 uniform sampler2D alpha_0123 : filter_linear, repeat_disable;
 uniform sampler2D alpha_4567 : filter_linear, repeat_disable;
-uniform sampler2D layer_0 : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D layer_1 : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D layer_2 : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D layer_3 : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D layer_4 : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D layer_5 : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D layer_6 : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D layer_7 : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D layer_0 : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D layer_1 : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D layer_2 : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D layer_3 : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D layer_4 : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D layer_5 : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D layer_6 : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D layer_7 : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+// Sampling (UNB-049, UNB-058): the original samples terrain textures trilinearly (OpenGL::textureTrilinear in every
+// preset above 1) and adds anisotropy from preset 3 (OpenGL::textureAnisotropy). The anisotropic hint follows the
+// viewport's anisotropic_filtering_level, which the client maps from that preset; at level 0 it is plain trilinear.
 // Blender::addSourceTexture (0x08363fc0): one repeat per 8 squares = 64 m.
 uniform float layer_tile_meters = 64.0;
 
