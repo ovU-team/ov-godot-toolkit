@@ -18,7 +18,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / 'converters' / 'ui'))  # gui_converter_pilot imports ui_profiles as a top-level module
 from converters.ui.ui_conversion import convert_corpus
-from converters.ui.gui_converter_pilot import _extract_directory_registrations, command_registry_key
+from converters.ui.gui_converter_pilot import _extract_directory_registrations, command_registry_key, TorqueBitmapResolver
 
 DIRECTORY = 'client/locationsystem/ui/directory'
 SCREENS = ['client/ui/mainMenu.gui', 'client/ui/optionsDlg.gui',
@@ -84,9 +84,33 @@ def bind_native_node_types(scene_text: str, scripts_root: Path) -> tuple[str, in
                 changed += 1
     return ''.join(lines), changed
 
+CHAT_HUD_SCRIPT = 'client/gameMode/ui/chatHud.cs'
+
+def stage_chat_icons(source: Path, output: Path, resource_prefix: str) -> dict:
+    """Stage the line icons that MainChatHUD::GetIcon returns.
+
+    The chat GUI file names only the tab icons; the script picks every other icon
+    at run time, so no GUI conversion reaches them. Returns icon name -> res:// path.
+    A path the script names that the archive lacks is an error, not a silent gap.
+    """
+    text = (source / CHAT_HUD_SCRIPT).read_text()
+    function = re.search(r'function MainChatHUD::GetIcon\(.*?\n\}\n', text, re.S)
+    if function is None:
+        raise ValueError('MainChatHUD::GetIcon not found in ' + CHAT_HUD_SCRIPT)
+    paths = re.findall(r'return "(onverse/data/live_assets/[^"]+)";', function.group(0))
+    resolver = TorqueBitmapResolver(source / 'data/live_assets', output, resource_prefix)
+    icons = {}
+    for raw in paths:
+        resolved = resolver.resolve(raw)
+        if not resolved.get('resource_path'):
+            raise ValueError('chat icon missing from the source archive: ' + raw)
+        icons[Path(raw).stem] = resolved['resource_path']
+    return icons
+
 def build(source: Path, project: Path, world_records_root: Path | None = None) -> dict:
     output = project / 'generated/legacy_ui'
     result = convert_corpus(source, output, project, source_asset_root=source / 'data/live_assets', screens=selected_screens(source))
+    chat_icons = stage_chat_icons(source, output, 'res://generated/legacy_ui')
     regions, locations = _extract_directory_registrations(source / DIRECTORY / 'directoryGUI.cs', source / DIRECTORY)
     # Native control types: scripts live in the consuming project (project/scripts); without them nothing is rebound.
     if (project / 'scripts').is_dir():
@@ -117,7 +141,7 @@ def build(source: Path, project: Path, world_records_root: Path | None = None) -
             points[world][poi] = {'position': [position[0], position[2], -position[1]],
                 'source_span': record.get('source_span'), 'records_sha256': hashlib.sha256(records_path.read_bytes()).hexdigest()}
     manifest = {'schema_version': 1, 'spawn_points': points, 'publishable': result['publishable'], 'source_ui_manifest_sha256': result['manifest_sha256'], 'integration': 'explicit source GUI composition, not general script translation',
-                'scenes': scenes, 'regions': regions, 'locations': locations,
+                'scenes': scenes, 'chat_icons': chat_icons, 'regions': regions, 'locations': locations,
                 'quality_presets': qualities, 'quality_source_sha256': hashlib.sha256(quality_text.encode()).hexdigest(),
                 'command_keys': {command: command_registry_key(command) for command in commands}}
     (output / 'application_manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')

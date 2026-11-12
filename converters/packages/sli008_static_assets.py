@@ -35,9 +35,17 @@ require_dtslib()
 from dtslib import PRIM_FAN, PRIM_NO_MATERIAL, PRIM_STRIP, PRIM_TYPE_MASK, read_shape_file  # noqa: E402
 
 SCHEMA = "sli008.static-placement.v1"
-RENDERABLE_REPRESENTATION = "sli008.renderable.v6"
+RENDERABLE_REPRESENTATION = "sli008.renderable.v8"
 SUPPORTED_METADATA = {"ClientEditSky", "ClientEditSun", "ClientEditPOI", "ClientEditPoiPoint", "ClientEditHomeArea", "ClientEditHomePoint"}
 INTERIOR_CLASSES = {"InteriorInstance", "ClientEditInteriorInstance"}
+INTERACTIVE_CLASS = "ClientEditInteractiveObject"
+# Icefall holds stock Torque `TSStatic` objects beside the ClientEdit ones.
+STATIC_CLASSES = {"ClientEditTSStatic", "TSStatic"}
+# TSMesh types: 0 standard, 1 skin, 2 decal, 3 sorted. A sorted mesh keeps its
+# vertices and primitives like a standard one (its extra data only orders
+# translucent clusters); skin meshes keep the rest pose in initial_verts.
+PLAIN_VERTEX_MESH_TYPES = (0, 3)
+SUPPORTED_MESH_TYPES = (0, 1, 3)
 SUPPORTED_IMAGES = {".png", ".jpg", ".jpeg", ".tga", ".bmp"}
 # TSMaterialList flag bits as consumed by TSMesh::setMaterial (onverse.bin
 # 0x8390f00) and TSMaterialList::read (0x838dd4a..0x838ddcc).
@@ -70,14 +78,23 @@ def canonical(value: Any) -> bytes:
     return (json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode()
 
 
+ASSET_ROOTS = ("~/data/live_assets/", "~/data/KrakroX/")
+
+
 def safe_asset(reference: Any, archive_root: Path | None) -> Path | None:
-    if not isinstance(reference, str) or not reference.startswith("~/data/live_assets/") or archive_root is None:
+    """Resolve a `~/data/...` reference to a file under one of ASSET_ROOTS.
+
+    `~` is the mod root, so the original also loads `~/data/KrakroX/*`
+    (Icefall's stock-class statics and interiors) from the same data folder.
+    """
+    prefix = next((p for p in ASSET_ROOTS if isinstance(reference, str) and reference.startswith(p)), None)
+    if prefix is None or archive_root is None:
         return None
-    rel = reference.removeprefix("~/data/live_assets/").replace("\\", "/")
+    rel = reference.removeprefix(prefix).replace("\\", "/")
     pure = PurePosixPath(rel)
     if pure.is_absolute() or not rel or any(part in ("", ".", "..") for part in pure.parts):
         return None
-    root = (archive_root / "data/live_assets").resolve()
+    root = (archive_root / prefix.removeprefix("~/").rstrip("/")).resolve()
     candidate = root.joinpath(*pure.parts)
     try:
         resolved = candidate.resolve(strict=True)
@@ -167,14 +184,14 @@ def _rotate(q: tuple[float, float, float, float], v: list[float]) -> list[float]
 
 
 def _node_pose(shape: Any, index: int) -> tuple[list[float], tuple[float, float, float, float]]:
+    if index == -1:
+        # An object attached to no node (skinned meshes are driven by bones) sits in model space.
+        return [0.0, 0.0, 0.0], (0.0, 0.0, 0.0, 1.0)
     if index < 0 or index >= len(shape.nodes):
         raise ValueError("DTS object has invalid node index")
-    if any(abs(float(s) - 1.0) > 1e-6 for s in shape.node_uniform_scales):
-        raise ValueError("unsupported DTS default node scale")
-    if any(any(abs(float(c) - 1.0) > 1e-6 for c in s) for s in shape.node_aligned_scales):
-        raise ValueError("unsupported DTS default aligned scale")
-    if shape.node_arbitrary_scale_factors:
-        raise ValueError("unsupported DTS default arbitrary scale")
+    # node_uniform_scales / node_aligned_scales / node_arbitrary_scale_factors are the
+    # keyframe pools that sequences index (dtslib mapping/sequences.py appends to them
+    # per sequence); a node has no default scale, so they never affect the rest pose.
     chain: list[int] = []
     n = index
     while n >= 0:
@@ -247,7 +264,7 @@ def _collision_details(shape: Any) -> list[dict[str, Any]]:
             if detail["name"].casefold().startswith("collision-")]
 
 
-def _material_policy(flags: int, alpha: dict[str, Any] | None = None) -> tuple[str,str,str,list[dict[str,Any]]]:
+def _material_policy(flags: int, alpha: dict[str, Any] | None = None, ifl_resolved: bool = False) -> tuple[str,str,str,list[dict[str,Any]]]:
     """Render policy decided by DTS material flags exactly as TSMesh::setMaterial.
 
     onverse.bin 0x8390f00: Translucent (0x4) enables GL_BLEND and disables depth
@@ -260,8 +277,8 @@ def _material_policy(flags: int, alpha: dict[str, Any] | None = None) -> tuple[s
     disabled (0x839102c). Texture alpha statistics do not change this choice,
     so they are retained as metadata only.
     """
-    if flags & MAT_IFL_MATERIAL:
-        return "unresolved","ifl_material","low",[{"code":"material_ifl_animation_unsupported","message":"IFL material names are nulled by TSMaterialList::read (0x838ddcc); animated IFL frames are not converted."}]
+    if flags & MAT_IFL_MATERIAL and not ifl_resolved:
+        return "unresolved","ifl_material","low",[{"code":"material_ifl_animation_unsupported","message":"The IFL frame list could not be resolved to a texture; the material stays blocked."}]
     if flags & MAT_TRANSLUCENT:
         if flags & MAT_ADDITIVE:
             return "additive","dts_translucent_additive_flags_glBlendFunc_src_alpha_one","high",[]
@@ -271,6 +288,106 @@ def _material_policy(flags: int, alpha: dict[str, Any] | None = None) -> tuple[s
     if flags & MAT_NEVER_ENV_MAP:
         return "cutout","dts_never_env_map_opaque_alpha_test_greater_0_5","high",[]
     return "opaque","dts_opaque_flags_blend_and_alpha_test_disabled","high",[]
+
+
+# TSShape::readIflMaterials (2015 client 0x6277e0): one row per non-empty line of the .ifl,
+# "<bitmap>[.ext] [dwell]"; dwell defaults to 1 when absent or zero. Row end times are the
+# cumulative dwell count times the float 0x78ea70 (0.03333333507180214, about 1/30 s).
+IFL_SECONDS_PER_DWELL = struct.unpack("<d", bytes.fromhex("000000201111a13f"))[0]
+
+
+def _f32(value: float) -> float:
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def parse_ifl(text: str) -> list[dict[str, Any]]:
+    """Parse an IFL file the way TSShape::readIflMaterials does (0x6277e0)."""
+    rows: list[dict[str, Any]] = []
+    cumulative = 0
+    for line in text.splitlines():
+        line = line.replace("\t", " ").lstrip(" ")
+        if not line:
+            continue
+        name, _, rest = line.partition(" ")
+        rest = rest.lstrip(" ")
+        digits = re.match(r"[+-]?\d+", rest)
+        dwell = int(digits.group()) if digits else 0
+        if dwell == 0:
+            dwell = 1
+        name = name.split(".", 1)[0]
+        if not name:
+            continue
+        cumulative += dwell
+        rows.append({"name": name, "dwell": dwell, "end_seconds": _f32(_f32(float(cumulative)) * _f32(IFL_SECONDS_PER_DWELL))})
+    return rows
+
+
+def ifl_frame_at(rows: list[dict[str, Any]], seconds: float) -> int:
+    """Frame TSShapeInstance::animateIfls (0x615330) shows at sequence time `seconds`.
+
+    The first row whose cumulative end time is not before the time; a time past the
+    last end time wraps by whole multiples of the total.
+    """
+    total = rows[-1]["end_seconds"]
+    if seconds > total > 0:
+        seconds = seconds - total * math.floor(seconds / total)
+    for index, row in enumerate(rows):
+        if seconds <= row["end_seconds"]:
+            return index
+    return len(rows) - 1
+
+
+def _find_ifl(shape_path: Path, name: str) -> Path | None:
+    """The .ifl is opened as "<shape directory>/<name>" (0x6277e0); match case-insensitively."""
+    wanted = name.replace("\\", "/").casefold()
+    folder = shape_path.parent
+    try:
+        for entry in folder.iterdir():
+            if entry.name.casefold() == wanted and entry.is_file():
+                return entry
+    except OSError:
+        return None
+    return None
+
+
+def _ifl_animation(shape: Any, shape_path: Path, slot: int) -> tuple[int, str, list[dict[str, Any]]] | None:
+    """(ifl index, ifl file name, parsed rows) for the IFL material that drives `slot`."""
+    for index, entry in enumerate(shape.ifl_materials):
+        raw = entry.raw if hasattr(entry, "raw") else entry
+        if int(raw[1]) != slot:
+            continue
+        name = str(shape.names[int(raw[0])])
+        path = _find_ifl(shape_path, name)
+        if path is None:
+            return None
+        rows = parse_ifl(path.read_text(encoding="latin-1"))
+        return (index, name, rows) if rows else None
+    return None
+
+
+def _ifl_record(ifl: tuple[int, str, list[dict[str, Any]]], lookups: list[dict[str, Any]], asset_dir: Path, shape_path: Path) -> dict[str, Any]:
+    """Copy each resolved frame texture beside the mesh and describe the frame timeline.
+
+    The timeline is source data for a runtime to play (frame = ifl_frame_at at the time of the
+    driving sequence); the static material uses frame 0.
+    """
+    tex_dir = asset_dir / "textures"; tex_dir.mkdir(exist_ok=True)
+    frames: list[dict[str, Any]] = []; unresolved: list[str] = []
+    for row, lookup in zip(ifl[2], lookups):
+        frame = {"name": row["name"], "dwell": row["dwell"], "end_seconds": row["end_seconds"], "export_path": None}
+        tex = lookup.get("path") if lookup["status"] == "resolved" else None
+        if tex is not None and tex.suffix.lower() in GODOT_IMPORTABLE_IMAGES and not lookup.get("alpha_companion"):
+            out = tex_dir / (sha(tex) + tex.suffix.lower())
+            if not out.exists(): shutil.copyfile(tex, out)
+            write_mipmapped_texture_import_sidecar(out)
+            frame["export_path"] = f"textures/{out.name}"
+        else:
+            unresolved.append(row["name"])
+        frames.append(frame)
+    return {"ifl_file": ifl[1], "ifl_index": ifl[0], "frames": frames, "total_seconds": frames[-1]["end_seconds"],
+            "unresolved_frames": unresolved,
+            "timing": {"seconds_per_dwell": IFL_SECONDS_PER_DWELL, "dwell_source": "TSShape::readIflMaterials 0x6277e0 (constant 0x78ea70)",
+                       "frame_selection": "TSShapeInstance::animateIfls 0x615330: first row with sequence time <= end_seconds, wrapping by the total"}}
 
 
 def _material_render_options(flags: int) -> dict[str, Any]:
@@ -525,7 +642,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
                 _write_obj_import_sidecar(out_world / frame["path"])
             return cached
     shape=read_shape_file(path)
-    if any(m is not None and int(m.mesh_type) not in (0,1) for m in shape.meshes):
+    if any(m is not None and int(m.mesh_type) not in SUPPORTED_MESH_TYPES for m in shape.meshes):
         raise ValueError("unsupported DTS mesh type (decal/sorted/other)")
     detail_rows=_detail_table(shape); collision_rows=_collision_details(shape)
     render_detail=next((d for d in sorted(detail_rows,key=lambda x:(-x["size"],x["detail_index"]))
@@ -543,11 +660,11 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
                 detail_geometry_blocked=detail_geometry_blocked or not ref["mesh_slot_valid"]
                 continue
             mesh=shape.meshes[ref["mesh_index"]]
-            if mesh is None or int(mesh.mesh_type) not in (0,1):
+            if mesh is None or int(mesh.mesh_type) not in SUPPORTED_MESH_TYPES:
                 collision_diagnostics.append({"code":"collision_mesh_unsupported","detail_index":detail["detail_index"],"mesh_index":ref["mesh_index"],"object_index":ref["object_index"]})
                 detail_geometry_blocked=True
                 continue
-            vs=mesh.verts if int(mesh.mesh_type)==0 else mesh.initial_verts
+            vs=mesh.verts if int(mesh.mesh_type) in PLAIN_VERTEX_MESH_TYPES else mesh.initial_verts
             if not vs:
                 collision_diagnostics.append({"code":"collision_mesh_empty","detail_index":detail["detail_index"],"mesh_index":ref["mesh_index"],"object_index":ref["object_index"]})
                 detail_geometry_blocked=True
@@ -584,12 +701,12 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         if not ref["mesh_present"]: continue
         node_pos,node_q=_node_pose(shape,int(obj.node_index))
         mesh=shape.meshes[mi]
-        if mesh is None or int(mesh.mesh_type) not in (0,1): raise ValueError("unsupported selected DTS detail mesh type")
+        if mesh is None or int(mesh.mesh_type) not in SUPPORTED_MESH_TYPES: raise ValueError("unsupported selected DTS detail mesh type")
         if any(int(prim.mat_index)&PRIM_NO_MATERIAL for prim in mesh.primitives):
             # TSMesh::setMaterial (0x8390f19) renders NoMaterial primitives untextured.
             raise ValueError("render detail primitive uses the DTS NoMaterial flag")
-        vs=mesh.verts if int(mesh.mesh_type)==0 else mesh.initial_verts
-        ns=mesh.norms if int(mesh.mesh_type)==0 else mesh.initial_norms
+        vs=mesh.verts if int(mesh.mesh_type) in PLAIN_VERTEX_MESH_TYPES else mesh.initial_verts
+        ns=mesh.norms if int(mesh.mesh_type) in PLAIN_VERTEX_MESH_TYPES else mesh.initial_norms
         ts=mesh.tverts
         if not vs or len(ns)!=len(vs): raise ValueError("DTS mesh lacks complete vertex/normal arrays")
         frame_count=int(mesh.num_mat_frames)
@@ -632,7 +749,11 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
             if slot>=len(shape.materials): raise ValueError("DTS surface references missing material slot")
             for tri in tris: faces.append((slot,(base+tri[0]+1, base+tri[1]+1, base+tri[2]+1)))
             material_slots.append(slot)
-    if not verts or not faces: raise ValueError("DTS contains no supported static renderable geometry")
+    # A shape with only Collision-* geometry (platform_collision.dts) draws nothing in the
+    # original and still collides, so it converts as an invisible static; the check that
+    # collision really exists comes with the collision document below.
+    collision_only=not verts or not faces
+    if collision_only and not collision_faces: raise ValueError("DTS contains no supported static renderable geometry")
     agreement=0
     for _,(a,b,c) in faces:
         pa,pb,pc=verts[a-1],verts[b-1],verts[c-1]
@@ -653,7 +774,13 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         mtl.extend([f"newmtl {name}","Ka 0.200000 0.200000 0.200000","Kd 0.800000 0.800000 0.800000","Ks 0.000000 0.000000 0.000000","d 1.0","illum 2"])
         flags=int(mat.flags); policy,basis,confidence,policy_diags=_material_policy(flags)
         options=_material_render_options(flags)
-        lookup=resolve_torque_texture(texture_index,path,"" if flags&MAT_IFL_MATERIAL else str(mat.basename))
+        ifl=_ifl_animation(shape,path,slot) if flags&MAT_IFL_MATERIAL else None
+        if ifl:
+            # Each row names a bitmap loaded like any material texture; the first row is the static frame.
+            frame_lookups=[resolve_torque_texture(texture_index,path,row["name"]) for row in ifl[2]]
+            lookup=frame_lookups[0]
+        else:
+            lookup=resolve_torque_texture(texture_index,path,"" if flags&MAT_IFL_MATERIAL else str(mat.basename))
         lookup_record={"status":lookup["status"],"resource_path":lookup.get("resource_path"),"attempt_count":len(lookup["attempts"]),"rule":"MaterialList::loadMaterial %s/%s + TextureManager::loadTexture parent walk, extensions ['',.jpg,.png,.gif,.bmp], case-insensitive"}
         texture=None
         tex=lookup.get("path") if lookup["status"]=="resolved" else None
@@ -681,7 +808,14 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
             reason=unsupported_reason or ("material_ifl_animation_unsupported" if flags&MAT_IFL_MATERIAL else lookup["status"])
             material_diag.append({"code":reason,"material_slot":slot,"source_name":mat.name,"torque_lookup":lookup_record,"candidate_count":lookup.get("candidate_count",0)})
             policy_diags=[*policy_diags,{"code":reason,"message":"Texture resolution is unresolved; no texture is assigned to the explicit Godot material."}]
-        policy,basis,confidence,alpha_diags=_material_policy(flags, texture)
+        ifl_record=None
+        if ifl and texture is not None:
+            ifl_record=_ifl_record(ifl,frame_lookups,asset_dir,path)
+            if ifl_record["unresolved_frames"]:
+                material_diag.append({"code":"ifl_frame_unresolved","material_slot":slot,"source_name":mat.name,"frames":ifl_record["unresolved_frames"]})
+            sequences=[{"name":str(shape.names[int(q.name_index)]),"duration_seconds":float(q.duration),"cyclic":bool(int(q.flags)&16)} for q in shape.sequences if q.ifl_matters.test(ifl[0])]
+            ifl_record["sequences"]=sequences
+        policy,basis,confidence,alpha_diags=_material_policy(flags, texture, ifl_resolved=ifl_record is not None)
         policy_diags=[*policy_diags,*alpha_diags]
         if options.get("diagnostic"): policy_diags=[*policy_diags,options["diagnostic"]]
         if texture and texture.get("diagnostic"):
@@ -701,7 +835,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
             _godot_material(material_path,policy,texture_ext,unshaded=options["unshaded"],texture_repeat=options["texture_repeat"])
             resource_ref=str(material_path.relative_to(out_world))
         decoded={"translucent":bool(flags&MAT_TRANSLUCENT),"additive":bool(flags&MAT_ADDITIVE),"subtractive":bool(flags&MAT_SUBTRACTIVE),"self_illuminating":bool(flags&MAT_SELF_ILLUMINATING),"never_env_map":bool(flags&MAT_NEVER_ENV_MAP),"s_wrap":bool(flags&MAT_S_WRAP),"t_wrap":bool(flags&MAT_T_WRAP),"ifl":bool(flags&MAT_IFL_MATERIAL)}
-        materials.append({"material_slot":slot,"used_by_surface":used,"source_name":mat.name,"raw_flags":flags,"decoded_intent":decoded,"declared_policy":policy,"policy_basis":basis,"confidence":confidence,"render_options":{k:v for k,v in options.items() if k!="diagnostic"},"texture":texture,"texture_lookup":lookup_record,"godot_resource":resource_ref,"diagnostics":policy_diags})
+        materials.append({"material_slot":slot,"used_by_surface":used,"source_name":mat.name,"raw_flags":flags,"decoded_intent":decoded,"declared_policy":policy,"policy_basis":basis,"confidence":confidence,"render_options":{k:v for k,v in options.items() if k!="diagnostic"},"texture":texture,"texture_lookup":lookup_record,"godot_resource":resource_ref,"ifl_animation":ifl_record,"diagnostics":policy_diags})
         mtl.append("")
     def write_obj(destination: Path, uv_values: list[list[float]]) -> None:
         obj=["# deterministic SLI-008 conversion","mtllib mesh.mtl"]
@@ -754,7 +888,8 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
             write_obj(frame_path,frame_uvs)
             frame_meshes.append({"path":str(frame_path.relative_to(out_world)),"keyframe":keyframe,"object_material_frames":state_indices,"sha256":sha(frame_path)})
         uv_animation={"sequence_name":shape.name(sequence.name_index),"sequence_flags":int(sequence.flags),"duration_seconds":float(sequence.duration),"keyframe_count":int(sequence.num_keyframes),"frame_duration_seconds":float(sequence.duration)/int(sequence.num_keyframes),"material_frame_objects":sorted(item["object_index"] for item in mesh_uv_frames if sequence.mat_frame_matters.test(item["object_index"])),"uv_frame_counts":{str(item["object_index"]):item["frame_count"] for item in mesh_uv_frames},"frame_meshes":frame_meshes,"mapping_basis":"DTS Sequence.base_object_state + object_union_ordinal*keyframe_count + keyframe -> ObjectState.mat_frame_index; each mesh UV frame is a vertex_count-sized slice of its tverts array"}
-    bounds={"min":[min(v[i] for v in verts) for i in range(3)],"max":[max(v[i] for v in verts) for i in range(3)],"coordinate_space":"godot_asset_local"}
+    bound_points=collision_vertices if collision_only else verts
+    bounds={"min":[min(v[i] for v in bound_points) for i in range(3)],"max":[max(v[i] for v in bound_points) for i in range(3)],"coordinate_space":"godot_asset_local"}
     skipped_empty=[d["name"] for d in collision_rows if d.get("status")=="empty"]
     collision_doc={"schema":"sli008.collision.v1","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"coordinate_basis":"source_dts_to_godot_once","detail_ranges":detail_rows,"details":collision_rows,"diagnostics":collision_diagnostics,"skipped_empty_details":skipped_empty}
     collision_status=_collision_asset_status(collision_rows)
@@ -770,7 +905,8 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
     else:
         collision_doc["status"]="unsupported"
         collision_doc["diagnostics"].append({"code":"collision_detail_absent","message":"No explicit Collision-* detail exists in source DTS."})
-    document={"schema":"sli008.renderable.v1","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"mesh":{"obj":str(obj_path.relative_to(out_world)),"mtl":str(mtl_path.relative_to(out_world)),"sha256":sha(obj_path),"material_slots":surface_slots,"surface_order":surface_order,"vertex_count":len(verts),"triangle_count":len(faces),"has_normals":True,"has_uvs":bool(uvs),"uv_animation":uv_animation,"orientation":{"torque_front_face":"GL_CW","godot_front_face":"clockwise","obj_face_order":"a,c,b (Godot OBJ importer swaps corners 0 and 1)","normal_agreement_triangles":agreement,"triangle_count":len(faces),"repaired_zero_normals":repaired_normals}},"representation":RENDERABLE_REPRESENTATION,"bounds":bounds,"textures":textures,"materials":materials,"conversion_blockers":conversion_blockers,"collision":collision_doc,"diagnostics":material_diag}
+    if collision_only and collision_status!="source": raise ValueError("DTS contains no supported static renderable geometry")
+    document={"collision_only":collision_only,"schema":"sli008.renderable.v1","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"mesh":{"obj":str(obj_path.relative_to(out_world)),"mtl":str(mtl_path.relative_to(out_world)),"sha256":sha(obj_path),"material_slots":surface_slots,"surface_order":surface_order,"vertex_count":len(verts),"triangle_count":len(faces),"has_normals":True,"has_uvs":bool(uvs),"uv_animation":uv_animation,"orientation":{"torque_front_face":"GL_CW","godot_front_face":"clockwise","obj_face_order":"a,c,b (Godot OBJ importer swaps corners 0 and 1)","normal_agreement_triangles":agreement,"triangle_count":len(faces),"repaired_zero_normals":repaired_normals}},"representation":RENDERABLE_REPRESENTATION,"bounds":bounds,"textures":textures,"materials":materials,"conversion_blockers":conversion_blockers,"collision":collision_doc,"diagnostics":material_diag}
     _write_obj_import_sidecar(obj_path)
     for frame in (uv_animation or {}).get("frame_meshes", []):
         _write_obj_import_sidecar(out_world / frame["path"])
@@ -970,7 +1106,7 @@ def _project_relative(world_dir: Path, consumer_root: Path | None, world: str) -
 
 def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_prefix: Path,
                uv_animation_node_class: str = "MeshInstance3D") -> int:
-    assets=sorted({path for r in records if r.get("renderable") for path in [r["renderable"]["mesh"]["obj"], *[frame["path"] for frame in (r["renderable"]["mesh"].get("uv_animation") or {}).get("frame_meshes",[])] ]})
+    assets=sorted({path for r in records if r.get("renderable") and not r["renderable"].get("collision_only") for path in [r["renderable"]["mesh"]["obj"], *[frame["path"] for frame in (r["renderable"]["mesh"].get("uv_animation") or {}).get("frame_meshes",[])] ]})
     ids={p:i+1 for i,p in enumerate(assets)}
     material_paths={}
     for r in records:
@@ -1029,18 +1165,22 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
         animation=r["renderable"]["mesh"].get("uv_animation")
         node_class=uv_animation_node_class if animation else "MeshInstance3D"
         node="Static_"+re.sub(r"[^A-Za-z0-9_]","_",r["object_id"])
-        rid=ids[r["renderable"]["mesh"]["obj"]]
-        lines += [f'[node name="{node}" type="{node_class}" parent="." groups=["sli008_placed_static"]]',f'mesh = ExtResource("{rid}")',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/bounds = {json.dumps(r["bounds"],separators=(",",":")) if r["bounds"] else "null"}','']
-        order={slot:i for i,slot in enumerate(r["renderable"]["mesh"].get("surface_order",[]))}
-        for material in sorted((x for x in r["renderable"].get("materials",[]) if x.get("used_by_surface") and x.get("godot_resource")),key=lambda x:order.get(x["material_slot"],x["material_slot"])):
-            surface_index=order[material["material_slot"]]
-            lines.insert(len(lines)-1,f'surface_material_override/{surface_index} = ExtResource("{mat_ids[(r["renderable"]["mesh"]["obj"],material["material_slot"])]}")')
-        if animation:
-            frame_resources=", ".join(f'ExtResource("{ids[frame["path"]]}")' for frame in animation["frame_meshes"])
-            lines.insert(len(lines)-1,f'script = ExtResource("{animation_script_id}")')
-            lines.insert(len(lines)-1,f'animation_frames = Array[Mesh]([{frame_resources}])')
-            lines.insert(len(lines)-1,f'animation_duration = {float(animation["duration_seconds"]):.9g}')
-            lines.insert(len(lines)-1,f'animation_cyclic = {str(bool(animation["sequence_flags"] & 16)).lower()}')
+        collision_only=bool(r["renderable"].get("collision_only"))
+        if not collision_only:
+            rid=ids[r["renderable"]["mesh"]["obj"]]
+            interactive=r.get("class")==INTERACTIVE_CLASS
+            group="sli008_placed_interactive" if interactive else "sli008_placed_static"
+            lines += [f'[node name="{node}" type="{node_class}" parent="." groups=["{group}"]]',f'mesh = ExtResource("{rid}")',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/bounds = {json.dumps(r["bounds"],separators=(",",":")) if r["bounds"] else "null"}',*([f'metadata/datablock = {json.dumps(str(r["properties"].get("dataBlock","")))}'] if interactive else []),'']
+            order={slot:i for i,slot in enumerate(r["renderable"]["mesh"].get("surface_order",[]))}
+            for material in sorted((x for x in r["renderable"].get("materials",[]) if x.get("used_by_surface") and x.get("godot_resource")),key=lambda x:order.get(x["material_slot"],x["material_slot"])):
+                surface_index=order[material["material_slot"]]
+                lines.insert(len(lines)-1,f'surface_material_override/{surface_index} = ExtResource("{mat_ids[(r["renderable"]["mesh"]["obj"],material["material_slot"])]}")')
+            if animation:
+                frame_resources=", ".join(f'ExtResource("{ids[frame["path"]]}")' for frame in animation["frame_meshes"])
+                lines.insert(len(lines)-1,f'script = ExtResource("{animation_script_id}")')
+                lines.insert(len(lines)-1,f'animation_frames = Array[Mesh]([{frame_resources}])')
+                lines.insert(len(lines)-1,f'animation_duration = {float(animation["duration_seconds"]):.9g}')
+                lines.insert(len(lines)-1,f'animation_cyclic = {str(bool(animation["sequence_flags"] & 16)).lower()}')
         collision=r["renderable"].get("collision",{})
         if collision.get("status")=="source" and collision.get("shape_resource"):
             cid=collision_ids[collision["shape_resource"]]
@@ -1084,6 +1224,21 @@ def _instance_lightmaps(r: dict[str,Any], asset: dict[str,Any], chunk: dict[str,
     return {"status":"applied","cache_chunk":chunk["ordinal"],"cache_span":chunk["span"],"pages":files,"mesh_node":info["mesh_node"],"overrides":overrides}
 
 
+def _interactive_shape_index(semantics: dict[str, Any]) -> dict[str, str]:
+    """Map each resolved datablock name (case-folded) to its `shapeFile`.
+
+    ClientEditInteractiveObject carries no shape of its own: the client reads
+    the model from the InteractiveObjectData datablock named by `dataBlock`.
+    Only datablocks the closure resolved and that declare a shape are listed.
+    """
+    index: dict[str, str] = {}
+    for block in semantics.get("datablock_closure", {}).get("datablocks", []):
+        shape = (block.get("effective_fields") or {}).get("shapefile")
+        if shape:
+            index[str(block["name"]).casefold()] = shape
+    return index
+
+
 def compile_world(source: str|Path, output: str|Path, records_document: dict[str,Any]|None=None, lightmap_cache: tuple[str|Path,str]|None=None) -> dict[str,Any]:
     """`lightmap_cache` is (original lighting cache path, its expected SHA-256); see UNB-057."""
     source=Path(source); out=Path(output); archive=None
@@ -1100,6 +1255,7 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
     semantics=build_semantics(doc,archive)
     semantics_path=world_dir/"world_semantics.json"
     semantics_path.write_bytes(canonical(semantics))
+    shape_by_datablock=_interactive_shape_index(semantics)
     blocker_doc=emit_blockers(doc["records"],world_dir,world)
     blocker_rows={r["object_id"]:r for r in blocker_doc["records"]}
     texture_index=_discover_textures(archive)
@@ -1191,11 +1347,16 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
                 message="DIF reference is missing, unsafe, or outside data/live_assets; source-located blocker retained."
                 r["diagnostics"].append({"level":"error","code":"interior_source_missing","source_span":r.get("source_span"),"message":message})
                 diagnostics.append({"code":"interior_source_missing","object_id":r["object_id"],"source_span":r.get("source_span"),"asset_reference":ref})
-        if r["class"]=="ClientEditTSStatic":
+        interactive_shape=None
+        if r["class"]==INTERACTIVE_CLASS:
+            interactive_shape=shape_by_datablock.get(str(r["properties"].get("dataBlock","")).casefold())
+            if interactive_shape is None:
+                r["diagnostics"].append({"level":"warning","code":"interactive_shape_unresolved","source_span":r.get("source_span"),"message":"The datablock named by dataBlock has no shapeFile in the resolved datablock closure; source metadata retained."})
+        if r["class"] in STATIC_CLASSES or interactive_shape is not None:
             try:
                 r.update(adapt_transform(r))
                 reconcile_chunk_key(r)
-                ref=r["properties"].get("shapeName") or r.get("asset_id")
+                ref=interactive_shape or r["properties"].get("shapeName") or r.get("asset_id")
                 src=safe_asset(ref,archive)
                 if src is None: raise FileNotFoundError("asset reference is missing, unsafe, or outside data/live_assets")
                 digest=sha(src)
@@ -1215,6 +1376,7 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
                     records.append(r)
                     continue
                 r["renderable"]={"asset_hash":digest,"mesh":asset["mesh"],"bounds":asset["bounds"],"materials":asset.get("materials",[])}
+                if asset.get("collision_only"): r["renderable"]["collision_only"]=True
                 r["renderable"]["collision"]=asset.get("collision",{})
                 # Bounds are the asset-local unscaled AABB. Collision is explicit
                 # and remains outside this placement conversion.

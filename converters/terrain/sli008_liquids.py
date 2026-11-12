@@ -90,8 +90,15 @@ def convert_water_block(record: dict[str, Any], archive_root: Path, world_dir: P
     shader_path = project_root / "scripts/source_liquids/water_block.gdshader"
     material_path = asset_dir / ("material-" + str(record["object_id"]) + ".tres")
     opacity = float(props.get("surfaceOpacity", 1.0))
-    if not math.isfinite(opacity) or not 0.0 <= opacity <= 1.0:
+    clamp_diagnostics = []
+    if not math.isfinite(opacity):
         raise ValueError("surface_opacity_out_of_range")
+    if not 0.0 <= opacity <= 1.0:
+        # Ancient_Cultures has a block with surfaceOpacity = "2". How the 2015 fluid renderer
+        # consumes the field was not established, so the value is clamped to a valid alpha
+        # and reported (UNB-071 DECISION).
+        clamp_diagnostics.append({"level": "warning", "code": "surface_opacity_clamped", "source_span": record.get("source_span"), "source_value": opacity, "message": "surfaceOpacity is outside 0..1; clamped for the shader. The original use of the field is unresolved."})
+        opacity = min(1.0, max(0.0, opacity))
     flow_rate = float(props.get("FlowRate", 0.0))
     flow_angle = float(props.get("FlowAngle", 0.0))
     if not math.isfinite(flow_rate) or not math.isfinite(flow_angle):
@@ -130,5 +137,5 @@ def convert_water_block(record: dict[str, Any], archive_root: Path, world_dir: P
         "plane": {"mesh": "PlaneMesh", "source_transform": record.get("source_transform"), "transform": render_transform, "dimension_mapping": "native fluid grid: 8-unit cells; source XY rounded to nearest cell; rounded dimensions ceiled to 4-cell multiples through 128 cells, otherwise 8-cell multiples capped at 256; plane is centered over grid and placed at source z+scale.z; emitted as a unit PlaneMesh scaled to the snapped extent with identity rotation", "uv_mapping": "world-space XZ / 8 (one repeat per native fluid grid cell); compatibility approximation, native texture scale untraced", "native_basis": "WaterBlock ctor/update and fluid grid setup reverse-engineered in checkpoint 20261018T012856Z-native-liquid-bounds-and-ani-7b7a66"},
         "material_mapping": {"surfaceOpacity": "shader_parameter/surface_opacity", "surfaceTexture": "shader_parameter/surface_texture", "FlowRate_and_FlowAngle": "UV velocity per second; source angle is degrees; scroll sign and UV scale remain unresolved", "tile": "texture repeat toggle", "liquidType": "retained source label; no color/type remapping"},
         "animation": {"status": "flow_scroll_approximation", "source_flow_rate_per_second": flow_rate, "source_flow_angle_degrees": flow_angle, "engine_parity": "texture scroll sign and UV scale unresolved"},
-        "diagnostics": [{"level": "warning", "code": "water_block_engine_semantics_unresolved", "source_span": record.get("source_span"), "unresolved_source_fields": unresolved, "message": "A visible textured plane is emitted. Water volume, shoreline, depth, refraction, reflection, and exact flow semantics are not established by mission fields alone."}],
+        "diagnostics": [*clamp_diagnostics, {"level": "warning", "code": "water_block_engine_semantics_unresolved", "source_span": record.get("source_span"), "unresolved_source_fields": unresolved, "message": "A visible textured plane is emitted. Water volume, shoreline, depth, refraction, reflection, and exact flow semantics are not established by mission fields alone."}],
     }
