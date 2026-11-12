@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from converters.ui.build_legacy_ui import selected_screens, build, bind_native_node_types
+from converters.ui.build_legacy_ui import selected_screens, build, bind_native_node_types, stage_chat_icons
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'converters' / 'ui'))
 
 class LegacyUIBuildTests(unittest.TestCase):
@@ -56,5 +56,29 @@ class LegacyUIBuildTests(unittest.TestCase):
         self.assertIn('[node name="Tabs" type="OVGuiTabs"', text)
         self.assertIn('[node name="Other" type="Control"', text)
         self.assertIn('[node name="Bare" type="Control"', text)
+
+    def test_chat_line_icons_are_staged(self):
+        """Protects: every icon MainChatHUD::GetIcon can return is staged and listed, so chat lines show their channel icon.
+        Truth: the five paths returned by GetIcon in the fixture below (hand-written in the original's shape),
+        and the files written into the output tree."""
+        import tempfile
+        names = ['all_tab', 'local_tab', 'shout_tab', 'announcement_tab', 'message_reply_tab']
+        with tempfile.TemporaryDirectory() as tmp:
+            source, output = Path(tmp) / 'src', Path(tmp) / 'out'
+            icons_dir = source / 'data/live_assets/engine/ui/images/icons/chat/tabs'
+            icons_dir.mkdir(parents=True)
+            (source / 'client/gameMode/ui').mkdir(parents=True)
+            body = ''.join(f'    if (%icon $= k{i}) {{ return "onverse/data/live_assets/engine/ui/images/icons/chat/tabs/{n}.png"; }}\n' for i, n in enumerate(names[1:]))
+            (source / 'client/gameMode/ui/chatHud.cs').write_text('function MainChatHUD::GetIcon(%this, %icon)\n{\n' + body + '    return "onverse/data/live_assets/engine/ui/images/icons/chat/tabs/all_tab.png";\n}\n')
+            for n in names:
+                (icons_dir / (n + '.png')).write_bytes(b'png-' + n.encode())
+            icons = stage_chat_icons(source, output, 'res://generated/legacy_ui')
+            self.assertEqual(sorted(icons), sorted(names))
+            self.assertEqual(icons['shout_tab'], 'res://generated/legacy_ui/assets/live_assets/engine/ui/images/icons/chat/tabs/shout_tab.png')
+            for n in names:
+                self.assertEqual((output / 'assets/live_assets/engine/ui/images/icons/chat/tabs' / (n + '.png')).read_bytes(), b'png-' + n.encode())
+            (icons_dir / 'shout_tab.png').unlink()
+            with self.assertRaises(ValueError):
+                stage_chat_icons(source, Path(tmp) / 'out2', 'res://generated/legacy_ui')
 
 if __name__ == '__main__': unittest.main()
