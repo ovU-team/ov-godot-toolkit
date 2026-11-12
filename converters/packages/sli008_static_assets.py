@@ -1197,6 +1197,22 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
     return sum(1 for r in records if r.get("renderable") or r.get("liquid_renderable"))
 
 
+def _discover_lightmap_cache(source: Path, archive: Path|None) -> tuple[Path,str]|None:
+    """Find the original lighting cache for the mission's terrain id (UNB-057).
+
+    The mission names `..._ter_<id>.ter`; the cache is the sibling
+    `..._ter_<id>.lm` in the same terrain folder (ovNow: tempBuilder_ter_<id>.lm,
+    never the `-raw` dumps). Its SHA-256 is recorded; binding still checks the
+    interior count and every resource CRC.
+    """
+    if archive is None: return None
+    match=re.search(r'terrainFile\s*=\s*"[^"]*_ter_(\d+)\.ter"',source.read_text(encoding="utf-8",errors="replace"))
+    if not match: return None
+    folder=archive/"data/live_assets/engine/terrain"
+    candidates=sorted(p for p in folder.glob(f"*_ter_{match.group(1)}.lm") if not p.name.endswith("-raw.lm"))
+    return (candidates[0],sha(candidates[0])) if len(candidates)==1 else None
+
+
 def _instance_lightmaps(r: dict[str,Any], asset: dict[str,Any], chunk: dict[str,Any], decoded: Any, dif_path: Path, world_dir: Path) -> dict[str,Any]:
     """Write one placement's restored pages and materials (UNB-057).
 
@@ -1239,8 +1255,10 @@ def _interactive_shape_index(semantics: dict[str, Any]) -> dict[str, str]:
     return index
 
 
-def compile_world(source: str|Path, output: str|Path, records_document: dict[str,Any]|None=None, lightmap_cache: tuple[str|Path,str]|None=None) -> dict[str,Any]:
-    """`lightmap_cache` is (original lighting cache path, its expected SHA-256); see UNB-057."""
+def compile_world(source: str|Path, output: str|Path, records_document: dict[str,Any]|None=None, lightmap_cache: tuple[str|Path,str]|bool|None=None) -> dict[str,Any]:
+    """UNB-057 lighting cache: None finds the mission's terrain-id cache in the source root and falls back
+    to the legacy interior scene when it does not bind; a (path, expected SHA-256) pair must bind or raises;
+    False turns lightmaps off."""
     source=Path(source); out=Path(output); archive=None
     resolved_output = out.resolve()
     consumer_root = next((parent for parent in (resolved_output, *resolved_output.parents)
@@ -1259,17 +1277,25 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
     blocker_doc=emit_blockers(doc["records"],world_dir,world)
     blocker_rows={r["object_id"]:r for r in blocker_doc["records"]}
     texture_index=_discover_textures(archive)
-    lm_bound: dict[str,Any]={}; lm_decoded=None
-    if lightmap_cache is not None:
+    lm_bound: dict[str,Any]={}; lm_decoded=None; lm_source=None; lm_diagnostics: list[dict[str,Any]]=[]
+    ordered=[]
+    for r in doc["records"]:
+        if r["class"] in INTERIOR_CLASSES and "interiorFile" in r.get("properties",{}):
+            path=safe_asset(r["properties"]["interiorFile"],archive)
+            ordered.append((r["object_id"],path.read_bytes() if path is not None else None))
+    explicit=lightmap_cache is not None and lightmap_cache is not False
+    cache=lightmap_cache if explicit else (None if lightmap_cache is False else _discover_lightmap_cache(source,archive))
+    if cache is not None and ordered:
         from converters.lighting.interior_visual import bind_cache
-        ordered=[]
-        for r in doc["records"]:
-            if r["class"] in INTERIOR_CLASSES and "interiorFile" in r.get("properties",{}):
-                path=safe_asset(r["properties"]["interiorFile"],archive)
-                if path is None: raise ValueError(f"lighting cache binding needs {r['properties']['interiorFile']}")
-                ordered.append((r["object_id"],path.read_bytes()))
-        lm_bound,lm_decoded=bind_cache(Path(lightmap_cache[0]).read_bytes(),lightmap_cache[1],ordered)
-    records=[]; diagnostics=[]; asset_cache={}; interior_cache={}; dif_cache={}; placed=0; placed_liquids=0; placed_interiors=0
+        try:
+            if any(data is None for _,data in ordered): raise ValueError("an interior DIF named by the mission is missing from the source root")
+            lm_bound,lm_decoded=bind_cache(Path(cache[0]).read_bytes(),cache[1],ordered)
+            lm_source={"file":Path(cache[0]).name,"sha256":cache[1],"interior_chunks":len(lm_bound),"discovered":not explicit}
+        except (ValueError,OSError) as error:
+            # An explicit cache must bind; a discovered one falls back to the legacy scene.
+            if explicit: raise
+            lm_diagnostics.append({"code":"lighting_cache_not_bound","cache":Path(cache[0]).name,"message":str(error)})
+    records=[]; diagnostics=list(lm_diagnostics); asset_cache={}; interior_cache={}; dif_cache={}; placed=0; placed_liquids=0; placed_interiors=0
     for original in doc["records"]:
         r=dict(original); r["properties"]=dict(original.get("properties") or {}); r["diagnostics"]=list(original.get("diagnostics") or [])
         if r.get("source_hash")!=full_hash: raise ValueError("SLI-007 record source hash mismatch")
@@ -1417,28 +1443,28 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
     if actual!=placed+placed_liquids: raise AssertionError("scene placement count diverges from converted geometry")
     scene_interiors=scene.read_text(encoding="utf-8").count('groups=["sli008_placed_interior"]')
     if scene_interiors!=placed_interiors: raise AssertionError("scene interior placement count diverges from converted interiors")
-    manifest={"schema":SCHEMA,"world_id":world,"source_file":source.name,"source_hash":full_hash,"chunk_key_frame":"floor(source_x/256):floor(source_y/256)=floor(godot_x/256):floor(-godot_z/256)","source_object_count":len(records),"metadata_accounted_count":len(records),"actually_placed_geometry_count":actual,"actually_placed_liquid_count":placed_liquids,"actually_placed_interior_count":placed_interiors,"interior_record_count":sum(r["class"] in INTERIOR_CLASSES for r in records),"renderable_asset_count":sum(1 for a in asset_cache.values() if "error" not in a and not a.get("conversion_blockers")),"interior_asset_count":sum(1 for a in dif_cache.values() if "error" not in a and not a.get("conversion_blockers")),"retained_interior_asset_count":len(interior_cache),"blocked_record_count":sum(r.get("disposition")=="blocked" for r in records),"unsupported_record_count":sum(r.get("disposition")=="unsupported" for r in records),"world_scene":scene.name,"world_scene_sha256":sha(scene),"records_file":records_path.name,"records_sha256":sha(records_path),"diagnostics":diagnostics,"deduplicated_assets":[{"sha256":k,"status":"blocked" if "error" in v or v.get("conversion_blockers") else "converted","error":v.get("error"),"conversion_blockers":v.get("conversion_blockers",[])} for k,v in sorted(asset_cache.items())],"deduplicated_interiors":[{"sha256":k,"status":"blocked" if "error" in v or v.get("conversion_blockers") else "converted","source_reference":v.get("source",{}).get("reference"),"error":v.get("error"),"conversion_blockers":v.get("conversion_blockers",[]),"skipped_features":v.get("reader",{}).get("skipped_features",[]),"orientation":v.get("mesh",{}).get("orientation"),"collision_shapes":v.get("collision",{}).get("shape_count")} for k,v in sorted(dif_cache.items())],"retained_interior_assets":[v for _,v in sorted(interior_cache.items())],"dif_reader_attribution":"converters/interiors/dif reader ported from HiGuyMB/dif (BSD-3-Clause); see tools/third_party/higuy_dif/NOTICE"}
+    manifest={"schema":SCHEMA,"world_id":world,"source_file":source.name,"source_hash":full_hash,"chunk_key_frame":"floor(source_x/256):floor(source_y/256)=floor(godot_x/256):floor(-godot_z/256)","source_object_count":len(records),"metadata_accounted_count":len(records),"actually_placed_geometry_count":actual,"actually_placed_liquid_count":placed_liquids,"actually_placed_interior_count":placed_interiors,"interior_record_count":sum(r["class"] in INTERIOR_CLASSES for r in records),"renderable_asset_count":sum(1 for a in asset_cache.values() if "error" not in a and not a.get("conversion_blockers")),"interior_asset_count":sum(1 for a in dif_cache.values() if "error" not in a and not a.get("conversion_blockers")),"retained_interior_asset_count":len(interior_cache),"blocked_record_count":sum(r.get("disposition")=="blocked" for r in records),"unsupported_record_count":sum(r.get("disposition")=="unsupported" for r in records),"world_scene":scene.name,"world_scene_sha256":sha(scene),"records_file":records_path.name,"records_sha256":sha(records_path),"diagnostics":diagnostics,"interior_lightmaps":{"cache":lm_source,"applied_count":sum(1 for r in records if (r.get("interior_lightmaps") or {}).get("status")=="applied")},"deduplicated_assets":[{"sha256":k,"status":"blocked" if "error" in v or v.get("conversion_blockers") else "converted","error":v.get("error"),"conversion_blockers":v.get("conversion_blockers",[])} for k,v in sorted(asset_cache.items())],"deduplicated_interiors":[{"sha256":k,"status":"blocked" if "error" in v or v.get("conversion_blockers") else "converted","source_reference":v.get("source",{}).get("reference"),"error":v.get("error"),"conversion_blockers":v.get("conversion_blockers",[]),"skipped_features":v.get("reader",{}).get("skipped_features",[]),"orientation":v.get("mesh",{}).get("orientation"),"collision_shapes":v.get("collision",{}).get("shape_count")} for k,v in sorted(dif_cache.items())],"retained_interior_assets":[v for _,v in sorted(interior_cache.items())],"dif_reader_attribution":"converters/interiors/dif reader ported from HiGuyMB/dif (BSD-3-Clause); see tools/third_party/higuy_dif/NOTICE"}
     manifest["semantic_records"]={"file":"world_semantics.json","sha256":sha(semantics_path),"schema":semantics["schema"],"counts":semantics["counts"],"error_count":sum(d["level"]=="error" for d in semantics["diagnostics"])}
     manifest["blocker_colliders"]={"records_file":"blockers/blockers.json","records_sha256":sha(world_dir/"blockers/blockers.json"),"scene":blocker_doc["scene"],"scene_sha256":blocker_doc["scene_sha256"],"source_count":blocker_doc["source_count"],"converted_count":blocker_doc["converted_count"],"activation":blocker_doc["activation"]}
     manifest_path=world_dir/"placement_manifest.json"; manifest_path.write_bytes(canonical(manifest))
     return {"world":world,"manifest":str(manifest_path),"records":str(records_path),"scene":str(scene),"source_object_count":len(records),"actually_placed_geometry_count":actual,"actually_placed_interior_count":placed_interiors}
 
 
-def compile_worlds(sources: list[str|Path], output: str|Path) -> dict[str,Any]:
-    out=Path(output); results=[compile_world(source,out) for source in sources]
+def compile_worlds(sources: list[str|Path], output: str|Path, lightmap_cache: bool|None=None) -> dict[str,Any]:
+    out=Path(output); results=[compile_world(source,out,lightmap_cache=lightmap_cache) for source in sources]
     index={"schema":SCHEMA,"worlds":[{"world":r["world"],"manifest":str(Path(r["manifest"]).relative_to(out)),"scene":str(Path(r["scene"]).relative_to(out))} for r in results]}
     (out/"index.json").write_bytes(canonical(index)); return {"worlds":results,"index":str(out/"index.json")}
 
 
 def main() -> None:
     p=argparse.ArgumentParser(); p.add_argument("missions",nargs="+",type=Path); p.add_argument("--output",required=True,type=Path)
-    p.add_argument("--lightmap-cache",type=Path); p.add_argument("--lightmap-cache-sha256")
+    p.add_argument("--lightmap-cache",type=Path); p.add_argument("--lightmap-cache-sha256"); p.add_argument("--no-lightmap-cache",action="store_true")
     a=p.parse_args()
     if bool(a.lightmap_cache)!=bool(a.lightmap_cache_sha256): p.error("--lightmap-cache and --lightmap-cache-sha256 go together")
     if a.lightmap_cache:
         if len(a.missions)!=1: p.error("a lighting cache belongs to exactly one mission")
         print(json.dumps(compile_world(a.missions[0],a.output,lightmap_cache=(a.lightmap_cache,a.lightmap_cache_sha256)),sort_keys=True,indent=2)); return
-    print(json.dumps(compile_worlds(a.missions,a.output),sort_keys=True,indent=2))
+    print(json.dumps(compile_worlds(a.missions,a.output,lightmap_cache=False if a.no_lightmap_cache else None),sort_keys=True,indent=2))
 
 
 if __name__=="__main__": main()

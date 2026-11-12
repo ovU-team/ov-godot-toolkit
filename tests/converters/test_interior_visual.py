@@ -121,6 +121,32 @@ class MaterialTextTests(unittest.TestCase):
         self.assertIn('path="p.png" id="3"', text)
 
 
+class DiscoveryTests(unittest.TestCase):
+    """Protects: the world pipeline finds the lighting cache named by the mission's terrain id, never a `-raw` dump.
+    Truth: the recovered ovNow layout (tempBuilder_ter_10017.lm beside tempBuilder_ter_10017-raw.lm; the mission's
+    terrainFile is tempNewBuilder_ter_10017.ter), hand-built here.
+    """
+    def make(self, names, terrain="tempNewBuilder_ter_10017.ter"):
+        import tempfile
+        from converters.packages.sli008_static_assets import _discover_lightmap_cache
+        root = Path(tempfile.mkdtemp())
+        folder = root / "data/live_assets/engine/terrain"
+        folder.mkdir(parents=True)
+        for name in names:
+            (folder / name).write_bytes(b"x")
+        mission = root / "m.mis"
+        mission.write_text(f'terrainFile = "~/data/live_assets/engine/terrain/{terrain}";')
+        return _discover_lightmap_cache(mission, root), folder
+
+    def test_picks_matching_id_and_skips_raw(self):
+        found, folder = self.make(["tempBuilder_ter_10017.lm", "tempBuilder_ter_10017-raw.lm", "tempBuilder_ter_10020.lm"])
+        self.assertEqual(found[0], folder / "tempBuilder_ter_10017.lm")
+
+    def test_missing_or_ambiguous_finds_nothing(self):
+        self.assertIsNone(self.make(["tempBuilder_ter_10020.lm"])[0])
+        self.assertIsNone(self.make(["a_ter_10017.lm", "b_ter_10017.lm"])[0])
+
+
 FIXTURE = Path(__file__).parents[1] / "fixtures/interior_instance_texels.json"
 
 
