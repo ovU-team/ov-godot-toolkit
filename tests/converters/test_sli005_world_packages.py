@@ -86,14 +86,21 @@ class TestSli005WorldPackages(unittest.TestCase):
         hub = decode_legacy_ter_heightmap(terrain_root / "tempNewBuilder_ter_10017.ter")
         island = decode_legacy_ter_heightmap(terrain_root / "tempNewBuilder_ter_10020.ter")
         self.assertEqual(hub["size"], 256)
-        self.assertEqual(len(hub["materials"]), 8)
-        self.assertEqual(len(hub["alpha_maps"]), 8 * 256 * 256)
+        # Protects: the TER layout (13 name slots, empty names dropped, one layer map per kept name, then both scripts)
+        # so every layer map lands on the right square; the 8-name reading shifted maps by 173 and 233 bytes.
+        # Truth: Win 2015 0x6055c6 (13 slots), 0x605705-0x60574a (maps), 0x60574c-0x6057d2 (scripts); both files end exactly at EOF.
+        self.assertEqual(len(hub["materials"]), 11)
+        self.assertEqual(len(island["materials"]), 12)
+        self.assertEqual(len(hub["alpha_maps"]), 11 * 256 * 256)
+        self.assertEqual(len(island["alpha_maps"]), 12 * 256 * 256)
+        self.assertEqual(hub["script_fields"], "parsed")
+        self.assertEqual(island["script_fields"], "parsed")
         self.assertAlmostEqual(hub["min_height"], 500.0)
         self.assertAlmostEqual(hub["max_height"], 1237.21875)
         self.assertAlmostEqual(island["min_height"], 598.65625)
         self.assertAlmostEqual(island["max_height"], 1098.0)
-        self.assertGreater(hub["opaque_suffix_bytes"], 0)
-        self.assertGreater(island["opaque_suffix_bytes"], 0)
+        self.assertEqual(hub["opaque_suffix_bytes"], 0)
+        self.assertEqual(island["opaque_suffix_bytes"], 0)
 
     def test_transport_round_trip(self):
         payload = b"sli005 deterministic transport payload\x00" * 20

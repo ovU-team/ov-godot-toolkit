@@ -63,12 +63,14 @@ class TestSli007TerrainMaterials(unittest.TestCase):
                 self.assertEqual(record["assignments"], record["ordered_assignments"])
 
     def test_terrain_v5_layer_and_control_accounting(self):
-        for name in ("tempNewBuilder_ter_10017.ter", "tempNewBuilder_ter_10020.ter"):
+        # Protects: layer count follows the number of named layers (11 and 12 here), not a fixed 8.
+        # Truth: Win 2015 TER reader 0x6055c6-0x60574a; the files' name tables hold 11 and 12 non-empty names.
+        for name, layers in (("tempNewBuilder_ter_10017.ter", 11), ("tempNewBuilder_ter_10020.ter", 12)):
             ter = decode_ter_v5(self.terrain / name)
-            self.assertEqual((ter["size"], len(ter["materials"])), (256, 8))
+            self.assertEqual((ter["size"], len(ter["materials"])), (256, layers))
             self.assertEqual(len(ter["samples"]), 256 * 256)
             self.assertEqual(len(ter["base_material_map"]), 256 * 256)
-            self.assertEqual(len(ter["alpha_maps"]), 8 * 256 * 256)
+            self.assertEqual(len(ter["alpha_maps"]), layers * 256 * 256)
             self.assertEqual(ter["control_map_dimensions"], [256, 256])
 
     def test_two_fresh_runs_for_both_worlds_and_control_readback(self):

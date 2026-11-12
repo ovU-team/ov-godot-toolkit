@@ -80,29 +80,59 @@ class TestTerrainAlignment(unittest.TestCase):
         x, y, z = world.poi("velvet_out")
         self.assertGreater(abs(z - world.height(x, y, [-1024.0, -1024.0])), 20.0)
 
-    def test_sand_layer_map_sits_under_ponds_not_mirrored(self):
-        # Protects: orientation of the layer (opacity) maps relative to the heightfield and to the control canvas.
-        # Truth: HubDay RiverWater blocks (mission positions and scales) lie on sand; the sand layer is material 3.
+    def test_ter_parse_ends_exactly_at_end_of_file(self):
+        # Protects: TER layout (13 name slots, empty names dropped, one layer map per kept name, texture script, height script).
+        # Truth: Win 2015 0x6055c6 (13 slots), 0x605705-0x60574a (maps), 0x60574c-0x6057d2 (scripts); these two files carry no stale tail.
         root = _root()
-        world = _World(root, "HubDay")
-        decoded = decode_legacy_ter_heightmap(world.path)
-        self.assertTrue(decoded["materials"][3].endswith("sand.jpg"))
-        sand = decoded["alpha_maps"][3 * 65536:4 * 65536]
-        controls, _ = encode_terrain3d_controls(decoded["base_material_map"], decoded["alpha_maps"], 512, 512, source_width=256, source_height=256)
-        canvas = struct.unpack("<262144I", controls)
-        ponds = [(240, 256, 33.363239, 39.683571), (-216, 96, 52.302425, 39.683571), (-264, 136, 47.35939, 39.683571),
-                 (392, -32, 34.524746, 66.961563), (248, 304, 33.363239, 39.683571)]
-        squares = [(ix, iy) for px, py, sx, sy in ponds
-                   for ix in range(int((px + 1024) / 8), int((px + sx + 1024) / 8) + 1)
-                   for iy in range(int((py + 1024) / 8), int((py + sy + 1024) / 8) + 1)]
-        plane = sum(sand[iy * 256 + ix] for ix, iy in squares) / len(squares)
-        plane_mirrored = sum(sand[(255 - iy) * 256 + ix] for ix, iy in squares) / len(squares)
-        self.assertGreater(plane, 100.0)
-        self.assertGreater(plane, 10.0 * plane_mirrored)
-        base_sand = sum((canvas[_source_to_import_row(iy) * 512 + _source_to_import_col(ix)] >> 27) == 3 for ix, iy in squares) / len(squares)
-        base_sand_mirrored = sum((canvas[_source_to_import_row(255 - iy) * 512 + _source_to_import_col(ix)] >> 27) == 3 for ix, iy in squares) / len(squares)
-        self.assertGreater(base_sand, 0.5)
-        self.assertLess(base_sand_mirrored, 0.05)
+        for world_name, layers in (("HubDay", 11), ("Volcano_Island", 12)):
+            world = _World(root, world_name)
+            decoded = decode_legacy_ter_heightmap(world.path)
+            with self.subTest(world=world_name):
+                self.assertEqual(decoded["layer_count"], layers)
+                self.assertEqual(decoded["script_fields"], "parsed")
+                self.assertEqual(decoded["opaque_suffix_offset"], world.path.stat().st_size)
+
+    def test_layer_maps_hold_the_original_values_at_known_texels(self):
+        # Protects: each layer map is read from its own bytes and keeps source row order (no shift, no y mirror).
+        # Truth: HubDay spawn_main stands on 255 long_grass_medium (layer 8, UNB-058 research from the original TER reader);
+        # the other texels are the same file read with the Win layout (square = floor((position + 1024) / 8)).
+        root = _root()
+        expected = {
+            "HubDay": {"spawn_main": {8: 255}, "intro_start": {2: 101, 5: 12, 8: 141}, "skeleton_out": {0: 11, 1: 1, 4: 242}},
+            "Volcano_Island": {"spawn_main": {4: 255}, "ceph_underwater_out": {0: 135, 3: 86}, "jolly_quest_out": {0: 255}},
+        }
+        names = {"HubDay": {8: "long_grass_medium.jpg", 3: "sand.jpg"}, "Volcano_Island": {4: "long_grass_dark.jpg", 0: "sand.jpg"}}
+        for world_name, pois in expected.items():
+            world = _World(root, world_name)
+            decoded = decode_legacy_ter_heightmap(world.path)
+            for layer, name in names[world_name].items():
+                self.assertTrue(decoded["materials"][layer].endswith(name))
+            for poi, layers in pois.items():
+                x, y, _z = world.poi(poi)
+                index = int((y + 1024) // 8) * 256 + int((x + 1024) // 8)
+                with self.subTest(world=world_name, poi=poi):
+                    found = {k: decoded["alpha_maps"][k * 65536 + index] for k in range(decoded["layer_count"]) if decoded["alpha_maps"][k * 65536 + index]}
+                    self.assertEqual(found, layers)
+
+    def test_control_canvas_rows_follow_the_heights_not_their_mirror(self):
+        # Protects: layer maps reach the control canvas on the same rows as the heights.
+        # Truth: dominant layers at fixed POI squares of the original TER (HubDay spawn_main grass 8, skeleton_out layer 4;
+        # Volcano spawn_main layer 4, jolly_quest_out sand 0); the mirrored row (255 - y) holds a different base layer.
+        root = _root()
+        cases = (("HubDay", "spawn_main", 8, False), ("HubDay", "skeleton_out", 4, True),
+                 ("Volcano_Island", "spawn_main", 4, True), ("Volcano_Island", "jolly_quest_out", 0, True))
+        for world_name, poi, base, mirror_differs in cases:
+            world = _World(root, world_name)
+            decoded = decode_legacy_ter_heightmap(world.path)
+            controls, _ = encode_terrain3d_controls(decoded["base_material_map"], decoded["alpha_maps"], 512, 512,
+                                                    layer_count=decoded["layer_count"], source_width=256, source_height=256)
+            canvas = struct.unpack("<262144I", controls)
+            x, y, _z = world.poi(poi)
+            ix, iy = int((x + 1024) // 8), int((y + 1024) // 8)
+            with self.subTest(world=world_name, poi=poi):
+                self.assertEqual(canvas[_source_to_import_row(iy) * 512 + _source_to_import_col(ix)] >> 27, base)
+                if mirror_differs:
+                    self.assertNotEqual(canvas[_source_to_import_row(255 - iy) * 512 + _source_to_import_col(ix)] >> 27, base)
 
     def test_empty_square_runs_land_on_interior_entrances(self):
         # Protects: decoded emptySquares positions (corner at -1024, x = low byte, y = next byte) against interior positions.

@@ -362,58 +362,66 @@ def _float32_height_bytes(samples: list[int]) -> bytes:
     return b"".join(struct.pack("<f", float(sample) / 32.0) for sample in samples)
 
 
+# TER v4/v5 carry 13 material-name slots and v3 carries 8 (Win 2015 0x6055c6 sets 0xd, 0x6055e6 sets 8;
+# Mac 0.7.3 constructTerrainFile 0x22bab5 and 0x22bac0). Each slot is a length byte plus text and an
+# empty slot is dropped; one 65536-byte layer map follows per kept name, in kept order (Win 0x605705-0x60574a).
+TER_MATERIAL_SLOTS = 13
+TER_SAMPLES = 256 * 256
+
+
 def decode_legacy_ter_heightmap(source: str | Path) -> dict[str, Any]:
-    """Decode the proven Torque v5 256x256 fixed-point height and 8 alpha planes."""
+    """Decode a Torque v4/v5 terrain: heights, flag bytes, named layers with their layer maps and the two scripts.
+
+    Layout (UNB-058 research): version byte, 65536 u16 heights, 65536 flag bytes, 13 name slots,
+    one layer map per non-empty name, then u32 length plus texture script and u32 length plus
+    heightfield script (Win 0x60574c-0x6057d2). Bytes after the scripts are stale and kept as the opaque suffix.
+    """
     path = Path(source)
     data = path.read_bytes()
-    if not data or data[0] != 5:
+    if not data or data[0] not in (4, 5):
         raise ValueError(f"unsupported TER version: {data[0] if data else 'empty'}")
-    count = 256 * 256
+    count = TER_SAMPLES
     height_start = 1
     height_end = height_start + count * 2
     base_map_end = height_end + count
     if len(data) < base_map_end:
-        raise ValueError("truncated TER v5 height/base material section")
+        raise ValueError("truncated TER height/flag section")
     samples = list(struct.unpack_from("<" + "H" * count, data, height_start))
     base_material_map = data[height_end:base_map_end]
     offset = base_map_end
     materials: list[str] = []
-    # Recovered v5 files use eight one-byte length-prefixed material names.
-    for material_index in range(8):
+    for _slot in range(TER_MATERIAL_SLOTS):
         if offset >= len(data):
-            raise ValueError("truncated TER v5 material table")
+            raise ValueError("truncated TER material table")
         length = data[offset]
         offset += 1
-        if length == 0 or offset + length > len(data):
-            raise ValueError(f"invalid TER v5 material name {material_index}")
-        materials.append(data[offset:offset + length].decode("utf-8", errors="strict"))
+        if offset + length > len(data):
+            raise ValueError("invalid TER material name length")
+        if length:
+            materials.append(data[offset:offset + length].decode("utf-8", errors="strict"))
         offset += length
-    alpha_end = offset + 8 * count
+    layer_count = len(materials)
+    alpha_end = offset + layer_count * count
     if alpha_end > len(data):
-        raise ValueError("truncated TER v5 alpha planes")
+        raise ValueError("truncated TER layer maps")
     alpha_maps = data[offset:alpha_end]
-    # The two legacy script lengths are source-format fields; the remaining edge
-    # payload is retained as opaque evidence because its semantics are unproven.
-    # Some missions (Ancient_Moon, Candy_Coast, Guidehall; UNB-204) carry the script text without the length fields
-    # this decoder reads; their suffix is then everything after the alpha planes, flagged `script_fields: unparsed`.
     script_fields = "parsed"
     scripts_end = alpha_end
     try:
-        if alpha_end + 8 > len(data):
-            raise ValueError("truncated TER v5 script-length fields")
+        if alpha_end + 4 > len(data):
+            raise ValueError("truncated TER script-length fields")
         texture_script_len = struct.unpack_from("<I", data, alpha_end)[0]
-        texture_start = alpha_end + 4
-        height_script_len_offset = texture_start + texture_script_len
+        height_script_len_offset = alpha_end + 4 + texture_script_len
         if height_script_len_offset + 4 > len(data):
-            raise ValueError("invalid TER v5 texture script length")
+            raise ValueError("invalid TER texture script length")
         height_script_len = struct.unpack_from("<I", data, height_script_len_offset)[0]
         scripts_end = height_script_len_offset + 4 + height_script_len
         if scripts_end > len(data):
-            raise ValueError("invalid TER v5 height script length")
+            raise ValueError("invalid TER height script length")
     except ValueError:
         script_fields, scripts_end = "unparsed", alpha_end
     opaque_suffix = data[scripts_end:]
-    return {"version": 5, "size": 256, "samples": samples, "base_material_map": base_material_map, "alpha_maps": alpha_maps, "materials": materials, "source_sha256": hashlib.sha256(data).hexdigest(), "min_fixed": min(samples), "max_fixed": max(samples), "min_height": min(samples) / 32.0, "max_height": max(samples) / 32.0, "base_material_map_sha256": hashlib.sha256(base_material_map).hexdigest(), "alpha_maps_sha256": hashlib.sha256(alpha_maps).hexdigest(), "material_conversion": "source_maps_preserved_terrain3d_control_mapping_deferred", "opaque_suffix_offset": scripts_end, "script_fields": script_fields, "opaque_suffix_bytes": len(opaque_suffix), "opaque_suffix_sha256": hashlib.sha256(opaque_suffix).hexdigest()}
+    return {"version": data[0], "size": 256, "samples": samples, "base_material_map": base_material_map, "alpha_maps": alpha_maps, "materials": materials, "layer_count": layer_count, "source_sha256": hashlib.sha256(data).hexdigest(), "min_fixed": min(samples), "max_fixed": max(samples), "min_height": min(samples) / 32.0, "max_height": max(samples) / 32.0, "base_material_map_sha256": hashlib.sha256(base_material_map).hexdigest(), "alpha_maps_sha256": hashlib.sha256(alpha_maps).hexdigest(), "material_conversion": "source_maps_preserved_terrain3d_control_mapping_deferred", "opaque_suffix_offset": scripts_end, "script_fields": script_fields, "opaque_suffix_bytes": len(opaque_suffix), "opaque_suffix_sha256": hashlib.sha256(opaque_suffix).hexdigest()}
 
 
 def _canonical_bytes(value: Any) -> bytes:
