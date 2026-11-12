@@ -24,6 +24,7 @@ func quad(material: ShaderMaterial, uv: Vector2, uv2: Vector2, x: float) -> Mesh
 	return instance
 
 func _initialize() -> void:
+	OS.low_processor_usage_mode = false
 	var shader := Shader.new()
 	shader.code = FileAccess.get_file_as_string(OS.get_cmdline_user_args()[0])
 	var lightmap := solid(2, 1, [[64, 64, 64], [200, 100, 60]])
@@ -60,7 +61,7 @@ func _initialize() -> void:
 		if pass_name == "OFF":
 			# UNB-025: the debug layer flips the host project's global bool at runtime, no reload.
 			RenderingServer.global_shader_parameter_set("ovu_layer_off_interior_lightmap", true)
-			for i in 10:
+			for i in 60:
 				await process_frame
 		var image := root.get_texture().get_image()
 		for i in cases.size():

@@ -14,6 +14,7 @@ func map(r: int, g: int, b: int, a: int) -> ImageTexture:
 	return ImageTexture.create_from_image(image)
 
 func _initialize() -> void:
+	OS.low_processor_usage_mode = false
 	var shader := Shader.new()
 	shader.code = FileAccess.get_file_as_string(OS.get_cmdline_user_args()[0])
 	var layers := Texture2DArray.new()
@@ -54,7 +55,7 @@ func _initialize() -> void:
 	for tag in ["BLEND", "PLAIN"]:
 		if tag == "PLAIN":
 			RenderingServer.global_shader_parameter_set("ovu_layer_off_terrain_blend", true)
-		for i in 30:
+		for i in 60:
 			await process_frame
 		var px: Color = root.get_texture().get_image().get_pixel(100, 100)
 		print("%s %d %d %d" % [tag, roundi(px.r * 255.0), roundi(px.g * 255.0), roundi(px.b * 255.0)])
