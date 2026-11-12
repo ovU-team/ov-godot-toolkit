@@ -221,6 +221,10 @@ func _build_uid_registry(entries: Array, world: String) -> Dictionary:
 
 func _sha256(bytes: PackedByteArray) -> String:
 	var context := HashingContext.new()
-	if context.start(HashingContext.HASH_SHA256) != OK or context.update(bytes) != OK:
+	if context.start(HashingContext.HASH_SHA256) != OK:
+		return ""
+	# HashingContext.update rejects an empty buffer, but an empty file (a terrain's zero-byte
+	# opaque suffix) is a valid entry whose digest is the SHA-256 of no bytes.
+	if not bytes.is_empty() and context.update(bytes) != OK:
 		return ""
 	return context.finish().hex_encode()
