@@ -21,6 +21,7 @@ class OVSourceTerrainSamples : public RefCounted {
     Vector2 origin;
     double spacing = 0.0;
     bool bound = false;
+    bool tiled = false;
 
 protected:
     static void _bind_methods();
@@ -48,10 +49,12 @@ public:
                                      const Variant &empty_squares);
 
     bool bind(const PackedFloat32Array &p_heights, const Vector2i &p_dimensions,
-              const Vector2 &p_origin, double p_spacing, const PackedByteArray &p_flags = PackedByteArray());
+              const Vector2 &p_origin, double p_spacing, const PackedByteArray &p_flags = PackedByteArray(), bool p_tiled = false);
     double height_at(double x, double z) const;
     String missing_floor_error(double x, double z) const;
     bool is_bound() const { return bound; }
+    /** True when the mission's TerrainBlock has tile = 1: heights repeat with period (dimensions - 1) * spacing. */
+    bool is_tiled() const { return tiled; }
     Vector2i get_dimensions() const { return dimensions; }
     Vector2 get_origin() const { return origin; }
     double get_spacing() const { return spacing; }

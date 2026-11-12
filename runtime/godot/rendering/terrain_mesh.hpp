@@ -20,10 +20,11 @@ public:
     static bool is_split45(int64_t x, int64_t y);
     static TypedArray<Vector2i> square_triangles(int64_t x, int64_t y);
     static PackedFloat32Array source_heights(const Ref<Image> &image, int64_t width, int64_t depth);
-    static Dictionary prepare(const PackedFloat32Array &heights, int64_t width, int64_t depth, Vector2 origin, double spacing);
-    static Dictionary build(const PackedFloat32Array &heights, int64_t width, int64_t depth, Vector2 origin, double spacing);
+    static Dictionary prepare(const PackedFloat32Array &heights, int64_t width, int64_t depth, Vector2 origin, double spacing, const PackedByteArray &empty_flags = PackedByteArray(), Vector2i uv_extent = Vector2i());
+    static Dictionary build(const PackedFloat32Array &heights, int64_t width, int64_t depth, Vector2 origin, double spacing, const PackedByteArray &empty_flags = PackedByteArray(), Vector2i uv_extent = Vector2i());
     static double height_at(const PackedFloat32Array &heights, int64_t width, int64_t depth, Vector2 origin, double spacing, double x, double z);
     static TypedArray<ImageTexture> alpha_textures(const PackedByteArray &bytes, int64_t width, int64_t depth);
+    static TypedArray<ImageTexture> blend_textures(const PackedByteArray &bytes, int64_t width, int64_t depth);
 };
 
 /** Discrete prepared UV meshes. Updates run on the scene thread; elapsed time

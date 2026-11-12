@@ -53,8 +53,9 @@ void OVSourceTerrainSamples::_bind_methods() {
     ClassDB::bind_static_method("OVSourceTerrainSamples",
             D_METHOD("prepare_canvas", "bytes", "canvas_dimensions", "source_dimensions", "first_sample", "row_step", "empty_squares"),
             &OVSourceTerrainSamples::prepare_canvas);
-    ClassDB::bind_method(D_METHOD("bind", "heights", "dimensions", "origin", "spacing", "flags"),
-            &OVSourceTerrainSamples::bind, DEFVAL(PackedByteArray()));
+    ClassDB::bind_method(D_METHOD("bind", "heights", "dimensions", "origin", "spacing", "flags", "tiled"),
+            &OVSourceTerrainSamples::bind, DEFVAL(PackedByteArray()), DEFVAL(false));
+    ClassDB::bind_method(D_METHOD("is_tiled"), &OVSourceTerrainSamples::is_tiled);
     ClassDB::bind_method(D_METHOD("height_at", "x", "z"), &OVSourceTerrainSamples::height_at);
     ClassDB::bind_method(D_METHOD("missing_floor_error", "x", "z"), &OVSourceTerrainSamples::missing_floor_error);
     ClassDB::bind_method(D_METHOD("is_bound"), &OVSourceTerrainSamples::is_bound);
@@ -151,7 +152,7 @@ Dictionary OVSourceTerrainSamples::prepare_canvas(const PackedByteArray &bytes,
 }
 
 bool OVSourceTerrainSamples::bind(const PackedFloat32Array &p_heights, const Vector2i &p_dimensions,
-                                  const Vector2 &p_origin, double p_spacing, const PackedByteArray &p_flags) {
+                                  const Vector2 &p_origin, double p_spacing, const PackedByteArray &p_flags, bool p_tiled) {
     if (bound || p_dimensions.x < 2 || p_dimensions.y < 2 || !p_origin.is_finite() ||
         !std::isfinite(p_spacing) || p_spacing <= 0.0 ||
         static_cast<int64_t>(p_heights.size()) != static_cast<int64_t>(p_dimensions.x) * p_dimensions.y ||
@@ -163,14 +164,21 @@ bool OVSourceTerrainSamples::bind(const PackedFloat32Array &p_heights, const Vec
     dimensions = p_dimensions;
     origin = p_origin;
     spacing = p_spacing;
+    tiled = p_tiled;
     bound = true;
     return true;
 }
 
 double OVSourceTerrainSamples::height_at(double x, double z) const {
     if (!bound || !std::isfinite(x) || !std::isfinite(z)) return INVALID_HEIGHT;
-    const double xp = (x - origin.x) / spacing;
-    const double yp = (-z - origin.y) / spacing;
+    double xp = (x - origin.x) / spacing;
+    double yp = (-z - origin.y) / spacing;
+    if (tiled && std::isfinite(xp) && std::isfinite(yp)) {
+        // tile = 1: the block repeats (TerrainBlock::getHeight masks the square index with 0xff; Mac 0.7.3 0x227ebc-0x227f28).
+        const double span_x = static_cast<double>(dimensions.x - 1), span_y = static_cast<double>(dimensions.y - 1);
+        xp -= span_x * std::floor(xp / span_x);
+        yp -= span_y * std::floor(yp / span_y);
+    }
     if (!std::isfinite(xp) || !std::isfinite(yp) || xp < 0.0 || yp < 0.0 ||
         xp >= dimensions.x - 1 || yp >= dimensions.y - 1) return INVALID_HEIGHT;
     const int64_t sx = static_cast<int64_t>(std::floor(xp));
@@ -194,8 +202,14 @@ double OVSourceTerrainSamples::height_at(double x, double z) const {
 
 String OVSourceTerrainSamples::missing_floor_error(double x, double z) const {
     if (!bound) return "terrain_frame_unbound";
-    const double xp = (x - origin.x) / spacing;
-    const double yp = (-z - origin.y) / spacing;
+    double xp = (x - origin.x) / spacing;
+    double yp = (-z - origin.y) / spacing;
+    if (tiled && std::isfinite(xp) && std::isfinite(yp)) {
+        // tile = 1: the block repeats (TerrainBlock::getHeight masks the square index with 0xff; Mac 0.7.3 0x227ebc-0x227f28).
+        const double span_x = static_cast<double>(dimensions.x - 1), span_y = static_cast<double>(dimensions.y - 1);
+        xp -= span_x * std::floor(xp / span_x);
+        yp -= span_y * std::floor(yp / span_y);
+    }
     if (std::isfinite(xp) && std::isfinite(yp) && xp >= 0.0 && yp >= 0.0 &&
         std::floor(xp) < dimensions.x - 1 && std::floor(yp) < dimensions.y - 1) return "terrain_no_floor";
     return "terrain_footprint_exceeded";
