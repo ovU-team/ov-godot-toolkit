@@ -26,6 +26,9 @@ uniform sampler2DArray layers : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform int layer_count = 1;
 uniform vec2 grid_origin = vec2(-1024.0, -1024.0);
 uniform float grid_spacing = 8.0;
+// UNB-025 debug layer: a host project declares this global bool (project.godot [shader_globals], default false).
+// True shows the first layer of each square as it is, the one-layer path below, instead of the original blend.
+global uniform bool ovu_layer_off_terrain_blend;
 
 varying vec2 square_position;
 
@@ -72,7 +75,7 @@ void fragment() {
 	if (count == 0) {
 		// No layer joins the square (all four corners zero): the original reuses stale memory here; layer 0 is shown instead.
 		bytes = floor(textureGrad(layers, vec3(layer_uv, 0.0), dx, dy).rgb * 255.0 + 0.5);
-	} else if (count == 1) {
+	} else if (count == 1 || ovu_layer_off_terrain_blend) {
 		bytes = first;
 	} else {
 		// paddb of the layer terms, then paddb of the sum with itself: both wrap modulo 256.

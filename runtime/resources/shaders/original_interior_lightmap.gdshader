@@ -16,6 +16,10 @@ render_mode blend_mix, depth_draw_opaque, cull_back, unshaded, fog_disabled;
 uniform sampler2D lightmap_texture : filter_linear, repeat_enable;
 uniform sampler2D material_texture : filter_linear_mipmap, repeat_enable;
 uniform float rgb_scale = 2.0;
+// UNB-025 debug layer: a host project declares this global bool (project.godot [shader_globals], default false) and
+// sets it from a debug toggle. True shows the plain material texture, unlit, which is the legacy look without the
+// lightmap. One uniform read per fragment; false (the default) leaves the result above unchanged.
+global uniform bool ovu_layer_off_interior_lightmap;
 
 vec3 gamma_to_output(vec3 c) {
 	// The renderer writes ALBEDO as linear light and encodes to sRGB on output
@@ -30,7 +34,8 @@ vec3 gamma_to_output(vec3 c) {
 }
 
 void fragment() {
-	vec3 light = texture(lightmap_texture, UV2).rgb;
+	// 0.5 * rgb_scale 2.0 = 1.0: the lightmap contributes nothing while the layer is off.
+	vec3 light = ovu_layer_off_interior_lightmap ? vec3(1.0 / rgb_scale) : texture(lightmap_texture, UV2).rgb;
 	vec3 base = texture(material_texture, UV).rgb;
 	ALBEDO = gamma_to_output(clamp(rgb_scale * light * base, vec3(0.0), vec3(1.0)));
 }
