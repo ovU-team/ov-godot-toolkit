@@ -160,6 +160,10 @@ class TestSli007TerrainMaterials(unittest.TestCase):
                 scene_text = (Path(a["world_dir"]) / "terrain-world.tscn").read_text()
                 self.assertIn('path="res://scripts/sli007_terrain_runtime.gd"', scene_text)
                 self.assertNotIn("res://tools/", scene_text)
+                # Protects: the script extends OVTerrainRuntime, so the root node must be that class; a Node3D root
+                # made the client stop with terrain_source_samples_unavailable (UNB-204, HubDay).
+                # Truth: sli007_terrain_runtime.gd line 1 (`extends OVTerrainRuntime`) and the Hub2012 scene that loads online.
+                self.assertIn('[node name="TerrainWorld" type="OVTerrainRuntime"]', scene_text)
                 manifest = json.loads(Path(a["manifest"]).read_text())
                 self.assertEqual(manifest["capabilities"]["control_map"], "terrain3d_uint32_bitcast_rf_readback")
 

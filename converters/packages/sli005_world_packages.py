@@ -240,7 +240,9 @@ class _Parser:
             props[prop] = entry  # deterministic last-wins effective map
         close = self.pop()
         if close is None:
-            self.diagnostics.append({"level": "error", "code": "unclosed_object", "class": cls.value, "line": start.line, "path": "/".join(path)})
+            # A mission cut off at end of file (HubNight, UNB-204) is closed at end of file: a recorded deviation approved by
+            # the maintainer, kept as a warning so the loss is visible. Every object is complete up to the cut.
+            self.diagnostics.append({"level": "warning", "code": "unclosed_object_auto_closed", "class": cls.value, "line": start.line, "path": "/".join(path)})
         else:
             end = close.end
             if self.peek() and self.peek().value == ";":
@@ -335,8 +337,10 @@ def parse_builder_mis(source: str | Path) -> dict[str, Any]:
         if depth < 0:
             diagnostics.append({"level": "error", "code": "unbalanced_braces", "message": "closing brace appears before an opening brace", "line": token.line})
             depth = 0
+    auto_closed = sum(item.get("code") == "unclosed_object_auto_closed" for item in diagnostics)
     if depth != 0:
-        diagnostics.append({"level": "error", "code": "unbalanced_braces", "message": f"brace depth {depth}"})
+        level = "warning" if depth == auto_closed else "error"
+        diagnostics.append({"level": level, "code": "unbalanced_braces" if level == "error" else "unbalanced_braces_auto_closed", "message": f"brace depth {depth}"})
     unsupported_count = sum(record["disposition"] == "unsupported" for record in records)
     return {"schema": "sli005.world-ir.v1", "source": {"path": source_name, "name": source_name, "sha256": hashlib.sha256(raw_bytes).hexdigest(), "bytes": len(raw_bytes)}, "records": records, "diagnostics": diagnostics, "stats": {"objects": len(records), "supported": len(records) - unsupported_count, "unsupported": unsupported_count}}
 

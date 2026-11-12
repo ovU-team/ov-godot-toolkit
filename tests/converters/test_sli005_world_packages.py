@@ -102,9 +102,11 @@ class TestSli005WorldPackages(unittest.TestCase):
         self.assertEqual(decode_zstd(encoded), payload)
 
     def test_malformed_input_fails_closed(self):
+        # Protects: a mission with a stray closing brace is rejected. A file that is only cut off at its end is NOT
+        # malformed any more (UNB-204 deviation, see test_truncated_mission.py). Truth: brace balance of the literal below.
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "broken.builder.mis"
-            path.write_text("new SimGroup(Broken) { position = \\\"0 0 0\\\";", encoding="utf-8")
+            path.write_text("new SimGroup(Broken) { };\n};\n", encoding="utf-8")
             ir = parse_builder_mis(path)
             self.assertTrue(any(d["code"] == "unbalanced_braces" for d in ir["diagnostics"]))
             with self.assertRaises(ValueError):

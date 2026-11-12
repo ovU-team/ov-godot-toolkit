@@ -724,6 +724,7 @@ def convert_world(source: str | Path, output_dir: str | Path, archive_root: str 
     document["stats"].update({"terrain_blocks": len(terrain_assets), "terrain_material_layers": sum(len(item.get("materials", [])) for item in terrain_assets), "terrain_control_maps": len(terrain_assets)})
     records_path = world_root / "world-records.json"
     records_path.write_bytes(_canonical(document))
+    # The root node is the native OVTerrainRuntime that the script extends; a Node3D root cannot take that script.
     # The runtime and its Torque-split builder live under res://scripts/ so
     # client exports (which exclude tools/*) package them.
     resolved_output = Path(output_dir).resolve()
@@ -737,7 +738,7 @@ def convert_world(source: str | Path, output_dir: str | Path, archive_root: str 
     scene = (
         '[gd_scene load_steps=2 format=3]\n\n'
         f'[ext_resource type="Script" path="res://{runtime_script.relative_to(consumer_root).as_posix()}" id="1_runtime"]\n\n'
-        '[node name="TerrainWorld" type="Node3D"]\n'
+        '[node name="TerrainWorld" type="OVTerrainRuntime"]\n'
         'script = ExtResource("1_runtime")\n'
         f'world_id = "{document["world_id"]}"\n'
         f'terrain_resource_path = "res://generated/sli007/{document["world_id"]}/terrain/{document["terrain_assets"][0]["terrain_object_id"]}/terrain3d-resource.json"\n'
