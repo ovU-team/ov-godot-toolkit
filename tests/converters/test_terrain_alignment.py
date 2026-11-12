@@ -115,6 +115,28 @@ class TestTerrainAlignment(unittest.TestCase):
         y0 = ((offset >> 8) & 0xFF) * 8 - 1024
         self.assertTrue(x0 <= -148.14343 < x0 + 8 and y0 <= 228.00281 < y0 + 8)
 
+    def test_icefall_empty_squares_parse_to_four_values(self):
+        # Protects: a TerrainBlock's emptySquares reach the record as integers, not as the
+        # malformed tokens "[106206," etc. that an earlier list-to-string parse produced.
+        # Truth: Icefall.builder.mis line 56, emptySquares = "106206 117711 119712 187241".
+        import json
+        import tempfile
+        from converters.terrain.sli007_terrain_materials import convert_world
+        root = _root()
+        source = root / "server/data/Icefall.builder.mis"
+        self.assertIn('emptySquares = "106206 117711 119712 187241"', source.read_text(errors="replace"))
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            (project / "scripts").mkdir()
+            (project / "project.godot").write_text('[application]\nconfig/name="empty squares"\n', encoding="utf-8")
+            (project / "scripts/sli007_terrain_runtime.gd").write_text("extends Node3D\n", encoding="utf-8")
+            convert_world(source, project / "generated", root, project_root=project)
+            document = json.loads(next(project.rglob("world-records.json")).read_text())
+        terrain = next(r for r in document["records"] if r["class"] == "ClientEditTerrainBlock")["terrain"]["empty_squares"]
+        self.assertEqual(terrain["values"], [106206, 117711, 119712, 187241])
+        self.assertEqual(terrain["raw"], "106206 117711 119712 187241")
+        self.assertNotIn("malformed_empty_square", json.dumps(document["records"]))
+
 
 if __name__ == "__main__":
     unittest.main()
