@@ -1,0 +1,91 @@
+{
+  "schema": "ov.lightmap-known-texels/v1",
+  "source": {
+    "bytes": 2058450,
+    "sha256": "5b3d7c2deb80552ce9ae02aaeb083749dc0804ecae98f74ede93d155149255de"
+  },
+  "terrain": {
+    "height": 512,
+    "packed_u16_sha256": "f136ec7935dc50944892844afdcc37a039bd1422cdffb898fe125c045c29d776",
+    "png_sha256": "320a34345cf6f354a86af040d8169bcdafa9a26720ed5a02b088d49a4419353d",
+    "rgb_sha256": "7ce3ef708dc9085a433126e3e3beb38551bf3ecbc1f8583dee732ea76abbd5d4",
+    "samples": [
+      {
+        "linear_index": 0,
+        "native_word_u16": 21277,
+        "rgb": [
+          10,
+          12,
+          14
+        ],
+        "x": 0,
+        "y": 0
+      },
+      {
+        "linear_index": 511,
+        "native_word_u16": 21277,
+        "rgb": [
+          10,
+          12,
+          14
+        ],
+        "x": 511,
+        "y": 0
+      },
+      {
+        "linear_index": 261632,
+        "native_word_u16": 21277,
+        "rgb": [
+          10,
+          12,
+          14
+        ],
+        "x": 0,
+        "y": 511
+      },
+      {
+        "linear_index": 262143,
+        "native_word_u16": 21277,
+        "rgb": [
+          10,
+          12,
+          14
+        ],
+        "x": 511,
+        "y": 511
+      },
+      {
+        "linear_index": 131328,
+        "native_word_u16": 12619,
+        "rgb": [
+          6,
+          5,
+          5
+        ],
+        "x": 256,
+        "y": 256
+      },
+      {
+        "linear_index": 101,
+        "native_word_u16": 19097,
+        "rgb": [
+          9,
+          10,
+          12
+        ],
+        "x": 101,
+        "y": 0
+      }
+    ],
+    "span": [
+      24,
+      89603
+    ],
+    "width": 512
+  },
+  "truth": {
+    "oracle_sha256": "605c4aa73d0f4f2dcfadc725defd481a7345baaed19011b850b1970b3ef2d5e3",
+    "png": "Independent Pillow 13.0.0 oracle; no production decoder import, pinned PNG at byte24 walked by PNG lengths/CRCs",
+    "terrain_words": "2015 0x65b8b0..0x65b95e; little-endian, no channel expansion"
+  }
+}
