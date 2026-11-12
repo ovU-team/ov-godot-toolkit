@@ -38,6 +38,8 @@ RENDERABLE_REPRESENTATION = "sli008.renderable.v6"
 SUPPORTED_METADATA = {"ClientEditSky", "ClientEditSun", "ClientEditPOI", "ClientEditPoiPoint", "ClientEditHomeArea", "ClientEditHomePoint"}
 INTERIOR_CLASSES = {"InteriorInstance", "ClientEditInteriorInstance"}
 INTERACTIVE_CLASS = "ClientEditInteractiveObject"
+# Icefall holds stock Torque `TSStatic` objects beside the ClientEdit ones.
+STATIC_CLASSES = {"ClientEditTSStatic", "TSStatic"}
 # TSMesh types: 0 standard, 1 skin, 2 decal, 3 sorted. A sorted mesh keeps its
 # vertices and primitives like a standard one (its extra data only orders
 # translucent clusters); skin meshes keep the rest pose in initial_verts.
@@ -75,14 +77,23 @@ def canonical(value: Any) -> bytes:
     return (json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode()
 
 
+ASSET_ROOTS = ("~/data/live_assets/", "~/data/KrakroX/")
+
+
 def safe_asset(reference: Any, archive_root: Path | None) -> Path | None:
-    if not isinstance(reference, str) or not reference.startswith("~/data/live_assets/") or archive_root is None:
+    """Resolve a `~/data/...` reference to a file under one of ASSET_ROOTS.
+
+    `~` is the mod root, so the original also loads `~/data/KrakroX/*`
+    (Icefall's stock-class statics and interiors) from the same data folder.
+    """
+    prefix = next((p for p in ASSET_ROOTS if isinstance(reference, str) and reference.startswith(p)), None)
+    if prefix is None or archive_root is None:
         return None
-    rel = reference.removeprefix("~/data/live_assets/").replace("\\", "/")
+    rel = reference.removeprefix(prefix).replace("\\", "/")
     pure = PurePosixPath(rel)
     if pure.is_absolute() or not rel or any(part in ("", ".", "..") for part in pure.parts):
         return None
-    root = (archive_root / "data/live_assets").resolve()
+    root = (archive_root / prefix.removeprefix("~/").rstrip("/")).resolve()
     candidate = root.joinpath(*pure.parts)
     try:
         resolved = candidate.resolve(strict=True)
@@ -1125,7 +1136,7 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
             interactive_shape=shape_by_datablock.get(str(r["properties"].get("dataBlock","")).casefold())
             if interactive_shape is None:
                 r["diagnostics"].append({"level":"warning","code":"interactive_shape_unresolved","source_span":r.get("source_span"),"message":"The datablock named by dataBlock has no shapeFile in the resolved datablock closure; source metadata retained."})
-        if r["class"]=="ClientEditTSStatic" or interactive_shape is not None:
+        if r["class"] in STATIC_CLASSES or interactive_shape is not None:
             try:
                 r.update(adapt_transform(r))
                 reconcile_chunk_key(r)
