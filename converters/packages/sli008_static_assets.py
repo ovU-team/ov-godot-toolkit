@@ -1000,7 +1000,7 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
         node_class=uv_animation_node_class if animation else "MeshInstance3D"
         node="Static_"+re.sub(r"[^A-Za-z0-9_]","_",r["object_id"])
         rid=ids[r["renderable"]["mesh"]["obj"]]
-        interactive=r["class"]==INTERACTIVE_CLASS
+        interactive=r.get("class")==INTERACTIVE_CLASS
         group="sli008_placed_interactive" if interactive else "sli008_placed_static"
         lines += [f'[node name="{node}" type="{node_class}" parent="." groups=["{group}"]]',f'mesh = ExtResource("{rid}")',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/bounds = {json.dumps(r["bounds"],separators=(",",":")) if r["bounds"] else "null"}',*([f'metadata/datablock = {json.dumps(str(r["properties"].get("dataBlock","")))}'] if interactive else []),'']
         order={slot:i for i,slot in enumerate(r["renderable"]["mesh"].get("surface_order",[]))}
