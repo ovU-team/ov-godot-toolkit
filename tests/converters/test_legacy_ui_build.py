@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from converters.ui.build_legacy_ui import selected_screens, build
+from converters.ui.build_legacy_ui import selected_screens, build, bind_native_node_types
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'converters' / 'ui'))
 
 class LegacyUIBuildTests(unittest.TestCase):
@@ -37,5 +37,24 @@ class LegacyUIBuildTests(unittest.TestCase):
         self.assertEqual(len(manifest['locations']), 43)
         for row in manifest['locations']:
             self.assertIn(row['directory_ui'] + '_Container', manifest['scenes'])
+
+    def test_native_control_types_follow_the_script_base(self):
+        """Protects: a node whose script extends a toolkit native control is declared with that native type; Godot refuses
+        a `Control` node with a script that extends OVGuiTabs. Nodes with ordinary scripts or no script stay unchanged.
+        Truth: the hand-written scene and scripts below; the expected types are what Godot requires for the script bases."""
+        import tempfile
+        scene = (
+            '[gd_scene format=3]\n[ext_resource type="Script" path="res://scripts/tabs.gd" id="1_a"]\n'
+            '[ext_resource type="Script" path="res://scripts/plain.gd" id="2_b"]\n'
+            '[node name="Root" type="Control"]\n[node name="Tabs" type="Control" parent="."]\nscript = ExtResource("1_a")\n'
+            '[node name="Other" type="Control" parent="."]\nscript = ExtResource("2_b")\n[node name="Bare" type="Control" parent="."]\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'tabs.gd').write_text('extends OVGuiTabs\n')
+            (Path(tmp) / 'plain.gd').write_text('extends Control\n')
+            text, changed = bind_native_node_types(scene, Path(tmp))
+        self.assertEqual(changed, 1)
+        self.assertIn('[node name="Tabs" type="OVGuiTabs"', text)
+        self.assertIn('[node name="Other" type="Control"', text)
+        self.assertIn('[node name="Bare" type="Control"', text)
 
 if __name__ == '__main__': unittest.main()
