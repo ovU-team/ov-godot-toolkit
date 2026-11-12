@@ -13,9 +13,8 @@ cross-checked against the Onverse client, onverse.bin (stripped i386 ELF):
   otherwise U16.
 * Interior::readVehicleCollision - 0x82f3fe0 (0x38-byte convex hull records).
 
-Only parsing happens here. No Torque script is evaluated. Lightmap PNGs are
-skipped by chunk length (their bytes are not decoded) and recorded as
-skipped features.
+Only parsing happens here. No Torque script is evaluated. Lightmap PNG bytes and source spans are retained without decoding. The normal
+conversion path still records lighting as skipped.
 """
 from __future__ import annotations
 
@@ -125,6 +124,7 @@ class Surface:
     light_state_info_start: int
     map_offset: tuple[int, int]
     map_size: tuple[int, int]
+    source_span: tuple[int, int] = (0, 0)
 
 
 @dataclass
@@ -172,6 +172,13 @@ class Interior:
     poly_list_strings: bytes = b""
     animated_light_count: int = 0
     sub_object_count: int = 0
+    has_alarm: bool = False
+    normal_lightmap_indices: list[int] = field(default_factory=list)
+    alarm_lightmap_indices: list[int] = field(default_factory=list)
+    lightmap_index_spans: list[tuple[int, int]] = field(default_factory=list)
+    lightmap_pngs: list[bytes] = field(default_factory=list)
+    lightmap_png_spans: list[tuple[int, int]] = field(default_factory=list)
+    source_span: tuple[int, int] = (0, 0)
 
     def plane(self, index: int, flipped: bool = False) -> tuple[tuple[float, float, float], float]:
         """Torque Interior::getPlane: PlaneF(normal[normalIndex], d), negated
@@ -215,6 +222,7 @@ def _bsp_node(version: int):
 
 
 def _surface(version: int, r: _Reader) -> Surface:
+    start = r.pos
     winding_start = r.u32()
     winding_count = r.u32() if version >= 13 else r.u8()
     plane = r.u16()
@@ -233,7 +241,7 @@ def _surface(version: int, r: _Reader) -> Surface:
     else:
         off = (r.u8(), r.u8()); size = (r.u8(), r.u8())
     return Surface(winding_start, winding_count, plane & 0x7FFF, bool(plane & 0x8000), texture_index,
-                   texgen_index, flags, fan_mask, lm, light_count, light_state, off, size)
+                   texgen_index, flags, fan_mask, lm, light_count, light_state, off, size, (start, r.pos))
 
 
 def _hull(version: int):
@@ -249,6 +257,7 @@ def _hull(version: int):
 
 
 def read_interior(r: _Reader, skipped: set[str]) -> Interior:
+    start = r.pos
     version = r.u32()
     if version > MAX_INTERIOR_VERSION:
         raise DifError(f"interior version {version} exceeds onverse.bin bound {MAX_INTERIOR_VERSION}")
@@ -258,6 +267,7 @@ def read_interior(r: _Reader, skipped: set[str]) -> Interior:
         raise DifError(f"interior version {version} layout is not supported by this bounded reader")
     it = Interior(version, r.u32(), r.u32(), r._take("<6f"), r._take("<4f"))
     has_alarm = r.u8(); r.u32()  # numLightStateEntries
+    it.has_alarm = bool(has_alarm)
     if has_alarm:
         skipped.add("alarm_lighting_state")
     it.normals = r.vec3s()
@@ -284,18 +294,21 @@ def read_interior(r: _Reader, skipped: set[str]) -> Interior:
     r.read_as("H", "H", lambda s, p: False)  # zonePortalList
     it.portal_count = len(r.records(lambda q: (q.u16(), q.u16(), q.u32(), q.u16(), q.u16())))
     it.surfaces = r.records(lambda q: _surface(version, q))
-    if version >= 13:
-        r.read_as("B", "I", lambda s, p: True)
-        r.read_as("B", "I", lambda s, p: True)
-    else:
-        r.vec("B"); r.vec("B")  # normal / alarm lightmap indices
+    for name in ("normal_lightmap_indices", "alarm_lightmap_indices"):
+        index_start = r.pos
+        values = r.read_as("B", "I", lambda s, p: True) if version >= 13 else r.vec("B")
+        setattr(it, name, values)
+        it.lightmap_index_spans.append((index_start, r.pos))
     def null_surface(q: _Reader):
         q.u32(); q.u16(); q.u8()
         q.u32() if version >= 13 else q.u8()
     it.null_surface_count = len(r.records(null_surface))
     n_lm = r.count()
     for _ in range(n_lm):
+        png_start = r.pos
         it.lightmap_bytes += r.png()
+        it.lightmap_pngs.append(r.data[png_start:r.pos])
+        it.lightmap_png_spans.append((png_start, r.pos))
         r.u8()  # keepLightMap
     it.lightmap_count = n_lm
     r.read_as("I", "H", lambda signed, p: signed)  # solidLeafSurface
@@ -325,6 +338,7 @@ def read_interior(r: _Reader, skipped: set[str]) -> Interior:
     if r.u32():  # extendedLightMapData
         r.u32(); r.u32()
         skipped.add("extended_lightmap_data")
+    it.source_span = (start, r.pos)
     return it
 
 

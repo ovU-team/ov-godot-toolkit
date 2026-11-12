@@ -21,6 +21,7 @@ Conventions, each bound to onverse.bin or measured on the shipped data:
 from __future__ import annotations
 
 import math
+import struct
 from dataclasses import dataclass, field
 
 from .reader import Interior
@@ -56,9 +57,33 @@ class MeshData:
     orientation: dict = field(default_factory=dict)
     skipped_degenerate: int = 0
     invalid_surfaces: list[dict] = field(default_factory=list)
+    uv2: list[tuple[float, float]] = field(default_factory=list)
+    vertex_sources: list[tuple[int, int]] = field(default_factory=list)
+    triangle_sources: list[tuple[int, int]] = field(default_factory=list)
 
 
-def build_mesh(it: Interior) -> MeshData:
+def lightmap_uv(point, texgen) -> tuple[float, float]:
+    """2015 0x5947d0/0x5a6260: local-coordinate packed planes, float32 stores.
+
+    Only the observed positive shift domain is supported; no V flip or texel
+    offset belongs in this vertex operation.
+    """
+    code, offset_s, offset_t = texgen
+    axes = ((0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1))
+    selector = code >> 13
+    exponents = ((code >> 6) & 63, code & 63)
+    if selector >= len(axes) or max(exponents) >= 31:
+        raise ValueError("GEO-lightmap-texgen: unsupported packed axes/exponents")
+    values = [point[axis] / (1 << exponent) + offset for axis, exponent, offset in
+              zip(axes[selector], exponents, (offset_s, offset_t), strict=True)]
+    if not all(math.isfinite(v) for v in values):
+        raise ValueError("GEO-lightmap-texgen: nonfinite UV2")
+    return tuple(struct.unpack("<f", struct.pack("<f", v))[0] for v in values)
+
+
+def build_mesh(it: Interior, *, include_lightmaps: bool = False) -> MeshData:
+    if include_lightmaps and len(it.normal_lightmap_indices) != len(it.surfaces):
+        raise ValueError("GEO-lightmap-index: surface/page count mismatch")
     out = MeshData()
     agree = disagree = off_plane = 0
     area_agree = area_total = 0.0
@@ -81,6 +106,9 @@ def build_mesh(it: Interior) -> MeshData:
                 p = it.points[pi]
                 local[pi] = len(out.positions)
                 out.positions.append(to_godot(p))
+                if include_lightmaps:
+                    out.uv2.append(lightmap_uv(p, s.lightmap_texgen))
+                    out.vertex_sources.append((si, pi))
                 out.normals.append(normal)
                 out.uvs.append((tx[0]*p[0] + tx[1]*p[1] + tx[2]*p[2] + tx[3],
                                 ty[0]*p[0] + ty[1]*p[1] + ty[2]*p[2] + ty[3]))
@@ -102,6 +130,8 @@ def build_mesh(it: Interior) -> MeshData:
             elif cosine < -0.5: disagree += 1
             else: off_plane += 1
             out.triangles.append((s.texture_index, (vertex(a), vertex(b), vertex(c))))
+            if include_lightmaps:
+                out.triangle_sources.append((si, it.normal_lightmap_indices[si]))
     judged = agree + disagree
     out.orientation = {
         "torque_front_face": "GL_CW (glFrontFace 0x900 only; GL_CULL_FACE 0x830ceee)",
