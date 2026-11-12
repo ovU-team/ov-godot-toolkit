@@ -1393,6 +1393,10 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
                 r.update(adapt_transform(r))
                 reconcile_chunk_key(r)
                 ref=interactive_shape or r["properties"].get("shapeName") or r.get("asset_id")
+                if interactive_shape is not None:
+                    # The mission names no shape for the object; the placed asset is the datablock's, and
+                    # packaging counts and streams placed assets by asset_id.
+                    r["asset_id"]=interactive_shape
                 src=safe_asset(ref,archive)
                 if src is None: raise FileNotFoundError("asset reference is missing, unsafe, or outside data/live_assets")
                 digest=sha(src)

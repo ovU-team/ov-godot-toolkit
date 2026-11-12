@@ -392,7 +392,10 @@ def _load_editor_import_md5(project_root: Path) -> dict[str, str]:
     sidecar (including [params]) that produced the current products; a
     mismatch means the sidecar changed after the last import.
     """
-    caches = sorted((project_root / ".godot/editor").glob("filesystem_cache*"))
+    # Godot writes the cache through a temporary file named filesystem_cache<N>-<random>; an
+    # interrupted import leaves it behind with stale content. Only the versioned cache counts.
+    caches = sorted((p for p in (project_root / ".godot/editor").glob("filesystem_cache*") if re.fullmatch(r"filesystem_cache\d+", p.name)),
+                    key=lambda p: int(p.name.removeprefix("filesystem_cache")))
     if not caches:
         raise ImportProvenanceError("Godot editor filesystem cache is missing; run a headless --import first")
     result: dict[str, str] = {}

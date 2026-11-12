@@ -69,12 +69,17 @@ class TestInteractiveObjectShapes(unittest.TestCase):
         """Protects: a ClientEditInteractiveObject renders the shapeFile of the datablock
         its dataBlock names (the mission itself carries no shape).
         Truth: DB_5420 in the original interactiveObjects.builder.cs, shapeFile parklamp.dts;
-        the group and datablock metadata are the contract the runtime reads (UNB-067)."""
+        the group and datablock metadata are the contract the runtime reads (UNB-067).
+        Packaging counts placed assets by asset_id, so the datablock's shape must be named there."""
         doc, manifest, scene = self.compile()
         placed = next(r for r in doc["records"] if r["properties"].get("dataBlock") == "DB_5420")
         self.assertEqual(placed["disposition"], "converted_candidate")
         self.assertIn("renderable", placed)
         self.assertEqual(manifest["actually_placed_geometry_count"], 1)
+        self.assertEqual(placed["asset_id"], "~/data/live_assets/shapes/static/manmade/lights/parklamp.dts")
+        from converters.packages.sli009_streaming import _sli008_asset_meta
+        meta = _sli008_asset_meta("Volcano_Island", doc["records"], manifest)  # raises when the placed-asset count disagrees
+        self.assertEqual(list(meta), [placed["asset_id"]])
         text = scene.read_text()
         node = next(b for b in text.split("\n\n") if f'metadata/object_id = "{placed["object_id"]}"' in b and "[node" in b and "MeshInstance3D" in b)
         self.assertIn('groups=["sli008_placed_interactive"]', node)
