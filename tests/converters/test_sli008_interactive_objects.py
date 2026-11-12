@@ -68,13 +68,17 @@ class TestInteractiveObjectShapes(unittest.TestCase):
     def test_interactive_object_is_placed_with_the_datablock_shape(self):
         """Protects: a ClientEditInteractiveObject renders the shapeFile of the datablock
         its dataBlock names (the mission itself carries no shape).
-        Truth: DB_5420 in the original interactiveObjects.builder.cs, shapeFile parklamp.dts."""
+        Truth: DB_5420 in the original interactiveObjects.builder.cs, shapeFile parklamp.dts;
+        the group and datablock metadata are the contract the runtime reads (UNB-067)."""
         doc, manifest, scene = self.compile()
         placed = next(r for r in doc["records"] if r["properties"].get("dataBlock") == "DB_5420")
         self.assertEqual(placed["disposition"], "converted_candidate")
         self.assertIn("renderable", placed)
         self.assertEqual(manifest["actually_placed_geometry_count"], 1)
-        self.assertIn(f'metadata/object_id = "{placed["object_id"]}"', scene.read_text())
+        text = scene.read_text()
+        node = next(b for b in text.split("\n\n") if f'metadata/object_id = "{placed["object_id"]}"' in b and "[node" in b and "MeshInstance3D" in b)
+        self.assertIn('groups=["sli008_placed_interactive"]', node)
+        self.assertIn('metadata/datablock = "DB_5420"', node)
 
     def test_unresolved_datablock_stays_an_unsupported_record(self):
         """Protects: an interactive object whose datablock is unknown is kept inert and listed.
