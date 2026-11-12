@@ -1,0 +1,392 @@
+{
+ "hubday": {
+  "dif": "hub/hub_base.dif",
+  "lightmap": "tempBuilder_ter_10017.lm",
+  "lightmap_sha256": "b74170d3e8578cbaae4d419ba817b324d44e9692f08c2abd8b2da4ec63411542",
+  "mission": "HubDay.builder.mis",
+  "mission_sha256": "5a0182ca4cf4bf776ebee97bbc4d0412488ecc60bdd1b73501332e7de9bfba5d",
+  "object_id": "a315745a8c365462fe60",
+  "page": 0,
+  "texels": [
+   {
+    "base": [
+     0,
+     0,
+     0
+    ],
+    "delta": [
+     38,
+     38,
+     51
+    ],
+    "restored": [
+     38,
+     38,
+     51
+    ],
+    "xy": [
+     0,
+     0
+    ]
+   },
+   {
+    "base": [
+     0,
+     0,
+     0
+    ],
+    "delta": [
+     38,
+     38,
+     51
+    ],
+    "restored": [
+     38,
+     38,
+     51
+    ],
+    "xy": [
+     168,
+     37
+    ]
+   },
+   {
+    "base": [
+     0,
+     0,
+     0
+    ],
+    "delta": [
+     59,
+     54,
+     59
+    ],
+    "restored": [
+     59,
+     54,
+     59
+    ],
+    "xy": [
+     200,
+     74
+    ]
+   },
+   {
+    "base": [
+     0,
+     0,
+     0
+    ],
+    "delta": [
+     112,
+     97,
+     80
+    ],
+    "restored": [
+     112,
+     97,
+     80
+    ],
+    "xy": [
+     120,
+     111
+    ]
+   },
+   {
+    "base": [
+     0,
+     0,
+     0
+    ],
+    "delta": [
+     38,
+     38,
+     51
+    ],
+    "restored": [
+     38,
+     38,
+     51
+    ],
+    "xy": [
+     40,
+     148
+    ]
+   },
+   {
+    "base": [
+     0,
+     0,
+     0
+    ],
+    "delta": [
+     140,
+     119,
+     91
+    ],
+    "restored": [
+     140,
+     119,
+     91
+    ],
+    "xy": [
+     218,
+     184
+    ]
+   },
+   {
+    "base": [
+     0,
+     0,
+     0
+    ],
+    "delta": [
+     38,
+     38,
+     51
+    ],
+    "restored": [
+     38,
+     38,
+     51
+    ],
+    "xy": [
+     0,
+     0
+    ]
+   }
+  ],
+  "world": "HubDay"
+ },
+ "terrain_hubday": {
+  "lightmap": "tempBuilder_ter_10017.lm",
+  "max": 22,
+  "texels": [
+   {
+    "raw": [
+     10,
+     12,
+     14
+    ],
+    "xy": [
+     0,
+     0
+    ]
+   },
+   {
+    "raw": [
+     10,
+     12,
+     14
+    ],
+    "xy": [
+     100,
+     10
+    ]
+   },
+   {
+    "raw": [
+     6,
+     5,
+     5
+    ],
+    "xy": [
+     256,
+     256
+    ]
+   },
+   {
+    "raw": [
+     6,
+     5,
+     5
+    ],
+    "xy": [
+     300,
+     420
+    ]
+   },
+   {
+    "raw": [
+     10,
+     12,
+     14
+    ],
+    "xy": [
+     511,
+     511
+    ]
+   },
+   {
+    "raw": [
+     10,
+     12,
+     14
+    ],
+    "xy": [
+     250,
+     260
+    ]
+   }
+  ]
+ },
+ "volcano": {
+  "dif": "housing/volcano_island/1room.dif",
+  "lightmap": "tempBuilder_ter_10020.lm",
+  "lightmap_sha256": "94048062067fdae3ad9455d5ff6edf60aea3877939642ba29a97d3d08a447632",
+  "mission": "Volcano_Island.builder.mis",
+  "mission_sha256": "cf50d3eee5411c8cca00f49f0616d46808ef173d3c3f60f213f909aeed0674d4",
+  "object_id": "5d98bbcb1bcadbb18d4e",
+  "page": 1,
+  "texels": [
+   {
+    "base": [
+     0,
+     0,
+     0
+    ],
+    "delta": [
+     75,
+     72,
+     72
+    ],
+    "restored": [
+     75,
+     72,
+     72
+    ],
+    "xy": [
+     0,
+     0
+    ]
+   },
+   {
+    "base": [
+     3,
+     3,
+     3
+    ],
+    "delta": [
+     132,
+     125,
+     126
+    ],
+    "restored": [
+     135,
+     128,
+     129
+    ],
+    "xy": [
+     119,
+     21
+    ]
+   },
+   {
+    "base": [
+     0,
+     0,
+     0
+    ],
+    "delta": [
+     42,
+     42,
+     42
+    ],
+    "restored": [
+     42,
+     42,
+     42
+    ],
+    "xy": [
+     196,
+     42
+    ]
+   },
+   {
+    "base": [
+     10,
+     10,
+     10
+    ],
+    "delta": [
+     76,
+     74,
+     73
+    ],
+    "restored": [
+     86,
+     84,
+     83
+    ],
+    "xy": [
+     21,
+     64
+    ]
+   },
+   {
+    "base": [
+     0,
+     0,
+     0
+    ],
+    "delta": [
+     113,
+     108,
+     108
+    ],
+    "restored": [
+     113,
+     108,
+     108
+    ],
+    "xy": [
+     98,
+     85
+    ]
+   },
+   {
+    "base": [
+     0,
+     0,
+     0
+    ],
+    "delta": [
+     42,
+     42,
+     42
+    ],
+    "restored": [
+     42,
+     42,
+     42
+    ],
+    "xy": [
+     175,
+     106
+    ]
+   },
+   {
+    "base": [
+     0,
+     0,
+     0
+    ],
+    "delta": [
+     75,
+     72,
+     72
+    ],
+    "restored": [
+     75,
+     72,
+     72
+    ],
+    "xy": [
+     0,
+     0
+    ]
+   }
+  ],
+  "world": "Volcano_Island"
+ }
+}

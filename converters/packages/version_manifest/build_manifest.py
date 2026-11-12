@@ -63,7 +63,7 @@ SLICE_PROFILES: dict[str, dict[str, Any]] = {
     "SLI-002": {"title": "Travel and Area", "converters": ["converters/ui/gui_converter_pilot.py"], "inputs": ["onverse/client/locationsystem/ui/directory/", LIVE_ASSETS + "engine/location_map/"]},
     "SLI-003": {"title": "Game and world packages", "converters": ["converters/packages/sli005_world_packages.py", "tools/sli005_compile_pck.gd", "converters/packages/sli009_streaming.py", "tools/sli009_compile_pck.gd"], "inputs": [*MISSIONS, LIVE_ASSETS]},
     "SLI-004": {"title": "Terrain conversion", "converters": ["converters/terrain/sli007_terrain_materials.py", "converters/packages/sli005_world_packages.py"], "inputs": [*MISSIONS, TERRAIN]},
-    "SLI-005": {"title": "Assets and materials", "converters": ["converters/packages/sli008_static_assets.py", "converters/dtslib_loader.py", "converters/interiors/dif"], "inputs": [*MISSIONS, LIVE_ASSETS, BINARY]},
+    "SLI-005": {"title": "Assets and materials", "converters": ["converters/packages/sli008_static_assets.py", "converters/dtslib_loader.py", "converters/interiors/dif", "converters/lighting"], "inputs": [*MISSIONS, LIVE_ASSETS, BINARY]},
     "SLI-006": {"title": "Streaming and overlay", "converters": ["converters/packages/sli009_streaming.py", "tools/sli009_compile_pck.gd"], "inputs": [*MISSIONS, LIVE_ASSETS]},
     "SLI-007": {"title": "Source-supported animation", "converters": ["converters/shapes/avatar/convert_avatar.py", "converters/dtslib_loader.py"], "inputs": AVATAR_INPUTS},
     "SLI-008": {"title": "Collision and traversal", "converters": ["converters/packages/sli008_static_assets.py", "converters/terrain/sli007_terrain_materials.py", "converters/packages/catalog.py"], "inputs": [*MISSIONS, LIVE_ASSETS + "shapes/", TERRAIN]},
