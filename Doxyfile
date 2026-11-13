@@ -1,0 +1,19 @@
+# Reference for the C++ runtime. Build with `doxygen` from the repository root;
+# output goes to build/reference/html and warnings to build/reference/warnings.log.
+# PROJECT_NUMBER below mirrors the VERSION file; update it when VERSION changes.
+PROJECT_NAME           = "ov-godot-toolkit"
+PROJECT_NUMBER         = "0.51.0-dev.21"
+OUTPUT_DIRECTORY       = build/reference
+INPUT                  = runtime
+FILE_PATTERNS          = *.h *.hpp *.cpp
+RECURSIVE              = YES
+EXCLUDE_PATTERNS       = */third_party/* */build/*
+EXCLUDE                = third_party build
+EXTRACT_ALL            = NO
+WARN_IF_UNDOCUMENTED   = YES
+WARN_LOGFILE           = build/reference/warnings.log
+JAVADOC_AUTOBRIEF      = YES
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+QUIET                  = YES
+HAVE_DOT               = YES

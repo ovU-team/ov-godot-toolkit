@@ -119,6 +119,23 @@ nothing, so their hunks read `UNPROTECTED` until the fixtures are set. Mutation 
 and heuristic: equivalent mutants can survive, and Python mutants are checked with `ast.parse`
 while GDScript mutants are only kept to single-line, in-place replacements.
 
+### Contracts and reference
+
+The code is the documentation: every class and public API carries a contract comment
+(Doxygen in C++, `##` in GDScript, docstrings in Python). One command lists what lacks one:
+```bash
+python3 tools/contract_check.py --baseline tools/contract-baseline.txt runtime converters tools transpilers
+```
+It prints `path:line: kind name` per missing contract and a `checked=N missing=M` summary per
+language, and exits 1 when a miss is not in the baseline. The baseline
+(`tools/contract-baseline.txt`, lines of `path:kind:name`) may only shrink: remove lines as
+contracts are written, never add one. `--format json` gives machine-readable output; the tool
+also runs on other repositories (`--write-baseline FILE` writes the current missing set).
+
+Build the C++ reference with `doxygen` from the repository root (create the output folder
+first: `mkdir -p build/reference`). The result is `build/reference/html/index.html`; undocumented
+items are listed in `build/reference/warnings.log`.
+
 ### Native build and tests
 
 Produce the API dump and compare its SHA-256 with `extension_api_sha256` in
