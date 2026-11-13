@@ -212,6 +212,18 @@ class TerrainPageTests(unittest.TestCase):
         self.assertEqual(source_to_page_uv(1024, 0, 8), (1.0, 0.5))
         self.assertEqual(source_to_page_uv(0, -768, 6), (0.5, 0.0))
 
+    def test_unavailable_record_names_the_reason_and_the_neutral_fallback(self):
+        """Protects: a world without a page still has one lighting record, so the client can log why its ground is neutral.
+        Truth: hand-written expectation of the record's fields (schema, status, reason text, fallback wording)."""
+        from converters.lighting.terrain_lightmap import unavailable
+        record = unavailable("no lighting cache found for this mission")
+        self.assertEqual(record["schema"], "ov.terrain-lightmap/v1")
+        self.assertEqual(record["status"], "unavailable")
+        self.assertEqual(record["reason"], "no lighting cache found for this mission")
+        self.assertIn("neutral", record["fallback"])
+        self.assertNotIn("page", record)
+        self.assertEqual(unavailable("x", "tempBuilder_ter_10017.lm")["source"], {"cache": "tempBuilder_ter_10017.lm"})
+
 
 FIXTURE = Path(__file__).parents[1] / "fixtures/interior_instance_texels.json"
 

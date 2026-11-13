@@ -1315,9 +1315,15 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
             # An explicit cache must bind; a discovered one falls back to the legacy scene.
             if explicit: raise
             lm_diagnostics.append({"code":"lighting_cache_not_bound","cache":Path(cache[0]).name,"message":str(error)})
+    folder=world_dir/"terrain_lightmap"; folder.mkdir(parents=True,exist_ok=True)
     if lm_terrain is not None:
-        folder=world_dir/"terrain_lightmap"; folder.mkdir(parents=True,exist_ok=True)
         (folder/"page.png").write_bytes(lm_terrain[1]); (folder/"terrain_lightmap.json").write_bytes(canonical(lm_terrain[0]))
+    else:
+        # One lighting record per world: a world without a page says why, and the client renders its ground neutral.
+        from converters.lighting.terrain_lightmap import unavailable
+        why="; ".join(d.get("message","") for d in lm_diagnostics if d.get("code") in ("lighting_cache_not_bound","terrain_lightmap_not_emitted")) or ("no lighting cache found for this mission" if cache is None else "the lighting cache was not used (the mission has no interiors to bind it to, or it has no terrain block)")
+        (folder/"terrain_lightmap.json").write_bytes(canonical(unavailable(why,Path(cache[0]).name if cache else None)))
+        (folder/"page.png").unlink(missing_ok=True)
     records=[]; diagnostics=list(lm_diagnostics); asset_cache={}; interior_cache={}; dif_cache={}; placed=0; placed_liquids=0; placed_interiors=0
     for original in doc["records"]:
         r=dict(original); r["properties"]=dict(original.get("properties") or {}); r["diagnostics"]=list(original.get("diagnostics") or [])

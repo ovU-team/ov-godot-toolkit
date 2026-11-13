@@ -16,8 +16,15 @@ Orientation (row index grows with source +y, column with source +x) was chosen
 as the best of the 8 axis flips against the placed objects, not read from an
 address; the data file says so.
 
-This module only emits data. How the renderer combines the page with the
-terrain layers is NOT established here.
+How the renderer combines the page with the terrain layers is recorded under
+"combine": TerrainRender::renderBlock 0x60f260 puts the page on texture unit 1
+with a COMBINE MODULATE and RGB scale 2.0 (constant 0x753778) and world-space
+object-linear texture coordinates. The shader that does it is
+runtime/resources/shaders/source_terrain.gdshader.
+
+One record per world: terrain_lightmap.json is written whether or not a page
+exists. Without a page its status is "unavailable" and it names the reason, so
+the client can log why the ground renders neutral.
 """
 from __future__ import annotations
 
@@ -83,6 +90,21 @@ def describe(decoded, cache_name: str, cache_sha256: str, square_size: float, te
                     "godot": "godot_x = source_x, godot_z = -source_y",
                     "orientation_status": "empirical: best of 8 axis flips against placed objects; not read from an address"},
         "packing": {"reference": "0x657a00 pack, 0x65b8b0 unpack", "bits_per_channel": 5, "word": "B << 11 | G << 6 | R << 1 | 1; page bytes are B, G, R"},
-        "combine": {"status": "not established", "note": "how the renderer applies the page to terrain layers has no cited address yet"},
+        "status": "available",
+        "combine": {"status": "established",
+                    "formula": "final = clamp(2 * lightmap * blended ground) in gamma space; lightmap = c / 31 per channel; no sun or ambient on terrain",
+                    "reference": "TerrainRender::renderBlock 0x60f260 (unit 1, COMBINE MODULATE, RGB scale constant 0x753778 = 2.0)",
+                    "blend_lumel": "the layers are blended against the constant neutral lumel 15 (0x7bdf written at 0x60e31c)",
+                    "texgen": "S = x / (256 * squareSize), T = y / (256 * squareSize), repeating, linear filtering",
+                    "shader": "runtime/resources/shaders/source_terrain.gdshader"},
     }
     return document, png_rgb(PAGE_SIZE, PAGE_SIZE, expand_page(raw))
+
+
+def unavailable(reason: str, cache_name: str | None = None) -> dict:
+    """The record of a world that has no terrain page. The renderer shows the ground neutral (light factor 1.0 after the x2 scale)."""
+    document = {"schema": "ov.terrain-lightmap/v1", "status": "unavailable", "reason": reason,
+                "fallback": "neutral: lightmap factor 1.0 after the x2 scale, ground shows its blended colour"}
+    if cache_name:
+        document["source"] = {"cache": cache_name}
+    return document
