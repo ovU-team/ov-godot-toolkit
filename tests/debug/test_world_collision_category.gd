@@ -117,7 +117,7 @@ func _check_provider() -> void:
 	shell.call("refresh")
 	checks.check(category.call("value_text", "legacy_box") == "4", "legacy_boxes_shown_while_built " + category.call("value_text", "legacy_box"))
 	var boxes: Array = category.call("snapshot")["colliders"].filter(func(c: Dictionary) -> bool: return c["kind"] == Index.KIND_BOX)
-	checks.check(boxes.size() == 4 and boxes.all(func(c: Dictionary) -> bool: return c["provenance"]["step"] == "legacy visual box"), "legacy_box_step")
+	checks.check(boxes.size() == 4 and boxes.all(func(c: Dictionary) -> bool: return c["provenance"]["step"] == Index.STEPS[Index.KIND_BOX]), "legacy_box_step")
 	made[0].free()
 
 ## Protects: a player blocker body (catalog profile "blocker", as

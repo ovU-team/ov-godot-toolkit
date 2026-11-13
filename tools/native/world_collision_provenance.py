@@ -41,16 +41,16 @@ VOLUME_CLASSES = {"ClientEditTrigger", "ClientEditPlayerBlocker", "ClientEditVeh
 DTS_PROFILES = {"source", "unknown", "blocked"}
 # The provenance label per collider kind, "<converter step> · <ledger component ID>". The component
 # is the one that owns the code producing that collision (docs/reference/onverse-unbounded.md): the
-# converters write hull, mesh and blocker geometry; the runtime samples the terrain heightfield.
+# converters write hull, mesh, blocker and catalog volume geometry; the runtime samples the terrain heightfield
+# and draws the legacy visual box (toolkit.godot.content).
 # runtime/resources/debug/world_collision_index.gd STEPS holds the same strings for the debug panel and
-# tests/native/test_world_collision_provenance.py fails when the two differ. legacy_box and volume
-# have no component assigned yet and keep their step name alone.
+# tests/native/test_world_collision_provenance.py fails when the two differ.
 STEPS = {
     "terrain": "terrain heightfield · toolkit.godot.content",
     "interior_hull": "dif hull · toolkit.converters",
     "static_mesh": "dts collision mesh · toolkit.converters",
-    "legacy_box": "legacy visual box",
-    "volume": "catalog volume",
+    "legacy_box": "legacy visual box · toolkit.godot.content",
+    "volume": "catalog volume · toolkit.converters",
 }
 FIELDS = ["kind", "object_id", "class", "asset", "source_sha256", "step", "collision_profile", "collision_status",
           "loaded_before", "loaded_after", "no_visible_mesh", "no_original_source", "legacy_box", "unclear_source",

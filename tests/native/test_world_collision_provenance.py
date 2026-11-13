@@ -66,13 +66,16 @@ class TestWorldCollisionProvenance(unittest.TestCase):
 
     def test_step_labels_name_the_owning_component_and_match_the_debug_panel(self):
         """Protects: every provenance label names the ledger component that produces the collision,
-        and the CSV export and the in-game debug panel show the same four strings.
+        and the CSV export and the in-game debug panel show the same strings.
         Truth: the component IDs in docs/reference/onverse-unbounded.md (toolkit.converters writes
-        hull, mesh and blocker geometry; toolkit.godot.content samples the terrain heightfield),
+        hull, mesh, blocker and catalog-volume geometry; toolkit.godot.content samples the terrain
+        heightfield and draws the legacy visual box),
         spelled out here by hand, and the real debug panel source for the parity check."""
         expected = {"terrain": "terrain heightfield · toolkit.godot.content",
                     "interior_hull": "dif hull · toolkit.converters",
-                    "static_mesh": "dts collision mesh · toolkit.converters"}
+                    "static_mesh": "dts collision mesh · toolkit.converters",
+                    "legacy_box": "legacy visual box · toolkit.godot.content",
+                    "volume": "catalog volume · toolkit.converters"}
         for kind, label in expected.items():
             self.assertEqual(provenance.STEPS[kind], label)
         self.assertEqual(self.rows()[("terrain", "t1")]["step"], expected["terrain"])
