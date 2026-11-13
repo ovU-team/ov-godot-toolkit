@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from converters.packages.sli009_streaming import _load_editor_import_md5
+from converters.packages.streaming import _load_editor_import_md5
 
 
 def cache_text(md5: str) -> str:

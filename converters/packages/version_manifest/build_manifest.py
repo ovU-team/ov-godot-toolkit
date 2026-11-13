@@ -2,7 +2,7 @@
 """Select, verify, and check the immutable source version manifest for ovNow.
 
 The manifest records every file in the recovered source tree (path, sha256,
-size) and binds each roadmap-v2 slice to its converter tools and source
+size) and binds each converter area to its converter tools and source
 inputs. It never modifies the source tree.
 
 Digests
@@ -55,21 +55,21 @@ TERRAIN = "onverse/data/live_assets/engine/terrain/"
 AVATAR_INPUTS = [AVATAR_DTS, "onverse/data/live_assets/shapes/avatar/motion/", "onverse/common/avatarAnimation.cs",
                  "onverse/server/scripts/playerData.cs", "onverse/data/live_assets/shapes/avatar/skin.base.m.jpg"]
 
-# Roadmap-v2 slice -> converter implementation and source inputs. Roadmap-v2
-# numbering differs from tool file names (e.g. SLI-004 terrain is implemented
-# by converters/terrain/sli007_terrain_materials.py); this table is the explicit binding.
-SLICE_PROFILES: dict[str, dict[str, Any]] = {
-    "SLI-001": {"title": "UI conversion", "converters": ["converters/ui/gui_converter_pilot.py"], "inputs": UI_ROOTS},
-    "SLI-002": {"title": "Travel and Area", "converters": ["converters/ui/gui_converter_pilot.py"], "inputs": ["onverse/client/locationsystem/ui/directory/", LIVE_ASSETS + "engine/location_map/"]},
-    "SLI-003": {"title": "Game and world packages", "converters": ["converters/packages/sli005_world_packages.py", "tools/sli005_compile_pck.gd", "converters/packages/sli009_streaming.py", "tools/sli009_compile_pck.gd"], "inputs": [*MISSIONS, LIVE_ASSETS]},
-    "SLI-004": {"title": "Terrain conversion", "converters": ["converters/terrain/sli007_terrain_materials.py", "converters/packages/sli005_world_packages.py"], "inputs": [*MISSIONS, TERRAIN]},
-    "SLI-005": {"title": "Assets and materials", "converters": ["converters/packages/sli008_static_assets.py", "converters/dtslib_loader.py", "converters/interiors/dif", "converters/lighting"], "inputs": [*MISSIONS, LIVE_ASSETS, BINARY]},
-    "SLI-006": {"title": "Streaming and overlay", "converters": ["converters/packages/sli009_streaming.py", "tools/sli009_compile_pck.gd"], "inputs": [*MISSIONS, LIVE_ASSETS]},
-    "SLI-007": {"title": "Source-supported animation", "converters": ["converters/shapes/avatar/convert_avatar.py", "converters/dtslib_loader.py"], "inputs": AVATAR_INPUTS},
-    "SLI-008": {"title": "Collision and traversal", "converters": ["converters/packages/sli008_static_assets.py", "converters/terrain/sli007_terrain_materials.py", "converters/packages/catalog.py"], "inputs": [*MISSIONS, LIVE_ASSETS + "shapes/", TERRAIN]},
-    "SLI-009": {"title": "Rendering and shader conversion", "converters": ["converters/packages/sli008_static_assets.py"], "inputs": [LIVE_ASSETS, BINARY]},
-    "SLI-010": {"title": "Integrated playable pilot", "converters": ["converters/packages/catalog.py", "converters/shapes/avatar/convert_avatar.py", "converters/packages/sli009_streaming.py", "converters/packages/sli008_static_assets.py", "converters/terrain/sli007_terrain_materials.py"], "inputs": [*MISSIONS, LIVE_ASSETS, *AVATAR_INPUTS]},
-    "SLI-011": {"title": "Multiplayer and server", "converters": ["converters/packages/catalog.py"], "inputs": [*MISSIONS, "onverse/server/", BINARY]},
+# Converter area -> converter implementation and source inputs. Areas follow what
+# the code converts, not file names (e.g. the terrain area is implemented by
+# converters/terrain/terrain_materials.py); this table is the explicit binding.
+CONVERTER_PROFILES: dict[str, dict[str, Any]] = {
+    "ui": {"title": "UI conversion", "converters": ["converters/ui/gui_converter_pilot.py"], "inputs": UI_ROOTS},
+    "travel-directory": {"title": "Travel and Area", "converters": ["converters/ui/gui_converter_pilot.py"], "inputs": ["onverse/client/locationsystem/ui/directory/", LIVE_ASSETS + "engine/location_map/"]},
+    "world-packages": {"title": "Game and world packages", "converters": ["converters/packages/world_packages.py", "tools/compile_world_package.gd", "converters/packages/streaming.py", "tools/compile_streaming_package.gd"], "inputs": [*MISSIONS, LIVE_ASSETS]},
+    "terrain": {"title": "Terrain conversion", "converters": ["converters/terrain/terrain_materials.py", "converters/packages/world_packages.py"], "inputs": [*MISSIONS, TERRAIN]},
+    "world-assets": {"title": "Assets and materials", "converters": ["converters/packages/static_assets.py", "converters/dtslib_loader.py", "converters/interiors/dif", "converters/lighting"], "inputs": [*MISSIONS, LIVE_ASSETS, BINARY]},
+    "streaming": {"title": "Streaming and overlay", "converters": ["converters/packages/streaming.py", "tools/compile_streaming_package.gd"], "inputs": [*MISSIONS, LIVE_ASSETS]},
+    "avatar": {"title": "Source-supported animation", "converters": ["converters/shapes/avatar/convert_avatar.py", "converters/dtslib_loader.py"], "inputs": AVATAR_INPUTS},
+    "collision": {"title": "Collision and traversal", "converters": ["converters/packages/static_assets.py", "converters/terrain/terrain_materials.py", "converters/packages/catalog.py"], "inputs": [*MISSIONS, LIVE_ASSETS + "shapes/", TERRAIN]},
+    "materials": {"title": "Rendering and shader conversion", "converters": ["converters/packages/static_assets.py"], "inputs": [LIVE_ASSETS, BINARY]},
+    "world-catalog": {"title": "Integrated playable pilot", "converters": ["converters/packages/catalog.py", "converters/shapes/avatar/convert_avatar.py", "converters/packages/streaming.py", "converters/packages/static_assets.py", "converters/terrain/terrain_materials.py"], "inputs": [*MISSIONS, LIVE_ASSETS, *AVATAR_INPUTS]},
+    "instance": {"title": "Multiplayer and server", "converters": ["converters/packages/catalog.py"], "inputs": [*MISSIONS, "onverse/server/", BINARY]},
 }
 ENTRYPOINTS = sorted({*MISSIONS, AVATAR_DTS, *UI_ROOTS, DIRECTORY_ROOT})
 
@@ -162,11 +162,11 @@ def select_inputs(files: list[dict[str, Any]], patterns: Iterable[str]) -> list[
     return [selected[path] for path in sorted(selected)]
 
 
-def build_profiles(files: list[dict[str, Any]], tree_digest: str, slice_profiles: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+def build_profiles(files: list[dict[str, Any]], tree_digest: str, converter_profiles: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     profiles: dict[str, Any] = {}
-    for slice_id, spec in (SLICE_PROFILES if slice_profiles is None else slice_profiles).items():
+    for area, spec in (CONVERTER_PROFILES if converter_profiles is None else converter_profiles).items():
         inputs = select_inputs(files, spec["inputs"])
-        profiles[slice_id] = {
+        profiles[area] = {
             "title": spec["title"],
             "converters": [tool_digest(tool) for tool in spec["converters"]],
             "inputs": list(spec["inputs"]),
@@ -177,7 +177,7 @@ def build_profiles(files: list[dict[str, Any]], tree_digest: str, slice_profiles
     profiles["source_digests"] = {
         "source_root_sha256_algorithm": "sha256 over path-sorted lines '<path>\\0<sha256>\\0<size>\\n'",
         "tree_content_sha256": tree_digest,
-        "tree_content_sha256_algorithm": "sha256 over path-sorted '<path>\\0<bytes>\\0' (tge_pipeline.manifest / sli010 catalog source_tree_hash)",
+        "tree_content_sha256_algorithm": "sha256 over path-sorted '<path>\\0<bytes>\\0' (tge_pipeline.manifest / world catalog source_tree_hash)",
         "input_set_sha256_algorithm": "source_root_sha256 algorithm applied to the selected input rows",
     }
     profiles["engine"] = {"dialect": ENGINE_DIALECT, "binary": BINARY, "binary_sha256": binary["sha256"], "binary_size": binary["size"],
@@ -188,7 +188,7 @@ def build_profiles(files: list[dict[str, Any]], tree_digest: str, slice_profiles
     return profiles
 
 
-def build_manifest(source_root: Path | None = DEFAULT_SOURCE_ROOT, slice_profiles: dict[str, dict[str, Any]] | None = None, entrypoints: list[str] | None = None) -> dict[str, Any]:
+def build_manifest(source_root: Path | None = DEFAULT_SOURCE_ROOT, converter_profiles: dict[str, dict[str, Any]] | None = None, entrypoints: list[str] | None = None) -> dict[str, Any]:
     root = Path(source_root).resolve() if source_root is not None else canonical_source_root()
     files = scan_source(root)
     digest = source_root_digest(files)
@@ -202,12 +202,12 @@ def build_manifest(source_root: Path | None = DEFAULT_SOURCE_ROOT, slice_profile
         "engine_dialect": ENGINE_DIALECT,
         "entrypoints": ENTRYPOINTS if entrypoints is None else sorted(entrypoints),
         "dependency_profile": DEPENDENCY_PROFILE,
-        "profiles": build_profiles(files, tree, slice_profiles),
+        "profiles": build_profiles(files, tree, converter_profiles),
         "files": files,
         "notes": [
             "source_root is the explicitly selected corpus path; its display label is not a local path.",
             f"Engine binary {BINARY} sha256 {next((r['sha256'] for r in files if r['path'] == BINARY), 'absent')} is part of the selected tree and is the recovered evidence for engine semantics.",
-            "Roadmap-v2 slice profiles bind converter tool hashes at selection time; verify reports tool drift separately from source drift.",
+            "Converter area profiles bind converter tool hashes at selection time; verify reports tool drift separately from source drift.",
         ],
     }
 
@@ -294,24 +294,24 @@ def verify_manifest(manifest: dict[str, Any], source_root: Path | None = DEFAULT
     tool_drift = []
     if any(p not in actual for p in manifest.get("entrypoints", [])):
         problems.append("an entrypoint is absent from the source tree")
-    for slice_id, profile in sorted(manifest.get("profiles", {}).items()):
+    for area, profile in sorted(manifest.get("profiles", {}).items()):
         if "inputs" not in profile:
             continue
         try:
             inputs = select_inputs(files, profile.get("inputs", []))
         except ValueError as error:
-            problems.append(f"{slice_id}: {error}"); continue
+            problems.append(f"{area}: {error}"); continue
         if source_root_digest(inputs) != profile.get("input_set_sha256") or len(inputs) != profile.get("input_file_count"):
-            problems.append(f"{slice_id}: input set differs")
+            problems.append(f"{area}: input set differs")
         for tool in profile.get("converters", []):
             try:
                 current = tool_digest(tool["path"])["sha256"]
             except FileNotFoundError:
                 current = None
             if current != tool.get("sha256"):
-                tool_drift.append({"slice": slice_id, "tool": tool["path"], "recorded": tool.get("sha256"), "current": current})
+                tool_drift.append({"area": area, "tool": tool["path"], "recorded": tool.get("sha256"), "current": current})
     if tool_drift and not allow_tool_drift:
-        problems += [f"tool drift: {d['slice']} {d['tool']}" for d in tool_drift]
+        problems += [f"tool drift: {d['area']} {d['tool']}" for d in tool_drift]
     return {"ok": not problems, "validator": validator, "file_count": len(files), "source_root_sha256": digest, "tree_content_sha256": tree,
             "added": len(added), "removed": len(removed), "changed": len(changed), "tool_drift": tool_drift, "problems": problems}
 
@@ -359,25 +359,25 @@ def collect_converter_records(generated_root: Path) -> list[dict[str, Any]]:
     """Read-only extraction of source-hash records from existing converter outputs."""
     g = Path(generated_root)
     out: list[dict[str, Any]] = []
-    def add(slice_id: str, artifact: Path, reference: Any, digest: Any) -> None:
+    def add(area: str, artifact: Path, reference: Any, digest: Any) -> None:
         if isinstance(reference, str) and reference and isinstance(digest, str) and len(digest) == 64:
-            out.append({"slice": slice_id, "artifact": artifact.relative_to(g).as_posix(), "reference": reference, "sha256": digest})
+            out.append({"area": area, "artifact": artifact.relative_to(g).as_posix(), "reference": reference, "sha256": digest})
     def load(path: Path) -> Any:
         return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
     for world in ("Hub2012", "Volcano_Island"):
         p = g / "sli005" / world / "manifest.json"; doc = load(p)
         if doc:
-            add("SLI-003", p, doc.get("source", {}).get("path"), doc.get("source", {}).get("sha256"))
+            add("world-packages", p, doc.get("source", {}).get("path"), doc.get("source", {}).get("sha256"))
         p = g / "sli007" / world / "world-records.json"; doc = load(p)
         if doc:
-            add("SLI-004", p, doc["source"].get("source_file"), doc["source"].get("source_hash"))
+            add("terrain", p, doc["source"].get("source_file"), doc["source"].get("source_hash"))
             for t in doc.get("terrain_assets", []):
-                add("SLI-004", p, t.get("source", {}).get("ter_file"), t.get("source", {}).get("ter_source_hash"))
+                add("terrain", p, t.get("source", {}).get("ter_file"), t.get("source", {}).get("ter_source_hash"))
         p = g / "sli008" / world / "placement_manifest.json"; doc = load(p)
         if doc:
-            add("SLI-005", p, doc.get("source_file"), doc.get("source_hash"))
+            add("world-assets", p, doc.get("source_file"), doc.get("source_hash"))
             for interior in doc.get("retained_interior_assets", []):
-                add("SLI-005", p, interior.get("source_ref"), interior.get("source_hash"))
+                add("world-assets", p, interior.get("source_ref"), interior.get("source_hash"))
         p = g / "sli008" / world / "world_object_records.json"; doc = load(p)
         if doc:
             seen = set()
@@ -385,24 +385,24 @@ def collect_converter_records(generated_root: Path) -> list[dict[str, Any]]:
                 rend = r.get("renderable")
                 if isinstance(rend, dict) and (r.get("asset_id"), rend.get("asset_hash")) not in seen:
                     seen.add((r.get("asset_id"), rend.get("asset_hash")))
-                    add("SLI-005", p, r.get("asset_id"), rend.get("asset_hash"))
+                    add("world-assets", p, r.get("asset_id"), rend.get("asset_hash"))
         p = g / "sli009" / world / "catalog-manifest.json"; doc = load(p)
         if doc:
-            add("SLI-006", p, doc.get("source", {}).get("source_file"), doc.get("source", {}).get("source_hash"))
+            add("streaming", p, doc.get("source", {}).get("source_file"), doc.get("source", {}).get("source_hash"))
         p = g / "sli010" / "world_catalog" / f"{world}.json"; doc = load(p)
         if doc:
             for asset in doc.get("assets", {}).values():
-                add("SLI-010", p, asset.get("source_path"), asset.get("source_sha256"))
+                add("world-catalog", p, asset.get("source_path"), asset.get("source_sha256"))
     p = g / "sli010" / "avatar" / "avatar.json"; doc = load(p)
     if doc:
         for key in ("dts", "player_binding", "animation_binding"):
-            add("SLI-007", p, doc["source"].get(key, {}).get("path"), doc["source"].get(key, {}).get("sha256"))
+            add("avatar", p, doc["source"].get(key, {}).get("path"), doc["source"].get(key, {}).get("sha256"))
     p = g / "travel_directory" / "directory_manifest.json"; doc = load(p)
     if doc:
-        add("SLI-002", p, doc.get("source", {}).get("directoryGUI"), doc.get("source", {}).get("source_sha256"))
+        add("travel-directory", p, doc.get("source", {}).get("directoryGUI"), doc.get("source", {}).get("source_sha256"))
         for key in ("gui_sources", "area_gui_sources"):
             for row in doc.get(key, []):
-                add("SLI-002", p, row.get("file"), row.get("source_sha256"))
+                add("travel-directory", p, row.get("file"), row.get("source_sha256"))
     return out
 
 
@@ -440,10 +440,10 @@ def main(argv: list[str] | None = None) -> int:
     tree = check_catalog_tree_hashes(manifest, args.generated_root)
     summary: dict[str, dict[str, int]] = {}
     for row in results:
-        summary.setdefault(row["slice"], {}).setdefault(row["status"], 0)
-        summary[row["slice"]][row["status"]] += 1
+        summary.setdefault(row["area"], {}).setdefault(row["status"], 0)
+        summary[row["area"]][row["status"]] += 1
     failures = [r for r in results if r["status"] != "verified"] + [t for t in tree if t["status"] != "verified"]
-    print(json.dumps({"ok": not failures, "records": len(results), "by_slice": summary, "catalog_tree_hash": tree, "failures": failures[:30]}, indent=2, sort_keys=True))
+    print(json.dumps({"ok": not failures, "records": len(results), "by_area": summary, "catalog_tree_hash": tree, "failures": failures[:30]}, indent=2, sort_keys=True))
     return 0 if not failures else 1
 
 

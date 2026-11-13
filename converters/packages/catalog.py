@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the SLI-010 source-bound WorldCatalog from verified SLI-007/008/009 output.
+"""Build the source-bound WorldCatalog from verified terrain, world asset and streaming output.
 
 This compiler-side adapter carries provenance and uncertainty through to the
 runtime boundary. It never invents geometry bounds, permissions, or asset
@@ -87,7 +87,7 @@ def asset_record(asset_id: str, meta: dict[str, Any], generated_world: Path) -> 
     }
     if bounds and bounds.get("coordinate_space") in ("godot_asset_local", "asset_local") and finite_vec(bounds.get("min"), 3) and finite_vec(bounds.get("max"), 3):
         lo = [float(x) for x in bounds["min"]]; hi = [float(x) for x in bounds["max"]]
-        # SLI-008 interiors (sli008.interior-renderable.v1) also record the
+        # interiors (sli008.interior-renderable.v1) also record the
         # source Interior boundingBox; the asset-local envelope is the union so
         # it encloses render geometry and every source hull.
         source_bounds = meta.get("source_bounds") if isinstance(meta.get("source_bounds"), dict) else None
@@ -216,7 +216,7 @@ def adapt_permission_area(record: dict[str, Any]) -> dict[str, Any]:
                 basis_note = "source_transform"
         elif src_tr is None and isinstance(tr, dict) and finite_vec(tr.get("position"), 3) and finite_vec(tr.get("scale"), 3) and finite_vec(tr.get("rotation"), 4) and all(float(x) > 0.0 for x in tr["scale"]):
             # Canonical Godot transform: position [x,z,-y], scale [sx,sz,sy],
-            # rotation axis M*a with angle -radians(deg) (sli007).
+            # rotation axis M*a with angle -radians(deg) (terrain).
             gp, gs, gr = tr["position"], tr["scale"], tr["rotation"]
             source_position = [float(gp[0]), -float(gp[2]), float(gp[1])]
             source_scale = [float(gs[0]), float(gs[2]), float(gs[1])]
@@ -286,7 +286,7 @@ BLOCKER_SCHEMA = "ovu.source-blockers.v1"
 def blocker_record(gw: Path, objects: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
     """Catalog entry for the world's source blockers, verified against the files.
 
-    Paths are relative to the sli008 world directory, like asset metadata.
+    Paths are relative to the world asset directory, like asset metadata.
     The record file's sha256 is recomputed and must equal the placement
     manifest's; every catalog object with the "blocker" profile must have
     exactly one converted record of the same class and type mask, and every
@@ -321,11 +321,11 @@ def blocker_record(gw: Path, objects: dict[str, dict[str, Any]]) -> dict[str, An
             "converted_count": len(rows), "player_count": kinds.count("player"), "vehicle_count": kinds.count("vehicle"),
             "activation": entry.get("activation")}
 
-def terrain_record(sli007: dict[str, Any], generated_world: Path) -> dict[str, Any]:
+def terrain_record(terrain: dict[str, Any], generated_world: Path) -> dict[str, Any]:
     rows=[]
-    source_terrain = next((r for r in sli007.get("records", []) if r.get("class") == "ClientEditTerrainBlock"), {})
+    source_terrain = next((r for r in terrain.get("records", []) if r.get("class") == "ClientEditTerrainBlock"), {})
     terrain_meta = source_terrain.get("terrain", {}) if isinstance(source_terrain.get("terrain"), dict) else {}
-    for row in sli007.get("terrain_assets", []):
+    for row in terrain.get("terrain_assets", []):
         height=row.get("height", {}) if isinstance(row.get("height"),dict) else {}
         control=row.get("control_map", {}) if isinstance(row.get("control_map"),dict) else {}
         source=row.get("source", {}) if isinstance(row.get("source"),dict) else {}
@@ -412,7 +412,7 @@ def chunk_entries(manifest: dict[str, Any], world: str) -> dict[str, Any]:
 def build_catalog(world: str, generated_root: str | Path, source_root: str | Path | None = None) -> dict[str, Any]:
     if world not in WORLD_NAMES: raise ValueError(f"unknown world: {world}")
     generated = Path(generated_root); gw = generated / "sli008" / world; g7 = generated / "sli007" / world; g9 = generated / "sli009" / world
-    records_doc=load_json(gw / "world_object_records.json"); sli007=load_json(g7 / "world-records.json"); manifest=load_json(g9 / "catalog-manifest.json")
+    records_doc=load_json(gw / "world_object_records.json"); terrain=load_json(g7 / "world-records.json"); manifest=load_json(g9 / "catalog-manifest.json")
     # Static DTS metadata lives in assets/, DIF interior metadata in interior_assets/.
     meta={**index_asset_meta(gw / "assets"), **index_asset_meta(gw / "interior_assets")}; assets={}
     source_root_path=Path(source_root).resolve() if source_root else None
@@ -420,11 +420,11 @@ def build_catalog(world: str, generated_root: str | Path, source_root: str | Pat
         aid=rec.get("asset_id")
         if not aid or rec.get("bounds") is None: continue
         digest=rec.get("asset_id")
-        # SLI-008 metadata is keyed by source sha, which is in placement asset metadata.
+        # World asset metadata is keyed by source sha, which is in placement asset metadata.
         for candidate in meta.values():
             if candidate.get("source",{}).get("reference") == aid:
                 assets[aid]=asset_record(aid,candidate,gw); break
-    # Resolve SLI-009 dependency closure against the recovered source tree and
+    # Resolve streaming dependency closure against the recovered source tree and
     # replace the predecessor's mission-hash placeholders with actual file hashes.
     chunk_rows = manifest.get("chunks", [])
     if isinstance(chunk_rows, dict): chunk_rows = list(chunk_rows.values())
@@ -451,7 +451,7 @@ def build_catalog(world: str, generated_root: str | Path, source_root: str | Pat
         if aid and aid not in assets:
             assets[aid]={"asset_id":aid,"source_path":aid,"source_sha256":None,"resource":None,"bounds":None,"diagnostics":[{"level":"warning","code":"asset_unconverted","message":"Referenced asset has no verified SLI-008 renderable metadata; retained for referential integrity and denied placement"}]}
     # Include terrain as a real, source-hashed catalog asset for every world.
-    for t in sli007.get("terrain_assets", []):
+    for t in terrain.get("terrain_assets", []):
         src=t.get("source",{}); aid=f"terrain:{t.get('terrain_object_id')}"
         assets[aid]={"asset_id":aid,"source_path":src.get("ter_file"),"source_sha256":src.get("ter_source_hash"),"resource":{"metadata":t.get("terrain_object_id")},"bounds":None,"diagnostics":[{"level":"info","code":"terrain_asset_bounds_grid_defined","message":"Terrain bounds are represented by explicit import grid metadata"}]}
     objects={}; diagnostics=list(records_doc.get("diagnostics", []))
@@ -485,7 +485,7 @@ def build_catalog(world: str, generated_root: str | Path, source_root: str | Pat
         chunk["dependency_status"]={dep:("verified" if dep in chunk["resolved_resource_hashes"] else "unresolved") for dep in chunk["dependencies"]}
     unresolved=sum(1 for chunk in chunks.values() for status in chunk["dependency_status"].values() if status == "unresolved")
     if unresolved: diagnostics.append({"level":"warning","code":"package_dependency_closure_unresolved","count":unresolved,"message":"Upstream chunk payloads are retained; unresolved source dependencies remain explicit until SLI-009 regeneration"})
-    catalog={"schema":"sli010.world-catalog.v1","world_id":world,"base_hash":base_hash,"source_root_hash":source_hash,"source_dependency_hash":dependency_hash,"terrain":terrain_record(sli007,g7),"assets":dict(sorted(assets.items())),"objects":dict(sorted(objects.items())),"chunks":chunks,"permission_areas":dict(sorted(permission.items())),"diagnostics":diagnostics}
+    catalog={"schema":"sli010.world-catalog.v1","world_id":world,"base_hash":base_hash,"source_root_hash":source_hash,"source_dependency_hash":dependency_hash,"terrain":terrain_record(terrain,g7),"assets":dict(sorted(assets.items())),"objects":dict(sorted(objects.items())),"chunks":chunks,"permission_areas":dict(sorted(permission.items())),"diagnostics":diagnostics}
     blockers=blocker_record(gw,objects)
     if blockers is not None: catalog["blockers"]=blockers
     catalog["stats"]={"assets":len(assets),"objects":len(objects),"chunks":len(catalog["chunks"]),"permission_areas":len(permission),"placeable_objects":sum(bool(o.get("asset_id") and o.get("bounds") and o.get("transform_valid") and not any(d.get("code") in {"unsupported_object","asset_bounds_unknown","invalid_godot_transform"} for d in o.get("diagnostics",[]))) for o in objects.values())}

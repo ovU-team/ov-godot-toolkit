@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SLI-007 source records and recovered Torque v5 terrain resources.
+"""Terrain source records and recovered Torque v5 terrain resources.
 
 This module is deliberately offline.  It reads the two recovered mission files
 and their referenced assets, and emits source-traceable JSON/binary resources.
@@ -25,7 +25,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from converters.packages.sli005_world_packages import decode_legacy_ter_heightmap as _decode_legacy_ter_heightmap, parse_builder_mis as _parse_builder_mis  # noqa: E402
+from converters.packages.world_packages import decode_legacy_ter_heightmap as _decode_legacy_ter_heightmap, parse_builder_mis as _parse_builder_mis  # noqa: E402
 
 SCHEMA = "sli007.world-records.v1"
 RECORD_SCHEMA = "onverse://schemas/world-object-record/v1"
@@ -213,7 +213,7 @@ def decode_ter_v5(source: str | Path) -> dict[str, Any]:
     return result
 
 
-# Public SLI-007 name retained for callers familiar with the SLI-005 helper;
+# Public terrain name retained for callers familiar with the world package helper;
 # this wrapper includes the additional byte-offset and readback accounting.
 decode_legacy_ter_heightmap = decode_ter_v5
 
@@ -289,7 +289,7 @@ def _permission_area_map(records: list[dict[str, Any]]) -> dict[str, str]:
     return result
 
 
-def _record_from_sli005(raw: dict[str, Any], world_id: str, source_hash: str, permission_map: dict[str, str]) -> dict[str, Any]:
+def _record_from_builder_mission(raw: dict[str, Any], world_id: str, source_hash: str, permission_map: dict[str, str]) -> dict[str, Any]:
     props = raw.get("properties", {})
     cls = str(raw.get("class", "unknown"))
     disposition = str(raw.get("disposition", "unsupported"))
@@ -355,7 +355,7 @@ def _record_from_sli005(raw: dict[str, Any], world_id: str, source_hash: str, pe
 
 
 def parse_world_records(source: str | Path) -> dict[str, Any]:
-    """Parse a mission into the frozen SLI-007 WorldObjectRecord interface."""
+    """Parse a mission into the frozen terrain WorldObjectRecord interface."""
     path = Path(source)
     if not path.is_file():
         raise FileNotFoundError(path)
@@ -367,7 +367,7 @@ def parse_world_records(source: str | Path) -> dict[str, Any]:
     for item in raw_records:
         item["source_file"] = path.name
     permission_map = _permission_area_map(raw_records)
-    records = [_record_from_sli005(item, world_id, source_hash, permission_map) for item in raw_records]
+    records = [_record_from_builder_mission(item, world_id, source_hash, permission_map) for item in raw_records]
     # Existing parser diagnostics are source-located and intentionally retained.
     diagnostics = [_jsonable(item) for item in parsed.get("diagnostics", [])]
     return {
@@ -382,8 +382,8 @@ def parse_world_records(source: str | Path) -> dict[str, Any]:
     }
 
 
-# Frozen SLI-007 records are the default parser surface for this module.
-parse_builder_mis_sli007 = parse_world_records
+# Frozen terrain records are the default parser surface for this module.
+parse_builder_mis_world_records = parse_world_records
 parse_builder_mis = parse_world_records
 
 
@@ -716,7 +716,7 @@ def _terrain_resource(record: dict[str, Any], ter_path: Path, archive_root: Path
 
 def convert_world(source: str | Path, output_dir: str | Path, archive_root: str | Path | None = None,
                   *, project_root: str | Path | None = None) -> dict[str, Any]:
-    """Convert one approved mission into a deterministic SLI-007 artifact set."""
+    """Convert one approved mission into a deterministic terrain artifact set."""
     source_path = Path(source)
     document = parse_world_records(source_path)
     errors = [item for item in document["diagnostics"] if item.get("level") == "error"]

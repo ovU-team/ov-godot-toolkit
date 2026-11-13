@@ -6,17 +6,18 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.converters.env_compat import env_value  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 try:
-    from converters.packages import sli008_static_assets as assets
+    from converters.packages import static_assets as assets
 except ImportError as missing:  # dtslib is fetched separately (converters/fetch_dtslib.py)
     assets = None
     MISSING = str(missing)
 else:
     MISSING = ""
 
-FIXTURE_ROOT = Path(os.environ["SLI008_FIXTURES"]) if os.environ.get("SLI008_FIXTURES") else None
+FIXTURE_ROOT = Path(env_value("OVU_ASSET_FIXTURES")) if env_value("OVU_ASSET_FIXTURES") else None
 ARCHIVE = None
 if FIXTURE_ROOT is not None:
     ARCHIVE = FIXTURE_ROOT / "onverse" if (FIXTURE_ROOT / "onverse/data").is_dir() else FIXTURE_ROOT
@@ -46,7 +47,7 @@ new SimGroup(LocationGroup) {
 
 
 @unittest.skipIf(assets is None, MISSING)
-@unittest.skipUnless(ARCHIVE is not None, "set SLI008_FIXTURES to the recovered archive root")
+@unittest.skipUnless(ARCHIVE is not None, "set OVU_ASSET_FIXTURES to the recovered archive root")
 class TestInteractiveObjectShapes(unittest.TestCase):
     def compile(self):
         temporary = tempfile.TemporaryDirectory()
@@ -77,8 +78,8 @@ class TestInteractiveObjectShapes(unittest.TestCase):
         self.assertIn("renderable", placed)
         self.assertEqual(manifest["actually_placed_geometry_count"], 1)
         self.assertEqual(placed["asset_id"], "~/data/live_assets/shapes/static/manmade/lights/parklamp.dts")
-        from converters.packages.sli009_streaming import _sli008_asset_meta
-        meta = _sli008_asset_meta("Volcano_Island", doc["records"], manifest)  # raises when the placed-asset count disagrees
+        from converters.packages.streaming import _world_asset_meta
+        meta = _world_asset_meta("Volcano_Island", doc["records"], manifest)  # raises when the placed-asset count disagrees
         self.assertEqual(list(meta), [placed["asset_id"]])
         text = scene.read_text()
         node = next(b for b in text.split("\n\n") if f'metadata/object_id = "{placed["object_id"]}"' in b and "[node" in b and "MeshInstance3D" in b)

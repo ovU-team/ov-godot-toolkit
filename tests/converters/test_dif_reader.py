@@ -12,8 +12,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from converters.interiors.dif.reader import DifError, read_dif, read_dif_bytes  # noqa: E402
 from converters.interiors.dif.geometry import build_mesh, hull_shapes, strip_triangles, to_godot  # noqa: E402
+from tests.converters.env_compat import env_value  # noqa: E402
 
-_fixture_env = Path(os.environ["SLI008_FIXTURES"]) if os.environ.get("SLI008_FIXTURES") else Path("/__sli008_source_unselected__")
+_fixture_env = Path(env_value("OVU_ASSET_FIXTURES")) if env_value("OVU_ASSET_FIXTURES") else Path("/__asset_source_unselected__")
 ARCHIVE = _fixture_env / "onverse" if (_fixture_env / "onverse/data").is_dir() else _fixture_env
 # Exact, explained exceptions. Anything else failing is a regression.
 UNREADABLE = {"data/live_assets/interiors/hub-old/block64x64_B_old.dif": "interior version 14"}

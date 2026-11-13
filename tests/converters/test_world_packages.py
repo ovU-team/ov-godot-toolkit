@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from converters.packages.sli005_world_packages import (  # noqa: E402
+from converters.packages.world_packages import (  # noqa: E402
     apply_overlay,
     decode_legacy_ter_heightmap,
     convert_world,
@@ -16,12 +16,13 @@ from converters.packages.sli005_world_packages import (  # noqa: E402
     parse_builder_mis,
     create_overlay,
 )
+from tests.converters.env_compat import env_value  # noqa: E402
 
-FIXTURES = Path(os.environ["SLI005_FIXTURES"]) if os.environ.get("SLI005_FIXTURES") else Path("/__sli005_source_unselected__")
+FIXTURES = Path(env_value("OVU_WORLD_PACKAGE_FIXTURES")) if env_value("OVU_WORLD_PACKAGE_FIXTURES") else Path("/__world_package_source_unselected__")
 
 
-class TestSli005WorldPackages(unittest.TestCase):
-    @unittest.skipUnless(FIXTURES.is_dir(), "set SLI005_FIXTURES to select source MIS files")
+class TestWorldPackages(unittest.TestCase):
+    @unittest.skipUnless(FIXTURES.is_dir(), "set OVU_WORLD_PACKAGE_FIXTURES to select source MIS files")
     def test_both_worlds_parse_with_source_trace_and_explicit_unsupported(self):
         for filename in ("Hub2012.builder.mis", "Volcano_Island.builder.mis"):
             ir = parse_builder_mis(FIXTURES / filename)
@@ -32,7 +33,7 @@ class TestSli005WorldPackages(unittest.TestCase):
             self.assertTrue(all(record["disposition"] in {"converted_source_metadata", "converted_candidate", "unsupported"} for record in ir["records"]))
             self.assertFalse(any(d["level"] == "error" for d in ir["diagnostics"]))
 
-    @unittest.skipUnless(FIXTURES.is_dir(), "set SLI005_FIXTURES to select source MIS files")
+    @unittest.skipUnless(FIXTURES.is_dir(), "set OVU_WORLD_PACKAGE_FIXTURES to select source MIS files")
     def test_package_is_deterministic_and_has_chunk_index(self):
         with tempfile.TemporaryDirectory() as tmp:
             a = convert_world(FIXTURES / "Volcano_Island.builder.mis", Path(tmp) / "a")
@@ -69,9 +70,9 @@ class TestSli005WorldPackages(unittest.TestCase):
             create_overlay(rotated_base, [{"id": "local-3", "position": [1, 2, 3]}], "plot-a", True)
 
     def test_package_index_and_local_avatar_are_source_traceable(self):
-        root = Path(os.environ["SLI005_GENERATED"]) if os.environ.get("SLI005_GENERATED") else Path("/__sli005_generated_unselected__")
+        root = Path(env_value("OVU_WORLD_PACKAGE_GENERATED")) if env_value("OVU_WORLD_PACKAGE_GENERATED") else Path("/__world_package_generated_unselected__")
         if not root.is_dir():
-            self.skipTest("set SLI005_GENERATED to select prepared package inputs")
+            self.skipTest("set OVU_WORLD_PACKAGE_GENERATED to select prepared package inputs")
         index = json.loads((root / "index.json").read_text())
         self.assertEqual({entry["world"] for entry in index["packages"]}, {"Hub2012", "Volcano_Island"})
         avatar = json.loads((root / "avatar/male-bind-pose.json").read_text())
@@ -80,7 +81,7 @@ class TestSli005WorldPackages(unittest.TestCase):
         self.assertGreater(avatar["mesh_count"], 1)
         self.assertIn("animation", avatar["deferred"])
 
-    @unittest.skipUnless(FIXTURES.is_dir(), "set SLI005_FIXTURES to select source terrain files")
+    @unittest.skipUnless(FIXTURES.is_dir(), "set OVU_WORLD_PACKAGE_FIXTURES to select source terrain files")
     def test_legacy_terrain_v5_decoder_preserves_height_and_material_planes(self):
         terrain_root = FIXTURES.parents[1] / "data/live_assets/engine/terrain"
         hub = decode_legacy_ter_heightmap(terrain_root / "tempNewBuilder_ter_10017.ter")
@@ -103,7 +104,7 @@ class TestSli005WorldPackages(unittest.TestCase):
         self.assertEqual(island["opaque_suffix_bytes"], 0)
 
     def test_transport_round_trip(self):
-        payload = b"sli005 deterministic transport payload\x00" * 20
+        payload = b"world package deterministic transport payload\x00" * 20
         encoded = encode_zstd(payload)
         self.assertTrue(encoded.startswith(b"SLI005ZSTD\0"))
         self.assertEqual(decode_zstd(encoded), payload)

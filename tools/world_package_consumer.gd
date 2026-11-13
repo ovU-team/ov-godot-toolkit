@@ -23,5 +23,5 @@ func _initialize() -> void:
 		push_error("mounted world IR identity mismatch")
 		quit(1)
 		return
-	print("SLI005_PCK_CONSUMER_OK world=%s records=%d" % [world, (parsed as Dictionary).get("records", []).size()])
+	print("WORLD_PCK_CONSUMER_OK world=%s records=%d" % [world, (parsed as Dictionary).get("records", []).size()])
 	quit(0)

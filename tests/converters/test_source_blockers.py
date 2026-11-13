@@ -8,7 +8,8 @@ import tempfile
 import unittest
 
 from converters.packages.source_blockers import convert_blocker, emit_blockers
-from converters.terrain.sli007_terrain_materials import _canonical_transform, parse_world_records
+from converters.terrain.terrain_materials import _canonical_transform, parse_world_records
+from tests.converters.env_compat import env_value  # noqa: E402
 
 
 def record(dim='0.5 0.5 1', pos='2 3 4', rot='0 0 1 90', scale='2 3 4', cls='ClientEditPlayerBlocker'):
@@ -64,9 +65,9 @@ class SourceBlockerTests(unittest.TestCase):
                 self.assertEqual(d['converted_count'],0)
                 self.assertEqual(d['diagnostics'][0]['code'],'GEO-blocker-invalid')
 
-    @unittest.skipUnless(os.environ.get('SLI007_FIXTURES'), 'set SLI007_FIXTURES')
+    @unittest.skipUnless(env_value("OVU_TERRAIN_FIXTURES"), 'set OVU_TERRAIN_FIXTURES')
     def test_all_hub_blocker_geometry_resources_and_counts(self):
-        root=Path(os.environ['SLI007_FIXTURES']);records=parse_world_records(root/'server/data/Hub2012.builder.mis')['records']
+        root=Path(env_value("OVU_TERRAIN_FIXTURES"));records=parse_world_records(root/'server/data/Hub2012.builder.mis')['records']
         with tempfile.TemporaryDirectory() as temp:
             d=emit_blockers(records,Path(temp),'Hub2012')
             self.assertEqual(d['source_count'],96);self.assertEqual(d['converted_count'],96)

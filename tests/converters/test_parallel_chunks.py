@@ -5,7 +5,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from converters.packages import sli009_streaming as streaming
+from converters.packages import streaming as streaming
 
 
 class ParallelChunksTest(unittest.TestCase):

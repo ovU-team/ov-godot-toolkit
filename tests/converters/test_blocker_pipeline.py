@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 try:
     from tests.converters.blocker_pipeline_fixture import WORLD, build
     from converters.packages.catalog import build_catalog, validate_catalog
-    import converters.packages.sli008_static_assets  # noqa: F401  (needs dtslib)
+    import converters.packages.static_assets  # noqa: F401  (needs dtslib)
     MISSING = ""
 except ImportError as missing:  # dtslib is fetched separately (converters/fetch_dtslib.py)
     MISSING = f"needs dtslib: {missing}"
@@ -96,7 +96,7 @@ class BlockerPipelineTests(unittest.TestCase):
         the client loads the same verified file the authority does.
         Truth: the catalog's records_file and scene paths, which both consumers read
         relative to generated/sli008/<world>."""
-        from converters.packages.sli009_streaming import _package_sources
+        from converters.packages.streaming import _package_sources
         catalog = json.loads(self.catalog_path.read_text())
         packaged = {path.relative_to(self.world).as_posix() for path in _package_sources(WORLD, self.root, {})
                     if path.is_relative_to(self.world)}

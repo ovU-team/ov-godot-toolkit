@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from converters.packages.sli008_static_assets import _project_relative
+from converters.packages.static_assets import _project_relative
 
 
 class ProjectRelativeTests(unittest.TestCase):

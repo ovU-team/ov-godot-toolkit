@@ -2,16 +2,16 @@ from __future__ import annotations
 import json, os, sys, tempfile, unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from converters.packages.catalog import WORLD_NAMES, adapt_permission_area, build_all, build_catalog, canonical, source_asset_path, validate_catalog
 
 # ONVERSE_SOURCE_ROOT: read-only source corpus; OV_GENERATED_ROOT: output of the
-# SLI-007/SLI-008 converters (generated/ layout).
+# terrain and world asset converters (generated/ layout).
 SOURCE = Path(os.environ["ONVERSE_SOURCE_ROOT"]) if os.environ.get("ONVERSE_SOURCE_ROOT") else None
 GENERATED = Path(os.environ["OV_GENERATED_ROOT"]) if os.environ.get("OV_GENERATED_ROOT") else None
 if SOURCE is None or GENERATED is None or not (GENERATED / "sli008").is_dir():
-    raise unittest.SkipTest("set ONVERSE_SOURCE_ROOT and OV_GENERATED_ROOT (converted sli007/sli008 output) to run catalog tests")
+    raise unittest.SkipTest("set ONVERSE_SOURCE_ROOT and OV_GENERATED_ROOT (converted terrain and world asset output) to run catalog tests")
 
 def _within(value, spec):
     lo_kind, lo_v, hi_v, hi_kind = spec
@@ -113,8 +113,12 @@ class TestWorldCatalog(unittest.TestCase):
         assert nonunit["status"] == "unverified" and nonunit["oriented_box"] is None
 
     def test_permission_area_samples_and_oriented_box_match_obj_in_area(self):
+        """Protects: `adapt_permission_area` oriented boxes agree with the Torque rotation of the same record.
+        Truth: the sample table below (axis-angle records with their expected bounds, recorded from the original
+        obj_in_area comparison); the import now names `converters.packages.catalog`, where `_torque_rotation_matrix`
+        lives, instead of a module that no longer exists, so the test runs when the corpus and generated root are set."""
         import random
-        from sli010_world.catalog import _torque_rotation_matrix
+        from converters.packages.catalog import _torque_rotation_matrix
         samples = {
             "02d8d31caa21e5009195": ({"position": [59.260788, 11.00263, 1069.875], "rotation": [0.0, 0.0, 1.0, 179.47362], "scale": [5.9734616, 6.3545136, 4.9459162], "valid": True}, [53.2292, 1064.9291, -17.4118], [65.2924, 1074.8209, -4.5935]),
             "8a2bc05bf35e57e9304b": ({"position": [-340.17255, -451.28339, 1038.875], "rotation": [0.0, 0.0, 1.0, 45.836609], "scale": [14.32889, 9.7792435, 8.4126577], "valid": True}, [-357.1708, 1030.4623, 434.1912], [-323.1743, 1047.2877, 468.3756]),

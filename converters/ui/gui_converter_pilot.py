@@ -1693,7 +1693,7 @@ class GodotSceneGenerator:
 
 # --- Top-Level Pipeline Runner ------------------------------------------------
 
-# --- SLI-003 travel directory bundle -----------------------------------------
+# --- travel directory bundle -----------------------------------------
 
 DIRECTORY_REGION_FILES = (
     "Directory_Hub_Region.gui",
@@ -2611,7 +2611,7 @@ def _validate_directory_artifacts(scene_text, script_text, manifest):
 
 
 def run_directory_bundle(source_dir, output_dir=None, base_project_dir=None, *, include_areas=False):
-    """Generate deterministic offline SLI-003 directory artifacts fail-closed."""
+    """Generate deterministic offline travel directory artifacts fail-closed."""
     source_root = Path(source_dir).resolve()
     output_root = Path(output_dir).resolve() if output_dir else Path(__file__).resolve().parent.parent
     bundle_root = output_root / "generated" / "travel_directory"

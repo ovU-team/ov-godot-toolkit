@@ -31,13 +31,13 @@ Before proposing or committing changes:
    ```
 2. Run Godot headless scene/unit tests where applicable through the native fixture runners in `tools/native/`.
 3. Verify that generated resources conform to the schemas under `converters/*/schemas/`.
-4. Keep git diffs minimal, atomic, and focused on the assigned slice.
+4. Keep git diffs minimal, atomic, and focused on the assigned outcome.
 
 ---
 
 ## 4. Git & Attribution Standards
 
-- Maintain atomic commits with conventional commit messages (e.g. `feat(slice-XX): ...`, `fix(converter): ...`, `docs: ...`).
+- Maintain atomic commits with conventional commit messages (e.g. `feat(toolkit.converters): ...`, `fix(converter): ...`, `docs: ...`).
 - Delivery status lives in the separate ovU ledger repository; do not record it here.
 - Respect existing copyright notices, licenses, and contributor attributions.
 

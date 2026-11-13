@@ -5,17 +5,18 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.converters.env_compat import env_value  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 try:
-    from converters.packages import sli008_static_assets as assets
+    from converters.packages import static_assets as assets
 except ImportError as missing:  # dtslib is fetched separately (converters/fetch_dtslib.py)
     assets = None
     MISSING = str(missing)
 else:
     MISSING = ""
 
-FIXTURE_ROOT = Path(os.environ["SLI008_FIXTURES"]) if os.environ.get("SLI008_FIXTURES") else None
+FIXTURE_ROOT = Path(env_value("OVU_ASSET_FIXTURES")) if env_value("OVU_ASSET_FIXTURES") else None
 ARCHIVE = None
 if FIXTURE_ROOT is not None:
     ARCHIVE = FIXTURE_ROOT / "onverse" if (FIXTURE_ROOT / "onverse/data").is_dir() else FIXTURE_ROOT
@@ -44,7 +45,7 @@ new SimGroup(LocationGroup) {
 
 
 @unittest.skipIf(assets is None, MISSING)
-@unittest.skipUnless(ARCHIVE is not None, "set SLI008_FIXTURES to the recovered archive root")
+@unittest.skipUnless(ARCHIVE is not None, "set OVU_ASSET_FIXTURES to the recovered archive root")
 class TestStockClasses(unittest.TestCase):
     def test_stock_static_and_interior_under_krakrox_convert(self):
         """Protects: Icefall's plain TSStatic and InteriorInstance objects, whose files are

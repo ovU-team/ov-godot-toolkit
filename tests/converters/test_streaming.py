@@ -9,9 +9,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.converters.env_compat import env_value  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
-PROJECT_ROOT = Path(os.environ["SLI009_PROJECT_ROOT"]).resolve() if os.environ.get("SLI009_PROJECT_ROOT") else ROOT
-from converters.packages.sli009_streaming import (
+PROJECT_ROOT = Path(env_value("OVU_CONSUMER_PROJECT_ROOT")).resolve() if env_value("OVU_CONSUMER_PROJECT_ROOT") else ROOT
+from converters.packages.streaming import (
     ImportProvenanceError,
     OverlayStore,
     _bounds_extent,
@@ -31,7 +33,7 @@ from converters.images.webp_export import encode_webp_file
 from converters.images.webp_packing import inspect_pck_webp_payloads
 
 
-class TestSli009Streaming(unittest.TestCase):
+class TestStreaming(unittest.TestCase):
     def test_uid_registry_receipt_proves_distinct_final_pck_closure(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -64,8 +66,8 @@ class TestSli009Streaming(unittest.TestCase):
                     _parse_uid_registry_receipt(bad, "Hub2012", entries, root)
 
     def test_overlay_schema_is_owned_by_extracted_package(self):
-        from converters.packages.sli009_streaming import OVERLAY_SCHEMA
-        self.assertEqual(OVERLAY_SCHEMA, ROOT / "converters/packages/schemas/sli009_overlay_mutation.schema.json")
+        from converters.packages.streaming import OVERLAY_SCHEMA
+        self.assertEqual(OVERLAY_SCHEMA, ROOT / "converters/packages/schemas/overlay_mutation.schema.json")
         self.assertTrue(OVERLAY_SCHEMA.is_file())
 
     def test_compile_requires_explicit_consumer_project_root(self):
@@ -75,7 +77,7 @@ class TestSli009Streaming(unittest.TestCase):
 
     def test_package_sources_include_pilot_terrain_entry_for_both_worlds(self):
         if not (PROJECT_ROOT / "project.godot").is_file():
-            self.skipTest("set SLI009_PROJECT_ROOT to the prepared Godot consumer")
+            self.skipTest("set OVU_CONSUMER_PROJECT_ROOT to the prepared Godot consumer")
         for world in ("Hub2012", "Volcano_Island"):
             with self.subTest(world=world):
                 directory = PROJECT_ROOT / "generated/sli007" / world
@@ -89,7 +91,7 @@ class TestSli009Streaming(unittest.TestCase):
     def _assert_isolated_pck_loads(self, pck_path, world, temp):
         probe_root = Path(temp) / f"pck-probe-{world}"
         probe_root.mkdir(parents=True, exist_ok=True)
-        (probe_root / "project.godot").write_text('[application]\nconfig/name="SLI009 isolated PCK probe"\nconfig/features=PackedStringArray("4.7")\n', encoding="utf-8")
+        (probe_root / "project.godot").write_text('[application]\nconfig/name="streaming isolated PCK probe"\nconfig/features=PackedStringArray("4.7")\n', encoding="utf-8")
         probe = probe_root / "probe.gd"
         probe.write_text('''extends SceneTree
 func _initialize():
@@ -168,7 +170,7 @@ func _textured_count(node):
         Truth: the package bytes read back by the independent PCK inspector, the
         source hashes in the provenance record, and Godot's own load output."""
         if not (PROJECT_ROOT / "project.godot").is_file():
-            self.skipTest("set SLI009_PROJECT_ROOT to the prepared Godot consumer")
+            self.skipTest("set OVU_CONSUMER_PROJECT_ROOT to the prepared Godot consumer")
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp) / "compiled-a"
             second_out = Path(temp) / "compiled-b"
@@ -183,7 +185,7 @@ func _textured_count(node):
                 self.assertEqual(first_files, again_files, "every generated artifact must match across fresh compiles")
                 manifest = json.loads(Path(result["manifest"]).read_text())
                 self.assertEqual(manifest["base_hash"], result["base_hash"])
-                # asset_count is derived from the converted assets SLI-008 placed.
+                # asset_count is derived from the converted assets the world asset converter placed.
                 placement = json.loads((PROJECT_ROOT / "generated/sli008" / world / "placement_manifest.json").read_text())
                 self.assertGreater(placement["renderable_asset_count"], 0)
                 self.assertEqual(manifest["asset_count"], placement["renderable_asset_count"], world)
@@ -357,7 +359,7 @@ func _textured_count(node):
         # the generated scene writes: q = (axis*sin(a/2), cos(a/2)).
         records_path = PROJECT_ROOT / "generated/sli008/Hub2012/world_object_records.json"
         if not records_path.is_file():
-            self.skipTest("set SLI009_PROJECT_ROOT to a consumer with prepared world records")
+            self.skipTest("set OVU_CONSUMER_PROJECT_ROOT to a consumer with prepared world records")
         records = json.loads(records_path.read_text())["records"]
         rotated = [r for r in records if r.get("renderable") and abs(r["transform"]["rotation"][3]) > 0.3][:25]
         self.assertTrue(rotated)

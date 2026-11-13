@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 CHECK = """extends SceneTree
 func _init():
-	var compiler = load("res://tools/sli009_compile_pck.gd").new()
+	var compiler = load("res://tools/compile_streaming_package.gd").new()
 	print("DIGEST_EMPTY=" + compiler._sha256(PackedByteArray()))
 	print("DIGEST_ABC=" + compiler._sha256("abc".to_utf8_buffer()))
 	quit()
@@ -28,7 +28,7 @@ class PckEmptyEntryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="pck-empty-") as name:
             project = Path(name)
             (project / "tools").mkdir()
-            shutil.copy(ROOT / "tools/sli009_compile_pck.gd", project / "tools/sli009_compile_pck.gd")
+            shutil.copy(ROOT / "tools/compile_streaming_package.gd", project / "tools/compile_streaming_package.gd")
             (project / "project.godot").write_text('config_version=5\n[application]\nconfig/name="pck-empty"\n', encoding="utf-8")
             (project / "check.gd").write_text(CHECK, encoding="utf-8")
             result = subprocess.run([godot, "--headless", "--path", str(project), "--script", "res://check.gd"],

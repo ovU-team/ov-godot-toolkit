@@ -136,7 +136,7 @@ class DiscoveryTests(unittest.TestCase):
 
     def make(self, names, terrain="tempNewBuilder_ter_10017.ter", stale=()):
         import tempfile
-        from converters.packages.sli008_static_assets import _discover_lightmap_cache
+        from converters.packages.static_assets import _discover_lightmap_cache
         root = Path(tempfile.mkdtemp())
         folder = root / "data/live_assets/engine/terrain"
         folder.mkdir(parents=True)
@@ -163,7 +163,7 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_wrong_cache_version_is_not_bound(self):
         import tempfile
-        from converters.packages.sli008_static_assets import _discover_lightmap_cache
+        from converters.packages.static_assets import _discover_lightmap_cache
         root = Path(tempfile.mkdtemp())
         folder = root / "data/live_assets/engine/terrain"
         folder.mkdir(parents=True)
@@ -176,7 +176,7 @@ class DiscoveryTests(unittest.TestCase):
         root = os.environ.get("OV_UNB057_ROOT")
         if not root:
             self.skipTest("OV_UNB057_ROOT (the recovered ovNow `onverse` folder) is not set")
-        from converters.packages.sli008_static_assets import _discover_lightmap_cache
+        from converters.packages.static_assets import _discover_lightmap_cache
         base = Path(root)
         hit = _discover_lightmap_cache(base / "server/data/HubDay.builder.mis", base)
         self.assertEqual(hit[0].name, "tempBuilder_ter_10017.lm")
@@ -238,7 +238,7 @@ class OriginalInstancePageTests(unittest.TestCase):
     def test_known_texels_and_binding(self):
         from converters.interiors.dif.reader import read_dif
         from converters.lighting.interior_visual import restore_instance_pages
-        from converters.terrain.sli007_terrain_materials import parse_world_records
+        from converters.terrain.terrain_materials import parse_world_records
         root = Path(os.environ["OV_UNB057_ROOT"])
         for name, case in json.loads(FIXTURE.read_text()).items():
             if name.startswith("terrain_"):
@@ -271,7 +271,7 @@ class OriginalInstancePageTests(unittest.TestCase):
         self.assertEqual(len(expand_page(rgb)), 512 * 512 * 3)
 
     def test_wrong_order_is_refused(self):
-        from converters.terrain.sli007_terrain_materials import parse_world_records
+        from converters.terrain.terrain_materials import parse_world_records
         root = Path(os.environ["OV_UNB057_ROOT"])
         case = json.loads(FIXTURE.read_text())["hubday"]
         lm = (root / "data/live_assets/engine/terrain" / case["lightmap"]).read_bytes()

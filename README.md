@@ -80,7 +80,7 @@ Python pipeline tests (no build needed):
 python3 -m unittest discover -s tests -t . -p "test_*.py"
 ```
 
-Tests that need recovered or converted content skip with a reason unless the matching environment variable (for example `ONVERSE_SOURCE_ROOT`, `ONVERSE_SOURCE`, `SLI005_FIXTURES`, `SLI008_FIXTURES`, `OV_GENERATED_ROOT`) is set. Tests that exercise DTS conversion also need dtslib (see License).
+Tests that need recovered or converted content skip with a reason unless the matching environment variable (for example `ONVERSE_SOURCE_ROOT`, `ONVERSE_SOURCE`, `OVU_WORLD_PACKAGE_FIXTURES`, `OVU_ASSET_FIXTURES`, `OV_GENERATED_ROOT`) is set. The earlier names of the fixture variables are still read with a warning (see `tests/converters/env_compat.py`). Tests that exercise DTS conversion also need dtslib (see License).
 
 ### Test guard
 
@@ -227,21 +227,21 @@ archive and a mission file inside it. The commands below run from the toolkit ch
 native dependencies. These commands do not prepare those prerequisites.
 
 ```sh
-python3 converters/packages/sli005_world_packages.py <mission> --output <consumer>/generated/sli005
-python3 converters/terrain/sli007_terrain_materials.py <mission> --output <consumer>/generated/sli007 --archive-root <archive>
-python3 converters/packages/sli008_static_assets.py <mission> --output <consumer>/generated/sli008
+python3 converters/packages/world_packages.py <mission> --output <consumer>/generated/sli005
+python3 converters/terrain/terrain_materials.py <mission> --output <consumer>/generated/sli007 --archive-root <archive>
+python3 converters/packages/static_assets.py <mission> --output <consumer>/generated/sli008
 godot --headless --path <consumer> --editor --import --quit
-python3 converters/packages/sli009_streaming.py Hub2012 --input-root <consumer> --output <consumer>/generated/sli009
+python3 converters/packages/streaming.py Hub2012 --input-root <consumer> --output <consumer>/generated/sli009
 python3 converters/packages/catalog.py --world Hub2012 --generated-root <consumer>/generated --source-root <archive> --output <consumer>/generated/sli010/world_catalog/Hub2012.json
 ```
 
-Use the corresponding mission for `Hub2012` in this example. The SLI-010 JSON is a
-separate authority artifact; the seeder publishes the SLI-009 package and its instance
+Use the corresponding mission for `Hub2012` in this example. The world catalog JSON is a
+separate authority artifact; the seeder publishes the streaming package and its instance
 catalog descriptor, not this JSON. The authority still needs a delivery path to the
 catalog and the collision resources referenced by it.
 
 Create a fresh, existing `object_storage_dir` for the initial seed. The seeder verifies
-`base.pck` against its SLI-009 manifest, writes packages before the world descriptor,
+`base.pck` against its streaming manifest, writes packages before the world descriptor,
 and refuses corrupt or conflicting stored bytes. Seed with a content-addressed ID:
 
 ```sh

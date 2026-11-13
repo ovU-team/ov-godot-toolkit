@@ -1,6 +1,6 @@
 """Terrain alignment against real ovNow mission data (BASE-024, BASE-003, BASE-004).
 
-Set ONVERSE_SOURCE_ROOT (or SLI007_FIXTURES) to the recovered `onverse` folder that holds
+Set ONVERSE_SOURCE_ROOT (or OVU_TERRAIN_FIXTURES) to the recovered `onverse` folder that holds
 `server/data/*.builder.mis` and `data/live_assets`. Without it every test here is skipped.
 """
 import os
@@ -11,15 +11,16 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from converters.packages.sli005_world_packages import decode_legacy_ter_heightmap  # noqa: E402
-from converters.terrain.sli007_terrain_materials import (  # noqa: E402
+from converters.packages.world_packages import decode_legacy_ter_heightmap  # noqa: E402
+from tests.converters.env_compat import env_value  # noqa: E402
+from converters.terrain.terrain_materials import (  # noqa: E402
     _source_to_import_col, _source_to_import_row, encode_terrain3d_controls, terrain_grid_origins,
 )
 
 
 def _root() -> Path:
-    for name in ("ONVERSE_SOURCE_ROOT", "SLI007_FIXTURES"):
-        value = os.environ.get(name)
+    for name in ("ONVERSE_SOURCE_ROOT", "OVU_TERRAIN_FIXTURES"):
+        value = env_value(name)
         if value and (Path(value) / "server/data").is_dir():
             return Path(value)
     raise unittest.SkipTest("set ONVERSE_SOURCE_ROOT to the recovered ovNow onverse folder")
@@ -164,7 +165,7 @@ class TestTerrainAlignment(unittest.TestCase):
         # Truth: Icefall.builder.mis line 56, emptySquares = "106206 117711 119712 187241".
         import json
         import tempfile
-        from converters.terrain.sli007_terrain_materials import convert_world
+        from converters.terrain.terrain_materials import convert_world
         root = _root()
         source = root / "server/data/Icefall.builder.mis"
         self.assertIn('emptySquares = "106206 117711 119712 187241"', source.read_text(errors="replace"))

@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from converters.images.texture_import_sidecar import write_mipmapped_texture_import_sidecar
-from converters.terrain.sli008_sky import export_sky, parse_dml
+from converters.terrain.sky import export_sky, parse_dml
 
 ARCHIVE_ROOT = Path(os.environ["SKY_ARCHIVE"]) if os.environ.get("SKY_ARCHIVE") else None
 HUB_DML = "~/data/live_assets/textures/skies/hub_dawn/sky_hub_dawn.dml"

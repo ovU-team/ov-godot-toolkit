@@ -60,5 +60,5 @@ func _compile() -> void:
 		push_error("PCKPacker.flush failed: %s" % error_string(flush_error))
 		quit(1)
 		return
-	print("SLI005_PCK_OK world=%s files=%d path=%s" % [args[0], (parsed as Array).size(), args[2]])
+	print("WORLD_PCK_OK world=%s files=%d path=%s" % [args[0], (parsed as Array).size(), args[2]])
 	quit(0)

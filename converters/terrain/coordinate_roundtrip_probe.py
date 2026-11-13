@@ -53,7 +53,7 @@ def pois(path: Path) -> list[dict]:
 
 def terrain_samples(path: Path) -> dict:
     # One shared TER decoder: 13 name slots, empty names dropped, one layer map per kept name (UNB-058 research).
-    from converters.packages.sli005_world_packages import decode_legacy_ter_heightmap
+    from converters.packages.world_packages import decode_legacy_ter_heightmap
     decoded = decode_legacy_ter_heightmap(path)
     return {"sha256": sha(path), "samples": decoded["samples"], "materials": decoded["materials"], "alpha": decoded["alpha_maps"]}
 

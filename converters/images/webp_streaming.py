@@ -34,7 +34,7 @@ def prepare_streaming_project(sources: Iterable[Path], source_root: Path, projec
     converted = prepare_webp_project(project, use_cache=False)
     tools = project / "tools"
     tools.mkdir()
-    _ = shutil.copyfile(Path(__file__).with_name("sli009_compile_pck.gd"), tools / "sli009_compile_pck.gd")
+    _ = shutil.copyfile(Path(__file__).with_name("compile_streaming_package.gd"), tools / "compile_streaming_package.gd")
     environment = dict(os.environ)
     for key in ("HOME", "TMPDIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
         folder = project.parent / key

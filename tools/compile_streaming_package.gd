@@ -22,7 +22,7 @@ func _compile() -> void:
 		quit(2)
 		return
 	# Optional absolute staging root for canonical remap sidecars synthesized
-	# by converters/packages/sli009_streaming.py (host .import files are never packaged).
+	# by converters/packages/streaming.py (host .import files are never packaged).
 	var staging_root := ""
 	if args.size() == 4:
 		staging_root = args[3].simplify_path().trim_suffix("/")
@@ -147,7 +147,7 @@ func _compile() -> void:
 		push_error("PCKPacker.flush failed: %s" % error_string(flush_error))
 		quit(1)
 		return
-	print("SLI009_PCK_OK world=%s files=%d uid_registry=%s path=%s" % [args[0], entries.size() + 1, registry_path, args[2]])
+	print("STREAM_PCK_OK world=%s files=%d uid_registry=%s path=%s" % [args[0], entries.size() + 1, registry_path, args[2]])
 	print("SLI009_UID_REGISTRY_RECEIPT " + JSON.stringify({"schema": UID_REGISTRY_SCHEMA, "world_id": args[0], "registry_path": "res://" + registry_path, "registry_sha256": registry_hash, "entry_count": entries.size() + 1, "entry_sha256": closure_digest}))
 	quit(0)
 

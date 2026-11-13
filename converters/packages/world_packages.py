@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SLI-005 offline world conversion, package, overlay, and transport helpers.
+"""Offline world conversion, package, overlay, and transport helpers.
 
 The module intentionally has no networking or engine dependency. Torque ``.mis``
 objects are converted into a deterministic, source-traceable World IR. Unknown
@@ -517,7 +517,7 @@ def package_world(ir: dict[str, Any], output_dir: str | Path, source_path: str |
         shutil.copyfile(avatar_source, avatar_dir / avatar_source.name)
         # Decode source DTS statics once per source hash; unsupported DIF or
         # malformed shapes remain explicit diagnostics instead of proxy success.
-        from converters.shapes.sli005_dts_static import convert_shape
+        from converters.shapes.dts_static import convert_shape
         static_dir = world_dir / "static"
         static_dir.mkdir(parents=True, exist_ok=True)
         static_by_source: dict[str, str] = {}
@@ -581,6 +581,8 @@ def package_world(ir: dict[str, Any], output_dir: str | Path, source_path: str |
     manifest_path = world_dir / "manifest.json"
     manifest_path.write_bytes(_canonical_bytes(package_manifest))
     project_root = _godot_project_root(Path(output_dir))
+    # The "compiler.tool" string below is written into world_manifest.json; it keeps the pre-rename module name
+    # until UNB-209 step 4 changes the names inside converted content.
     converter_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     terrain_pin = project_root / "generated/sli005/dependency/terrain3d-pin.json"
     dts_pin = project_root / "generated/sli005/dependency/dtslib-provenance.json"
@@ -685,7 +687,7 @@ def encode_zstd(payload: bytes | bytearray | str) -> bytes:
     data = payload.encode() if isinstance(payload, str) else bytes(payload)
     zstd = shutil.which("zstd")
     if not zstd:
-        raise RuntimeError("zstd executable is required for SLI-005 transport")
+        raise RuntimeError("zstd executable is required for world package transport")
     proc = subprocess.run([zstd, "-q", "-c", "--no-check", "--no-dictID", "-T1", "-3"], input=data, stdout=subprocess.PIPE, check=True)
     return b"SLI005ZSTD\0" + proc.stdout
 
@@ -696,7 +698,7 @@ def decode_zstd(payload: bytes) -> bytes:
         if not zstd:
             raise RuntimeError("zstd transport payload requires zstd executable")
         return subprocess.run([zstd, "-q", "-d", "-c"], input=payload[len(b"SLI005ZSTD\0"):], stdout=subprocess.PIPE, check=True).stdout
-    raise ValueError("unknown SLI-005 transport header")
+    raise ValueError("unknown world package transport header")
 
 
 def encode_chunk(payload: bytes) -> dict[str, Any]:
@@ -726,10 +728,10 @@ def _run_pck_builder(world_name: str, output_dir: Path) -> tuple[Path, list[dict
         entry_list = stage / "pck-entries.json"
         entry_list.write_bytes(_canonical_bytes(entries))
         staged_pack = stage / "base.pck"
-        compiler_script = project_root / "tools/sli005_compile_pck.gd"
+        compiler_script = project_root / "tools/compile_world_package.gd"
         if not compiler_script.is_file():
-            raise ValueError(f"prepared Godot consumer is missing the SLI-005 PCK compiler: {compiler_script}")
-        command = ["godot", "--headless", "--path", str(project_root), "--script", "res://tools/sli005_compile_pck.gd", "--", world_name, "res://" + entry_list.relative_to(project_root).as_posix(), "res://" + staged_pack.relative_to(project_root).as_posix()]
+            raise ValueError(f"prepared Godot consumer is missing the world package PCK compiler: {compiler_script}")
+        command = ["godot", "--headless", "--path", str(project_root), "--script", "res://tools/compile_world_package.gd", "--", world_name, "res://" + entry_list.relative_to(project_root).as_posix(), "res://" + staged_pack.relative_to(project_root).as_posix()]
         completed = subprocess.run(command, cwd=project_root, capture_output=True, text=True)
         if completed.returncode != 0:
             raise RuntimeError(f"Godot PCK build failed ({completed.returncode}):\n{completed.stdout}\n{completed.stderr}")

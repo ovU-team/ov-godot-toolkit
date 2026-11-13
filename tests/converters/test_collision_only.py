@@ -5,21 +5,22 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.converters.env_compat import env_value  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 try:
-    from converters.packages import sli008_static_assets as assets
+    from converters.packages import static_assets as assets
 except ImportError as missing:  # dtslib is fetched separately (converters/fetch_dtslib.py)
     assets = None
     MISSING = str(missing)
 else:
     MISSING = ""
 
-FIXTURE_ROOT = Path(os.environ["SLI008_FIXTURES"]) if os.environ.get("SLI008_FIXTURES") else None
+FIXTURE_ROOT = Path(env_value("OVU_ASSET_FIXTURES")) if env_value("OVU_ASSET_FIXTURES") else None
 ARCHIVE = None
 if FIXTURE_ROOT is not None:
     ARCHIVE = FIXTURE_ROOT / "onverse" if (FIXTURE_ROOT / "onverse/data").is_dir() else FIXTURE_ROOT
-PROJECT_ROOT = Path(os.environ["SLI008_PROJECT_ROOT"]).resolve() if os.environ.get("SLI008_PROJECT_ROOT") else None
+PROJECT_ROOT = Path(env_value("OVU_CONSUMER_PROJECT_ROOT")).resolve() if env_value("OVU_CONSUMER_PROJECT_ROOT") else None
 
 MISSION = """//--- OBJECT WRITE BEGIN ---
 new SimGroup(LocationGroup) {
@@ -37,7 +38,7 @@ new SimGroup(LocationGroup) {
 
 
 @unittest.skipIf(assets is None, MISSING)
-@unittest.skipUnless(ARCHIVE is not None, "set SLI008_FIXTURES to the recovered archive root")
+@unittest.skipUnless(ARCHIVE is not None, "set OVU_ASSET_FIXTURES to the recovered archive root")
 class TestCollisionOnlyStatic(unittest.TestCase):
     def test_platform_collision_places_collision_without_a_mesh(self):
         """Protects: platform_collision.dts (only a Collision-1 detail, no visible mesh) is
@@ -53,8 +54,8 @@ class TestCollisionOnlyStatic(unittest.TestCase):
             record = json.loads(Path(result["records"]).read_text())["records"][-1]
             scene = Path(result["scene"]).read_text()
             written = sorted(p.name for p in (root / "out").rglob("mesh.*"))
-            from converters.packages.sli009_streaming import _sli008_asset_meta
-            meta = _sli008_asset_meta("Hub2012", json.loads(Path(result["records"]).read_text())["records"], json.loads(Path(result["manifest"]).read_text()))
+            from converters.packages.streaming import _world_asset_meta
+            meta = _world_asset_meta("Hub2012", json.loads(Path(result["records"]).read_text())["records"], json.loads(Path(result["manifest"]).read_text()))
         self.assertEqual(record["disposition"], "converted_candidate")
         self.assertTrue(record["renderable"]["collision_only"])
         self.assertEqual(record["collision_profile"], "source")

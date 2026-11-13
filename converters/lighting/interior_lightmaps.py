@@ -16,7 +16,7 @@ import zlib
 from converters.interiors.dif.geometry import build_mesh, hull_shapes, lightmap_uv
 from converters.interiors.dif.reader import read_dif_bytes
 from converters.lighting.lightmap import LightmapError, Reader, decode_lightmap, read_png, sha256
-from converters.terrain.sli007_terrain_materials import parse_world_records
+from converters.terrain.terrain_materials import parse_world_records
 
 SCHEMA = "ov.interior-lightmaps/v1"
 
@@ -220,7 +220,7 @@ def convert(lightmap: Path, mission: Path, source_root: Path, reference: str, ou
     Material lookup/resources and hull extraction reuse the unchanged DIF
     converter policies. Any failure removes only this newly created directory.
     """
-    from converters.packages.sli008_static_assets import _discover_textures, _interior_material
+    from converters.packages.static_assets import _discover_textures, _interior_material
     output = output.absolute()
     if output.exists() or output.is_symlink():
         _fail("output already exists")

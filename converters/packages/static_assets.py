@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build deterministic, source-traceable SLI-008 static world placements.
+"""Build deterministic, source-traceable static world placements.
 
-The SLI-007 converter owns source identity and object parsing. This adapter
+The terrain converter owns source identity and object parsing. This adapter
 only enriches its frozen WorldObjectRecord values and exports bounded static
 DTS geometry; it never evaluates Torque commands or scripts.
 """
@@ -23,8 +23,8 @@ from typing import Any
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
-from converters.terrain.sli007_terrain_materials import parse_world_records  # noqa: E402
-from converters.terrain.sli008_liquids import convert_water_block  # noqa: E402
+from converters.terrain.terrain_materials import parse_world_records  # noqa: E402
+from converters.terrain.liquids import convert_water_block  # noqa: E402
 from converters.images.texture_import_sidecar import write_mipmapped_texture_import_sidecar  # noqa: E402
 
 from converters.packages.semantic_records import build_semantics
@@ -117,19 +117,19 @@ def _v(value: Any, n: int, label: str) -> list[float]:
 def adapt_transform(record: dict[str, Any]) -> dict[str, Any]:
     src = record.get("transform") or {}
     props = record.get("properties") or {}
-    # Canonical SLI-007 identity, spans, and chunk keys stay authoritative.
+    # Canonical terrain identity, spans, and chunk keys stay authoritative.
     # Require the authored values too: its current normalization may substitute
     # defaults for absent/malformed Torque fields.
     for key, size in (("position", 3), ("rotation", 4), ("scale", 3)):
         if key not in props:
             raise ValueError(f"missing authored {key}")
         _v(props[key], size, key)
-    # The refreshed SLI-007 record already applies the approved source-to-Godot
-    # mapping. Preserve it exactly and retain SLI-007's separate raw source
+    # The refreshed terrain record already applies the approved source-to-Godot
+    # mapping. Preserve it exactly and retain terrain's separate raw source
     # transform; never apply axis conversion twice.
     if isinstance(record.get("source_transform"), dict):
         if record.get("transform_valid") is False or record["source_transform"].get("valid") is False:
-            raise ValueError("SLI-007 marks the source transform invalid")
+            raise ValueError("terrain marks the source transform invalid")
         canonical = {
             "position": _v(src.get("position"), 3, "canonical position"),
             "rotation": _v(src.get("rotation"), 4, "canonical rotation"),
@@ -142,7 +142,7 @@ def adapt_transform(record: dict[str, Any]) -> dict[str, Any]:
     axis = [rot[0], rot[2], -rot[1]]
     norm = math.sqrt(sum(x*x for x in axis))
     # Torque's AngAxisF->MatrixF path (0x8313df0 -> 0x8310820) yields the
-    # right-handed rotation by -angle; see sli007 _canonical_transform.
+    # right-handed rotation by -angle; see terrain _canonical_transform.
     angle = 0.0 - math.radians(rot[3])
     if abs(angle) > 1e-12:
         if norm < 1e-12:
@@ -157,7 +157,7 @@ def adapt_transform(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def reconcile_chunk_key(record: dict[str, Any]) -> str:
-    """Validate SLI-007 source XY buckets against adapted Godot X/-Z buckets."""
+    """Validate terrain source XY buckets against adapted Godot X/-Z buckets."""
     source=record.get("source_transform") or {}
     raw=source.get("position")
     godot=(record.get("transform") or {}).get("position")
@@ -1281,8 +1281,8 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
     doc=records_document if records_document is not None else parse_world_records(source)
     world=str(doc["world_id"]); world_dir=out/world; world_dir.mkdir(parents=True,exist_ok=True)
     full_hash=sha(source)
-    if doc.get("source",{}).get("source_hash") != full_hash: raise ValueError("canonical SLI-007 source hash does not match mission file")
-    if any(r.get("source_hash") != full_hash for r in doc["records"]): raise ValueError("SLI-007 record source hash mismatch")
+    if doc.get("source",{}).get("source_hash") != full_hash: raise ValueError("canonical terrain source hash does not match mission file")
+    if any(r.get("source_hash") != full_hash for r in doc["records"]): raise ValueError("terrain record source hash mismatch")
     semantics=build_semantics(doc,archive)
     semantics_path=world_dir/"world_semantics.json"
     semantics_path.write_bytes(canonical(semantics))
@@ -1327,14 +1327,14 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
     records=[]; diagnostics=list(lm_diagnostics); asset_cache={}; interior_cache={}; dif_cache={}; placed=0; placed_liquids=0; placed_interiors=0
     for original in doc["records"]:
         r=dict(original); r["properties"]=dict(original.get("properties") or {}); r["diagnostics"]=list(original.get("diagnostics") or [])
-        if r.get("source_hash")!=full_hash: raise ValueError("SLI-007 record source hash mismatch")
+        if r.get("source_hash")!=full_hash: raise ValueError("terrain record source hash mismatch")
         if r["class"]=="ClientEditWaterBlock":
             r["disposition"]="blocked"
             try:
                 r.update(adapt_transform(r))
                 reconcile_chunk_key(r)
                 if consumer_root is None:
-                    raise ValueError("SLI-008 liquid conversion requires output inside a prepared Godot consumer project")
+                    raise ValueError("world asset liquid conversion requires output inside a prepared Godot consumer project")
                 liquid=convert_water_block(r,archive,world_dir,consumer_root)
                 r["liquid_renderable"]={key:liquid[key] for key in ("schema","material_resource","plane","material_mapping","animation","source_texture")}
                 r["liquid_renderable"]["transform"]=liquid["plane"]["transform"]
@@ -1351,7 +1351,7 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
         if r["class"] in SUPPORTED_METADATA:
             r["disposition"]="converted_source_metadata"
             if r["class"]=="ClientEditSky" and archive is not None:
-                from converters.terrain.sli008_sky import export_sky
+                from converters.terrain.sky import export_sky
                 sky=export_sky(r,archive,world_dir)
                 r["sky_record"]="sky/sky.json"
                 r["diagnostics"].extend(sky["diagnostics"])

@@ -6,7 +6,8 @@ import tempfile
 import unittest
 
 from converters.packages.semantic_records import DatablockIndex, build_semantics, raw_fields, validate_schema
-from converters.terrain.sli007_terrain_materials import parse_world_records
+from converters.terrain.terrain_materials import parse_world_records
+from tests.converters.env_compat import env_value  # noqa: E402
 
 
 class SemanticRecordsTests(unittest.TestCase):
@@ -68,9 +69,9 @@ class SemanticRecordsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'SEM-schema-type'):
                 validate_schema(doc, 'world_semantics')
 
-    @unittest.skipUnless(os.environ.get('SLI007_FIXTURES'), 'set SLI007_FIXTURES to recovered onverse root')
+    @unittest.skipUnless(env_value("OVU_TERRAIN_FIXTURES"), 'set OVU_TERRAIN_FIXTURES to recovered onverse root')
     def test_hub_counts_closure_patterns_and_links(self):
-        root = Path(os.environ['SLI007_FIXTURES'])
+        root = Path(env_value("OVU_TERRAIN_FIXTURES"))
         d = build_semantics(parse_world_records(root/'server/data/Hub2012.builder.mis'), root)
         self.assertEqual(d['counts']['objects'], 2743)
         self.assertEqual([d['counts'][k] for k in ['interactive_placements','interactive_datablocks','interactive_shapes','datablocks']], [525,93,77,116])

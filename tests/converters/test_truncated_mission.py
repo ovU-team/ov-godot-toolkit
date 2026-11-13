@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from converters.packages.sli005_world_packages import parse_builder_mis
+from converters.packages.world_packages import parse_builder_mis
 
 TRUNCATED = """new SimGroup(LocationGroup) {
    canSaveDynamicFields = "1";

@@ -9,26 +9,27 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from converters.terrain.sli007_terrain_materials import (  # noqa: E402
+from converters.terrain.terrain_materials import (  # noqa: E402
     artifact_set_hash, convert_world, decode_empty_squares, decode_ter_v5,
     parse_world_records, read_control_map, resolve_asset_reference, _float_height_map_bytes,
     _source_to_import_col, _source_to_import_row, encode_terrain3d_controls,
 )
+from tests.converters.env_compat import env_value  # noqa: E402
 
 
 def fixture_root():
-    candidates = [Path(os.environ["SLI007_FIXTURES"])] if os.environ.get("SLI007_FIXTURES") else []
+    candidates = [Path(env_value("OVU_TERRAIN_FIXTURES"))] if env_value("OVU_TERRAIN_FIXTURES") else []
     for candidate in candidates:
         if (candidate / "server/data/Hub2012.builder.mis").is_file():
             return candidate
-    raise unittest.SkipTest("SLI007 fixtures unavailable; set SLI007_FIXTURES")
+    raise unittest.SkipTest("terrain fixtures unavailable; set OVU_TERRAIN_FIXTURES")
 
 
-class TestSli007TerrainMaterials(unittest.TestCase):
+class TestTerrainMaterials(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.fixture = fixture_root()
-        selected_project = os.environ.get("SLI007_PROJECT_ROOT")
+        selected_project = env_value("OVU_CONSUMER_PROJECT_ROOT")
         cls.project_root = Path(selected_project).resolve() if selected_project else None
         cls.mis = cls.fixture / "server/data"
         cls.terrain = cls.fixture / "data/live_assets/engine/terrain"
@@ -44,7 +45,7 @@ class TestSli007TerrainMaterials(unittest.TestCase):
             doc = parse_world_records(path)
             self.assertEqual(doc["schema"], "sli007.world-records.v1")
             self.assertGreater(doc["stats"]["objects"], 100)
-            schema = json.loads((Path(__file__).resolve().parents[2] / "converters/terrain/schemas/sli007_world_object_record.schema.json").read_text())
+            schema = json.loads((Path(__file__).resolve().parents[2] / "converters/terrain/schemas/world_object_record.schema.json").read_text())
             required = schema["required"]
             for record in doc["records"]:
                 self.assertTrue(set(required).issubset(record))
@@ -79,7 +80,7 @@ class TestSli007TerrainMaterials(unittest.TestCase):
         Truth: the recovered mission and terrain files, and the bytes and SHA-256 of
         each source texture they reference."""
         if self.project_root is None:
-            self.skipTest("set SLI007_PROJECT_ROOT to the prepared Godot consumer")
+            self.skipTest("set OVU_CONSUMER_PROJECT_ROOT to the prepared Godot consumer")
         expected_empty = {"Hub2012.builder.mis": (23, 29), "Volcano_Island.builder.mis": (24, 26)}
         expected_grass_witness = {
             "Hub2012.builder.mis": (111, 1, 0x29400000),
@@ -211,7 +212,7 @@ class TestSli007TerrainMaterials(unittest.TestCase):
                 convert_world(source, Path(tmp) / "output")
 
     def test_malformed_transform_is_preserved_and_invalidated(self):
-        from converters.terrain.sli007_terrain_materials import _canonical_transform
+        from converters.terrain.terrain_materials import _canonical_transform
         canonical, original, diagnostics = _canonical_transform({
             "position": [1, 2], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1],
         })
@@ -221,7 +222,7 @@ class TestSli007TerrainMaterials(unittest.TestCase):
         self.assertTrue(any(d["code"] == "missing_or_malformed_position" for d in diagnostics))
 
     def test_canonical_transform_follows_world_interface_policy(self):
-        from converters.terrain.sli007_terrain_materials import _canonical_transform
+        from converters.terrain.terrain_materials import _canonical_transform
         canonical, original, diagnostics = _canonical_transform({
             "position": [2, 3, 5], "rotation": [0, 2, 0, 1.25], "scale": [7, 11, 13],
         })
@@ -241,7 +242,7 @@ class TestSli007TerrainMaterials(unittest.TestCase):
         +sin(t/2)*axis and cos(t/2), and m_quatF_set_matrixF (0x8310820)
         writes row-major column-vector entries with m[1]=xy+wz, m[4]=xy-wz.
         """
-        from converters.terrain.sli007_terrain_materials import _canonical_transform
+        from converters.terrain.terrain_materials import _canonical_transform
 
         def torque_matrix(ax, ay, az, deg):
             n = math.sqrt(ax * ax + ay * ay + az * az)
@@ -282,7 +283,7 @@ class TestSli007TerrainMaterials(unittest.TestCase):
         self.assertAlmostEqual(r[1][0], -1.0, places=6)
 
     def test_missing_terrain_texture_fails_closed(self):
-        from converters.terrain.sli007_terrain_materials import _terrain_resource
+        from converters.terrain.terrain_materials import _terrain_resource
         doc = parse_world_records(self.mis / "Volcano_Island.builder.mis")
         record = next(r for r in doc["records"] if r["class"] == "ClientEditTerrainBlock")
         terrain_path = self.terrain / "tempNewBuilder_ter_10020.ter"

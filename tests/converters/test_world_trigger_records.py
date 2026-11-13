@@ -2,7 +2,7 @@
 
 The authority reads each world's `ClientEditTrigger` records at run time to decide when a player has
 walked into a building, so the converted records must keep everything that places a volume and names
-its action. The corpus test needs SLI007_FIXTURES set to the recovered onverse root (the folder that
+its action. The corpus test needs OVU_TERRAIN_FIXTURES set to the recovered onverse root (the folder that
 holds server/data/Hub2012.builder.mis) and skips, naming that variable, when it is unset.
 """
 import os
@@ -10,7 +10,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from converters.terrain.sli007_terrain_materials import parse_world_records
+from converters.terrain.terrain_materials import parse_world_records
+from tests.converters.env_compat import env_value  # noqa: E402
 
 POLYHEDRON = "-0.5000000 0.5000000 -0.5000000 1.0000000 0.0000000 0.0000000 0.0000000 -1.0000000 0.0000000 0.0000000 0.0000000 1.0000000"
 
@@ -66,12 +67,12 @@ class TriggerRecordTests(unittest.TestCase):
         pois = [r["properties"]["PoiURLName"] for r in document["records"] if r["class"] == "ClientEditPoiPoint"]
         self.assertEqual(pois, [door["properties"]["Arg[0]"]])
 
-    @unittest.skipUnless(os.environ.get("SLI007_FIXTURES"), "set SLI007_FIXTURES to the recovered onverse root")
+    @unittest.skipUnless(env_value("OVU_TERRAIN_FIXTURES"), "set OVU_TERRAIN_FIXTURES to the recovered onverse root")
     def test_hub2012_keeps_all_150_triggers_and_98_resolving_teleports(self):
         """Protects: every Hub2012 trigger becomes a record and every FuncTeleport names a POI of the world.
         Truth: the mission text counted by hand: 150 `new ClientEditTrigger` blocks, 98 with
         TargetClass "FuncTeleport" (grep of Hub2012.builder.mis), and the 75 ClientEditPoiPoint names."""
-        root = Path(os.environ["SLI007_FIXTURES"])
+        root = Path(env_value("OVU_TERRAIN_FIXTURES"))
         document = parse_world_records(root / "server/data/Hub2012.builder.mis")
         triggers = [r for r in document["records"] if r["class"] == "ClientEditTrigger"]
         self.assertEqual(len(triggers), 150)

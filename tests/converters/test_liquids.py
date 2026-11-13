@@ -7,28 +7,29 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
-from converters.terrain.sli008_liquids import convert_water_block, water_block_render_transform
+from converters.terrain.liquids import convert_water_block, water_block_render_transform
+from tests.converters.env_compat import env_value  # noqa: E402
 
-FIXTURE_ROOT=Path(os.environ["SLI008_FIXTURES"]) if os.environ.get("SLI008_FIXTURES") else Path("/__sli008_source_unselected__")
+FIXTURE_ROOT=Path(env_value("OVU_ASSET_FIXTURES")) if env_value("OVU_ASSET_FIXTURES") else Path("/__asset_source_unselected__")
 ARCHIVE=FIXTURE_ROOT/"onverse" if (FIXTURE_ROOT/"onverse/server/data").is_dir() else FIXTURE_ROOT
-PROJECT_ROOT=Path(os.environ["SLI008_PROJECT_ROOT"]).resolve() if os.environ.get("SLI008_PROJECT_ROOT") else None
-SOURCE_TEST_READY=bool(os.environ.get("SLI008_FIXTURES")) and PROJECT_ROOT is not None
+PROJECT_ROOT=Path(env_value("OVU_CONSUMER_PROJECT_ROOT")).resolve() if env_value("OVU_CONSUMER_PROJECT_ROOT") else None
+SOURCE_TEST_READY=bool(env_value("OVU_ASSET_FIXTURES")) and PROJECT_ROOT is not None
 
 
-class TestSli008Liquids(unittest.TestCase):
-    @unittest.skipUnless(SOURCE_TEST_READY, "set SLI008_FIXTURES and SLI008_PROJECT_ROOT")
+class TestLiquids(unittest.TestCase):
+    @unittest.skipUnless(SOURCE_TEST_READY, "set OVU_ASSET_FIXTURES and OVU_CONSUMER_PROJECT_ROOT")
     def test_source_lava_block_emits_provenance_material_and_approximation_diagnostic(self):
         """Protects: the Volcano Island lava block converts with its source properties,
         placement and an unmodified copy of its surface texture.
         Truth: the block's record in the recovered Volcano_Island.builder.mis and the
         bytes of the surface texture file it names."""
         source=ARCHIVE/"server/data/Volcano_Island.builder.mis"
-        from converters.terrain.sli007_terrain_materials import parse_world_records
+        from converters.terrain.terrain_materials import parse_world_records
         record=next(r for r in parse_world_records(source)["records"] if r["class"]=="ClientEditWaterBlock")
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary); project=root/"project"; project.mkdir()
             (project/"scripts/source_liquids").mkdir(parents=True)
-            (project/"project.godot").write_text('[application]\nconfig/name="SLI-008 fixture"\n',encoding="utf-8")
+            (project/"project.godot").write_text('[application]\nconfig/name="world asset fixture"\n',encoding="utf-8")
             shader=PROJECT_ROOT/"scripts/source_liquids/water_block.gdshader"
             (project/"scripts/source_liquids/water_block.gdshader").write_bytes(shader.read_bytes())
             result=convert_water_block(record,ARCHIVE,project/"generated/world",project)
@@ -86,15 +87,15 @@ class TestSli008Liquids(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._grid([0.0,0.0,0.0],[0.0,8.0,1.0])
 
-    @unittest.skipUnless(SOURCE_TEST_READY, "set SLI008_FIXTURES and SLI008_PROJECT_ROOT")
+    @unittest.skipUnless(SOURCE_TEST_READY, "set OVU_ASSET_FIXTURES and OVU_CONSUMER_PROJECT_ROOT")
     def test_source_volcano_world_emits_planes_and_waterfall_uv_animation(self):
         source=ARCHIVE/"server/data/Volcano_Island.builder.mis"
         with tempfile.TemporaryDirectory() as temporary:
             project=Path(temporary)/"project"
             (project/"scripts/source_liquids").mkdir(parents=True)
-            (project/"project.godot").write_text('[application]\nconfig/name="SLI-008 fixture"\n',encoding="utf-8")
+            (project/"project.godot").write_text('[application]\nconfig/name="world asset fixture"\n',encoding="utf-8")
             shutil.copyfile(PROJECT_ROOT/"scripts/source_liquids/water_block.gdshader",project/"scripts/source_liquids/water_block.gdshader")
-            from converters.packages.sli008_static_assets import compile_world
+            from converters.packages.static_assets import compile_world
             result=compile_world(source,project/"generated")
             doc=json.loads(Path(result["records"]).read_text())
             manifest=json.loads(Path(result["manifest"]).read_text())

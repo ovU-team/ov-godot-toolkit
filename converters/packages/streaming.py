@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SLI-009 deterministic offline world package and append-only overlay tools.
+"""Deterministic offline world package and append-only overlay tools.
 
 SQLite is an authoring/index format only. Runtime-facing chunk and transport
 blocks are self-describing, content-checked byte formats; this module has no
@@ -46,7 +46,7 @@ GRID_SIZE = 256
 CHUNK_MAGIC = b"OVCH"
 TRANSPORT_MAGIC = b"OVZ1"
 CHUNK_VERSION = 1
-OVERLAY_SCHEMA = Path(__file__).resolve().parent / "schemas/sli009_overlay_mutation.schema.json"
+OVERLAY_SCHEMA = Path(__file__).resolve().parent / "schemas/overlay_mutation.schema.json"
 UID_REGISTRY_RECEIPT_PREFIX = "SLI009_UID_REGISTRY_RECEIPT "
 UID_REGISTRY_SCHEMA = "ov.resource-uid-registry/v1"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -90,7 +90,7 @@ def encode_transport(data: bytes) -> bytes:
 
 def decode_transport(block: bytes) -> bytes:
     if len(block) < 44 or block[:4] != TRANSPORT_MAGIC:
-        raise ValueError("unknown or truncated SLI-009 Zstandard transport block")
+        raise ValueError("unknown or truncated streaming Zstandard transport block")
     size = struct.unpack(">Q", block[4:12])[0]
     expected = block[12:44]
     try:
@@ -115,10 +115,10 @@ def _asset_bounds_map(assets: list[dict[str, Any]]) -> dict[str, dict[str, Any]]
     return {str(item["asset_id"]): item["bounds"] for item in assets if item.get("asset_id") and isinstance(item.get("bounds"), dict)}
 
 
-def _sli008_asset_meta(world: str, records: list[dict[str, Any]], placement: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """One entry per converted DTS asset that SLI-008 actually placed.
+def _world_asset_meta(world: str, records: list[dict[str, Any]], placement: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """One entry per converted DTS asset that the world asset converter actually placed.
 
-    SLI-008 does not write a placement["assets"] table; its converted assets
+    The world asset converter does not write a placement["assets"] table; its converted assets
     are the renderable records (asset_id = shapeName reference, renderable.
     asset_hash = SHA-256 of the DTS bytes, renderable.bounds = unscaled
     Godot asset-local AABB). The count must equal renderable_asset_count.
@@ -140,14 +140,14 @@ def _sli008_asset_meta(world: str, records: list[dict[str, Any]], placement: dic
             entry["bounds"] = {"space": "asset_local", "godot_min": [float(v) for v in lo], "godot_max": [float(v) for v in hi]}
         previous = meta.get(entry["asset_id"])
         if previous is not None and previous != entry:
-            raise ValueError(f"asset {asset_id} has conflicting SLI-008 renderable metadata")
+            raise ValueError(f"asset {asset_id} has conflicting renderable metadata")
         meta[entry["asset_id"]] = entry
     expected = placement.get("renderable_asset_count")
-    # SLI-008 counts converted assets by DTS hash; two references (for example tree_blossom_cherry.dts and
+    # The world asset converter counts converted assets by DTS hash; two references (for example tree_blossom_cherry.dts and
     # tree_blossom_cherry_owned.dts in Ancient_Cultures) can name byte-identical files, so count distinct hashes.
     distinct = len({entry["source_sha256"] for entry in meta.values()})
     if expected != distinct:
-        raise ValueError(f"SLI-008 renderable_asset_count {expected} disagrees with {distinct} placed assets")
+        raise ValueError(f"world asset renderable_asset_count {expected} disagrees with {distinct} placed assets")
     return dict(sorted(meta.items()))
 
 
@@ -186,7 +186,7 @@ def _rotate_axis_angle(point: list[float], axis: list[float], angle: float) -> l
 def _world_corners(record: dict[str, Any], asset_bounds: dict[str, dict[str, Any]]) -> list[list[float]] | None:
     """Godot-world corners: position + Basis(axis, angle) * (corner * scale).
 
-    The canonical transform (SLI-007/008) stores the axis-angle in radians in
+    The canonical transform (terrain and world asset records) stores the axis-angle in radians in
     the standard right-handed Godot sense (Torque's -angle already applied),
     exactly what the generated scenes feed to Quaternion(axis, angle).
     """
@@ -262,7 +262,7 @@ def _home_areas(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 continue
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
-        # Upstream SLI-007 exposes source coordinates while SLI-008 transforms
+        # Upstream terrain exposes source coordinates while the world asset converter transforms
         # positions to Godot [x,z,-y]. No approved area-bound adapter proves
         # that these frames align, so source areas remain authorization-uncertain.
         result[str(name)] = {"center": center, "size": size, "rotation": rotation, "source_object_id": record["object_id"], "bounds_status": "uncertain_coordinate_frame"}
@@ -349,7 +349,7 @@ class ImportProvenanceError(ValueError):
     """A packaged Godot import product cannot be tied to its source and params."""
 
 
-PACKAGED_SLI008_DIRS = ("assets", "renderables", "collisions", "interior_assets", "interior_renderables", "interior_lightmaps", "terrain_lightmap", "liquids", "blockers", "sky")
+PACKAGED_WORLD_ASSET_DIRS = ("assets", "renderables", "collisions", "interior_assets", "interior_renderables", "interior_lightmaps", "terrain_lightmap", "liquids", "blockers", "sky")
 GODOT_HOST_SIDECARS = (".import", ".uid")
 
 
@@ -482,7 +482,7 @@ def _package_plan(world: str, root: Path, project_root: Path, manifest7: dict[st
     asset_dir = root / f"generated/sli008/{world}"
     editor_md5 = _load_editor_import_md5(project_root)
     packaged: list[Path] = []
-    for rel in PACKAGED_SLI008_DIRS:
+    for rel in PACKAGED_WORLD_ASSET_DIRS:
         folder = asset_dir / rel
         if folder.is_dir():
             for source in sorted(p for p in folder.rglob("*") if p.is_file()):
@@ -497,7 +497,7 @@ def _package_plan(world: str, root: Path, project_root: Path, manifest7: dict[st
     world_scene = placement_doc.get("world_scene")
     if isinstance(world_scene, str) and world_scene and (asset_dir / world_scene).is_file():
         packaged.append(asset_dir / world_scene)
-    # SLI-007 terrain artifacts: the runtime loads its textures through
+    # Terrain artifacts: the runtime loads its textures through
     # ResourceLoader, so they get the same canonical remaps and products.
     for relative in sorted(manifest7.get("artifact_hashes", {})):
         source = root / f"generated/sli007/{world}" / relative
@@ -536,7 +536,7 @@ def _package_sources(world: str, root: Path, manifest7: dict[str, Any]) -> list[
     """Select the source closure used by private conversion and final packing."""
     asset_dir = root / f"generated/sli008/{world}"
     packaged: list[Path] = []
-    for relative in PACKAGED_SLI008_DIRS:
+    for relative in PACKAGED_WORLD_ASSET_DIRS:
         folder = asset_dir / relative
         if folder.is_dir():
             packaged.extend(source for source in sorted(folder.rglob("*"))
@@ -622,26 +622,26 @@ def _build_godot_pck(world: str, out: Path, root: Path, placement: dict[str, Any
     project_root = root.resolve()
     if not (project_root / "project.godot").is_file():
         raise ValueError(f"input_root must be the prepared Godot consumer (missing project.godot): {project_root}")
-    work = Path(tempfile.mkdtemp(prefix=f"sli009-pck-{world}-"))
+    work = Path(tempfile.mkdtemp(prefix=f"stream-pck-{world}-"))
     try:
         staging_root = work / "staging"
         entries, provenance = _package_plan(world, root, project_root, manifest7, staging_root)
         source_entry_digest = package_entry_digest(entries, project_root)
         import_provenance = {"godot_version": _godot_version(godot), "remap_count": len(provenance),
                              # These historical fields describe the Python source-entry set, before
-                             # sli009_compile_pck.gd adds its generated registry entry.
+                             # compile_streaming_package.gd adds its generated registry entry.
                              "package_entry_count": len(entries), "package_entry_sha256": source_entry_digest,
                              "entries": provenance}
         entry_path = work / f"{world}.pck-entries.json"
         entry_path.write_bytes(canonical(entries))
         destination = work / f"{world}.pck"
-        log_root = Path(tempfile.gettempdir()) / "sli009-pck-logs"
+        log_root = Path(tempfile.gettempdir()) / "stream-pck-logs"
         log_root.mkdir(parents=True, exist_ok=True)
         run_tag = f"{world}-{time.time_ns()}"
-        compiler_script = project_root / "tools/sli009_compile_pck.gd"
+        compiler_script = project_root / "tools/compile_streaming_package.gd"
         if not compiler_script.is_file():
-            raise ValueError(f"prepared Godot consumer is missing the SLI-009 PCK compiler: {compiler_script}")
-        command = [godot, "--headless", "--log-file", str(log_root / f"{run_tag}.godot.log"), "--path", str(project_root), "--script", "res://tools/sli009_compile_pck.gd", "--", world, str(entry_path), str(destination), str(staging_root)]
+            raise ValueError(f"prepared Godot consumer is missing the streaming PCK compiler: {compiler_script}")
+        command = [godot, "--headless", "--log-file", str(log_root / f"{run_tag}.godot.log"), "--path", str(project_root), "--script", "res://tools/compile_streaming_package.gd", "--", world, str(entry_path), str(destination), str(staging_root)]
         completed = subprocess.run(command, capture_output=True, text=True)
         (log_root / f"{run_tag}.stdout").write_text(completed.stdout, encoding="utf-8")
         (log_root / f"{run_tag}.stderr").write_text(completed.stderr, encoding="utf-8")
@@ -703,7 +703,7 @@ def decode_chunk(binary: bytes, expected_base_hash: str | None = None) -> tuple[
 
 def compile_world(world: str, output_root: str | Path, input_root: str | Path | None = None, *, workers: int = 1) -> dict[str, Any]:
     if world not in WORLD_NAMES:
-        raise ValueError(f"world is outside approved SLI-009 set: {world}")
+        raise ValueError(f"world is outside approved streaming set: {world}")
     if input_root is None:
         raise ValueError("input_root is required and must identify the prepared Godot consumer")
     root = Path(input_root).resolve()
@@ -716,10 +716,10 @@ def compile_world(world: str, output_root: str | Path, input_root: str | Path | 
     records8doc = json.loads((root / f"generated/sli008/{world}/world_object_records.json").read_text())
     placement = json.loads((root / f"generated/sli008/{world}/placement_manifest.json").read_text())
     if records7.get("world_id") != world or records8doc.get("world_id") != world or placement.get("world_id") != world:
-        raise ValueError("SLI-007/008 world identity mismatch")
+        raise ValueError("terrain and world asset world identity mismatch")
     records = sorted(records8doc["records"], key=lambda r: str(r["object_id"]))
     if len({r["object_id"] for r in records}) != len(records):
-        raise ValueError("duplicate stable object IDs in canonical SLI-008 records")
+        raise ValueError("duplicate stable object IDs in canonical world asset records")
     for r in records:
         if r.get("world_id") != world:
             raise ValueError("record world identity mismatch")
@@ -727,7 +727,7 @@ def compile_world(world: str, output_root: str | Path, input_root: str | Path | 
         if not isinstance(godot_transform, dict):
             raise ValueError(f"record has no canonical Godot transform: {r.get('object_id')}")
         r["chunk_key"] = chunk_key(godot_transform.get("position"), godot=True)
-    asset_meta = _sli008_asset_meta(world, records, placement)
+    asset_meta = _world_asset_meta(world, records, placement)
     groups: dict[str, list[dict[str, Any]]] = {}
     for record in records:
         groups.setdefault(record["chunk_key"], []).append(record)

@@ -1,4 +1,4 @@
-# WIP: SLI-005 static DTS winding order & normal correction - TODO: require verification for geometry parity
+# WIP: static DTS winding order & normal correction - TODO: require verification for geometry parity
 #!/usr/bin/env python3
 """Convert a supported Torque DTS static shape to source-traceable mesh JSON."""
 from __future__ import annotations
@@ -75,7 +75,7 @@ def _surfaces(mesh, vertex_count: int) -> list[dict]:
             if len(source)%3: raise ValueError("static DTS triangle primitive has incomplete index triplet")
             tris.extend(source)
         if any(int(i)<0 or int(i)>=vertex_count for i in tris): raise ValueError("static DTS primitive references an invalid vertex")
-        # The DTS source winding is retained. The SLI-008 axis basis has
+        # The DTS source winding is retained. The world asset axis basis has
         # determinant +1, so changing winding here would invert front faces.
         out.append({"material_index":int(primitive.mat_index)&0x0fffffff,"indices":[int(i) for i in tris]})
     return out

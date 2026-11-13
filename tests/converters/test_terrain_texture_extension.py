@@ -3,13 +3,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from converters.packages.sli005_world_packages import decode_legacy_ter_heightmap
-from converters.terrain.sli007_terrain_materials import _texture_path_for_material
+from converters.packages.world_packages import decode_legacy_ter_heightmap
+from converters.terrain.terrain_materials import _texture_path_for_material
+from tests.converters.env_compat import env_value  # noqa: E402
 
-FIXTURE_ROOT = Path(os.environ["SLI008_FIXTURES"]) if os.environ.get("SLI008_FIXTURES") else None
+FIXTURE_ROOT = Path(env_value("OVU_ASSET_FIXTURES")) if env_value("OVU_ASSET_FIXTURES") else None
 
 
-@unittest.skipUnless(FIXTURE_ROOT is not None, "set SLI008_FIXTURES to the recovered onverse folder")
+@unittest.skipUnless(FIXTURE_ROOT is not None, "set OVU_ASSET_FIXTURES to the recovered onverse folder")
 class TerrainTextureExtensionTests(unittest.TestCase):
     def test_extensionless_ter_material_resolves_to_its_jpg(self):
         """Protects: a terrain material named without an extension resolves like the client's

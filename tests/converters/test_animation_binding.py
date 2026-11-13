@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 try:
-    from converters.packages.sli008_static_assets import _scene_for, _uv_animation_node_class
+    from converters.packages.static_assets import _scene_for, _uv_animation_node_class
 except ImportError as missing:  # dtslib is fetched separately (converters/fetch_dtslib.py)
     _scene_for = _uv_animation_node_class = None
     MISSING = f"needs dtslib: {missing}"

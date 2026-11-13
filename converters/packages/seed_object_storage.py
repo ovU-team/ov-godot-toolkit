@@ -16,7 +16,7 @@ before its packages. A package that is already stored is never overwritten: iden
 are left alone, different bytes or bytes that no longer match their recorded hash abort the
 run before anything is written. Re-running with the same inputs changes nothing.
 
-``--converter-output`` reads one SLI-009 world directory (``base.pck`` and
+``--converter-output`` reads one streaming world directory (``base.pck`` and
 ``catalog-manifest.json``) and cross-checks the manifest's recorded package hash against the
 file, so a converter output that was edited or truncated after the build is refused.
 """
@@ -177,7 +177,7 @@ def seed(storage: Path, *, client_version: str, toolkit_version: str, toolkit_re
 
 
 def from_converter_output(directory: Path, world: str, *, content_addressed: bool = False) -> dict[str, Any]:
-    """Defaults for one SLI-009 world directory; the package hash must agree with the manifest."""
+    """Defaults for one streaming world directory; the package hash must agree with the manifest."""
     manifest_path = directory / "catalog-manifest.json"
     pck = directory / "base.pck"
     manifest = _read_json(manifest_path)
@@ -209,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--toolkit-version", required=True)
     parser.add_argument("--toolkit-revision", required=True)
     parser.add_argument("--update-meta", action="store_true", help="replace an existing, different catalog-meta.json")
-    parser.add_argument("--converter-output", type=Path, help="SLI-009 world directory (base.pck, catalog-manifest.json)")
+    parser.add_argument("--converter-output", type=Path, help="streaming world directory (base.pck, catalog-manifest.json)")
     parser.add_argument("--content-addressed", action="store_true",
                         help="use the verified package SHA-256 as its immutable id (converter output only)")
     parser.add_argument("--world", help="source world name for --converter-output, for example Hub2012")

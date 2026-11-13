@@ -1,15 +1,15 @@
 """The package pipeline accepts every Onverse world, not two (UNB-204).
 
-Protects: `packageable_world_names()` (read by sli005 `package_world`, sli009 `WORLD_NAMES` and the catalog
+Protects: `packageable_world_names()` (read by `package_world` in world_packages, `WORLD_NAMES` in streaming and the catalog
 builder) lists every real, test and stub mission under onverse/server/data and no template or file copy, and
-sli005 still refuses a name outside that list.
+`package_world` still refuses a name outside that list.
 Truth: the mission file names under onverse/server/data in the ovNow corpus (hand-listed below, 26 worlds including
 HubDay and HubNight) and the maintainer decision that all world files count; templates and copies do not.
 """
 import tempfile
 import unittest
 
-from converters.packages import catalog, sli005_world_packages as s5, sli009_streaming as s9
+from converters.packages import catalog, world_packages, streaming
 from converters.worlds.world_poi_data import packageable_world_names
 
 CORPUS_WORLDS = {
@@ -25,16 +25,16 @@ class AllWorldsTests(unittest.TestCase):
         self.assertEqual(set(packageable_world_names()), CORPUS_WORLDS)
 
     def test_every_consumer_uses_the_same_list(self):
-        self.assertEqual(set(s9.WORLD_NAMES), CORPUS_WORLDS)
+        self.assertEqual(set(streaming.WORLD_NAMES), CORPUS_WORLDS)
         self.assertEqual(set(catalog.WORLD_NAMES), CORPUS_WORLDS)
 
     def test_unknown_world_still_refused(self):
         ir = {"diagnostics": [], "source": {"name": "new_mission_template.mis"}, "records": []}
         with tempfile.TemporaryDirectory() as out, self.assertRaises(ValueError) as caught:
-            s5.package_world(ir, out)
+            world_packages.package_world(ir, out)
         self.assertIn("unapproved world package name", str(caught.exception))
         with self.assertRaises(ValueError):
-            s9.compile_world("HubDayy", "/nonexistent", "/nonexistent")
+            streaming.compile_world("HubDayy", "/nonexistent", "/nonexistent")
 
 
 if __name__ == "__main__":

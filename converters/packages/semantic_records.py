@@ -15,7 +15,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from converters.packages.sli005_world_packages import _tokenize, _unquote, _TOKEN_RE
+from converters.packages.world_packages import _tokenize, _unquote, _TOKEN_RE
 
 SCHEMA = "ovu.world-semantics.v1"
 # The recovered builder include profile, not a recursive search through stale

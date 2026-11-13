@@ -3,7 +3,7 @@
 Conventions, each bound to onverse.bin or measured on the shipped data:
 
 * Axes: Torque (x, y, z) -> Godot (x, z, -y), the same proper rotation the
-  SLI-007/SLI-008 DTS path uses (determinant +1, so winding is preserved).
+  terrain and world asset DTS path uses (determinant +1, so winding is preserved).
 * Triangulation: surfaces are drawn as GL_TRIANGLE_STRIP over
   indices[windingStart : windingStart + windingCount] (glDrawElements mode 5
   at 0x82e4147, 0x82e486d, 0x82e5875). Strip triangle j (j >= 2) is

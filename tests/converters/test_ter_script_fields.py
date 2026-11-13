@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from converters.packages.sli005_world_packages import decode_legacy_ter_heightmap
+from converters.packages.world_packages import decode_legacy_ter_heightmap
 
 COUNT = 256 * 256
 

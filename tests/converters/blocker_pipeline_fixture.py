@@ -2,8 +2,8 @@
 
 The mission below goes through parse_world_records, compile_world (which runs
 emit_blockers) and build_catalog, so the files under <directory>/generated are
-exactly what the converter and catalog emit. Only the SLI-007 terrain records
-and the SLI-009 catalog manifest are stubs: the catalog needs them, but they
+exactly what the converter and catalog emit. Only the terrain records
+and the streaming catalog manifest are stubs: the catalog needs them, but they
 carry no blockers. The world is named Hub2012 because the catalog accepts only
 real world names; its content is this fixture.
 
@@ -59,7 +59,7 @@ WORLD = "Hub2012"
 def build(directory: Path) -> Path:
     """Writes the fixture under directory; returns the catalog path."""
     from converters.packages.catalog import build_catalog, canonical
-    from converters.packages.sli008_static_assets import compile_world
+    from converters.packages.static_assets import compile_world
 
     directory.mkdir(parents=True, exist_ok=True)
     mission = directory / f"{WORLD}.builder.mis"

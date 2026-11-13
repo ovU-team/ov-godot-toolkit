@@ -32,7 +32,7 @@ import sys
 from typing import Any
 
 from converters.packages.semantic_records import raw_fields
-from converters.packages.sli005_world_packages import _Parser
+from converters.packages.world_packages import _Parser
 
 SCHEMA = "ovu.world-poi-data.v1"
 LAUNCH_SCHEMA = "ovu.world-launch-map.v1"
