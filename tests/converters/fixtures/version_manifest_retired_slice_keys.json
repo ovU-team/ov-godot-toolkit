@@ -1,0 +1,67 @@
+{
+ "dependency_profile": "ovnow-onverse-builder-v1",
+ "engine_dialect": "tge-1.5-onverse",
+ "entrypoints": [
+  "onverse/client/gameMode/ui/FadingText.gui",
+  "onverse/client/gameMode/ui/inGameUI.gui",
+  "onverse/client/locationsystem/ui/directory/directoryGUI.cs",
+  "onverse/client/masterserver/ui/masterConnectDlg.gui",
+  "onverse/client/ui/SplashScreen.gui",
+  "onverse/client/ui/mainMenu.gui",
+  "onverse/data/live_assets/shapes/avatar/body/male/male.dts",
+  "onverse/server/data/Hub2012.builder.mis",
+  "onverse/server/data/Volcano_Island.builder.mis"
+ ],
+ "files": [
+  {
+   "path": "onverse/a.txt",
+   "sha256": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7",
+   "size": 2
+  }
+ ],
+ "notes": [
+  "source_root is the explicitly selected corpus path; its display label is not a local path.",
+  "Engine binary onverse.bin sha256 absent is part of the selected tree and is the recovered evidence for engine semantics.",
+  "Roadmap-v2 slice profiles bind converter tool hashes at selection time; verify reports tool drift separately from source drift."
+ ],
+ "profiles": {
+  "SLI-001": {
+   "converters": [
+    {
+     "kind": "file",
+     "path": "converters/ui/gui_converter_pilot.py",
+     "sha256": "2904afb14b60c8f64ff2f3d8a4df50b1b101b30dcfa0ef0d643f0ffad111f85f"
+    }
+   ],
+   "input_file_count": 1,
+   "input_set_sha256": "6dfc5ac2903939f5993528d1524764342cc9539d1b2fb603b653e65ac4a7a2b9",
+   "inputs": [
+    "onverse/a.txt"
+   ],
+   "title": "UI conversion"
+  },
+  "dependency_profile": {
+   "godot": "4.7.2.stable.official.ed1daf0bf",
+   "name": "ovnow-onverse-builder-v1",
+   "notes": "Converters read only the selected ovNow tree; Terrain3D and Godot import products are build dependencies, not source inputs.",
+   "python": "CPython 3 standard library (converters); jsonschema 4.23.0 from the locked deliver-vertical-slices uv environment for validation"
+  },
+  "engine": {
+   "basis": "TGE 1.5 texture manager tables (0x8453afc), TSMesh::setMaterial (0x8390f00), 'TGE based scene lighting' strings in onverse.bin",
+   "binary": "onverse.bin",
+   "binary_sha256": null,
+   "binary_size": null,
+   "dialect": "tge-1.5-onverse"
+  },
+  "source_digests": {
+   "input_set_sha256_algorithm": "source_root_sha256 algorithm applied to the selected input rows",
+   "source_root_sha256_algorithm": "sha256 over path-sorted lines '<path>\\0<sha256>\\0<size>\\n'",
+   "tree_content_sha256": "01b2880b62047a97630984657c50b3d1ba4d76485a5e13f16c8b6956b0f246b8",
+   "tree_content_sha256_algorithm": "sha256 over path-sorted '<path>\\0<bytes>\\0' (tge_pipeline.manifest / sli010 catalog source_tree_hash)"
+  }
+ },
+ "schema_version": 1,
+ "source_root": "ovNow",
+ "source_root_sha256": "6dfc5ac2903939f5993528d1524764342cc9539d1b2fb603b653e65ac4a7a2b9",
+ "version_id": "ovnow-6dfc5ac29039"
+}

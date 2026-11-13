@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import os
 import sys
 from pathlib import Path
@@ -269,8 +270,42 @@ def validate_schema(manifest: dict[str, Any]) -> tuple[str, list[str]]:
 
 # --- verification -------------------------------------------------------------
 
+class RetiredSliceKeysError(ValueError):
+    """A manifest written before UNB-209 names profiles `SLI-0NN` or carries `slice` / `by_slice` fields."""
+
+
+def retired_slice_keys(value: Any, where: str = "$") -> list[str]:
+    """Paths of every retired SLI key in a manifest: a `profiles.SLI-0NN` profile or a `slice` / `by_slice` field.
+
+    The renamed keys (`world-packages`, `area`, `by_area`, ...) are the only ones read; the old ones are never
+    translated, so an old manifest must be rebuilt with `build` (UNB-209).
+    """
+    found: list[str] = []
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if where == "$.profiles" and re.fullmatch(r"SLI-\d+", str(key)) or key in ("slice", "by_slice"):
+                found.append(f"{where}.{key}")
+            found += retired_slice_keys(child, f"{where}.{key}")
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            found += retired_slice_keys(child, f"{where}[{index}]")
+    return found
+
+
+def require_current_keys(manifest: dict[str, Any]) -> None:
+    """Raise RetiredSliceKeysError with a regenerate instruction when the manifest uses retired SLI keys."""
+    old = retired_slice_keys(manifest)
+    if old:
+        raise RetiredSliceKeysError(
+            "this manifest uses retired SLI keys (" + ", ".join(old[:5]) + (", ..." if len(old) > 5 else "")
+            + ") and is not read; regenerate it with `build_manifest.py build`")
+
 def verify_manifest(manifest: dict[str, Any], source_root: Path | None = DEFAULT_SOURCE_ROOT, allow_tool_drift: bool = False) -> dict[str, Any]:
-    """Recompute everything; any source drift, digest mismatch, or schema error fails."""
+    """Recompute everything; any source drift, digest mismatch, or schema error fails.
+
+    Raises RetiredSliceKeysError for a manifest that uses the retired SLI keys.
+    """
+    require_current_keys(manifest)
     validator, schema_errors = validate_schema(manifest)
     root = Path(source_root).resolve() if source_root is not None else canonical_source_root()
     files = scan_source(root)
@@ -433,6 +468,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"ok": True, "manifest": str(target), "sha256": _file_sha256(target), "version_id": manifest["version_id"], "file_count": len(manifest["files"]), "source_root_sha256": manifest["source_root_sha256"], "validator": validator}, indent=2))
         return 0
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+    try:
+        require_current_keys(manifest)
+    except RetiredSliceKeysError as error:
+        print(json.dumps({"ok": False, "error": str(error)}, indent=2)); return 1
     if args.command == "verify":
         result = verify_manifest(manifest, args.source_root, args.allow_tool_drift)
         print(json.dumps(result, indent=2)); return 0 if result["ok"] else 1
