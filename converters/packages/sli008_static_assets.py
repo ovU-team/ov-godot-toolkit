@@ -35,7 +35,7 @@ require_dtslib()
 from dtslib import PRIM_FAN, PRIM_NO_MATERIAL, PRIM_STRIP, PRIM_TYPE_MASK, read_shape_file  # noqa: E402
 
 SCHEMA = "sli008.static-placement.v1"
-RENDERABLE_REPRESENTATION = "sli008.renderable.v8"
+RENDERABLE_REPRESENTATION = "sli008.renderable.v9"
 SUPPORTED_METADATA = {"ClientEditSky", "ClientEditSun", "ClientEditPOI", "ClientEditPoiPoint", "ClientEditHomeArea", "ClientEditHomePoint"}
 INTERIOR_CLASSES = {"InteriorInstance", "ClientEditInteriorInstance"}
 INTERACTIVE_CLASS = "ClientEditInteractiveObject"
@@ -637,7 +637,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         # Material sidecars are part of the repaired representation; discard
         # pre-repair cache entries instead of silently returning stale assets.
         if cached.get("representation")==RENDERABLE_REPRESENTATION and "materials" in cached and "conversion_blockers" in cached and "skipped_empty_details" in cached.get("collision",{}):
-            _write_obj_import_sidecar(obj_path)
+            if not cached.get("collision_only"): _write_obj_import_sidecar(obj_path)
             for frame in (cached["mesh"].get("uv_animation") or {}).get("frame_meshes", []):
                 _write_obj_import_sidecar(out_world / frame["path"])
             return cached
@@ -854,8 +854,11 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
             obj.append("f "+" ".join(indices))
         destination.write_text("\n".join(obj)+"\n",encoding="utf-8")
 
-    write_obj(obj_path,uvs)
-    mtl_path.write_text("\n".join(mtl)+"\n",encoding="utf-8")
+    # A collision-only shape has no visible mesh: an empty OBJ would be packaged and fail Godot's
+    # import (a remap without importer/type/path), so none is written.
+    if not collision_only:
+        write_obj(obj_path,uvs)
+        mtl_path.write_text("\n".join(mtl)+"\n",encoding="utf-8")
     uv_animation=None
     animated_sequences=[sequence for sequence in shape.sequences if sequence.num_keyframes>0 and any(sequence.mat_frame_matters.test(item["object_index"]) for item in mesh_uv_frames)]
     if animated_sequences:
@@ -906,8 +909,8 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         collision_doc["status"]="unsupported"
         collision_doc["diagnostics"].append({"code":"collision_detail_absent","message":"No explicit Collision-* detail exists in source DTS."})
     if collision_only and collision_status!="source": raise ValueError("DTS contains no supported static renderable geometry")
-    document={"collision_only":collision_only,"schema":"sli008.renderable.v1","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"mesh":{"obj":str(obj_path.relative_to(out_world)),"mtl":str(mtl_path.relative_to(out_world)),"sha256":sha(obj_path),"material_slots":surface_slots,"surface_order":surface_order,"vertex_count":len(verts),"triangle_count":len(faces),"has_normals":True,"has_uvs":bool(uvs),"uv_animation":uv_animation,"orientation":{"torque_front_face":"GL_CW","godot_front_face":"clockwise","obj_face_order":"a,c,b (Godot OBJ importer swaps corners 0 and 1)","normal_agreement_triangles":agreement,"triangle_count":len(faces),"repaired_zero_normals":repaired_normals}},"representation":RENDERABLE_REPRESENTATION,"bounds":bounds,"textures":textures,"materials":materials,"conversion_blockers":conversion_blockers,"collision":collision_doc,"diagnostics":material_diag}
-    _write_obj_import_sidecar(obj_path)
+    document={"collision_only":collision_only,"schema":"sli008.renderable.v1","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"mesh":{"obj":"" if collision_only else str(obj_path.relative_to(out_world)),"mtl":"" if collision_only else str(mtl_path.relative_to(out_world)),"sha256":None if collision_only else sha(obj_path),"material_slots":surface_slots,"surface_order":surface_order,"vertex_count":len(verts),"triangle_count":len(faces),"has_normals":True,"has_uvs":bool(uvs),"uv_animation":uv_animation,"orientation":{"torque_front_face":"GL_CW","godot_front_face":"clockwise","obj_face_order":"a,c,b (Godot OBJ importer swaps corners 0 and 1)","normal_agreement_triangles":agreement,"triangle_count":len(faces),"repaired_zero_normals":repaired_normals}},"representation":RENDERABLE_REPRESENTATION,"bounds":bounds,"textures":textures,"materials":materials,"conversion_blockers":conversion_blockers,"collision":collision_doc,"diagnostics":material_diag}
+    if not collision_only: _write_obj_import_sidecar(obj_path)
     for frame in (uv_animation or {}).get("frame_meshes", []):
         _write_obj_import_sidecar(out_world / frame["path"])
     meta_path.write_bytes(canonical(document))

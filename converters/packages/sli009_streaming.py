@@ -133,7 +133,7 @@ def _sli008_asset_meta(world: str, records: list[dict[str, Any]], placement: dic
         if not (isinstance(digest, str) and len(digest) == 64):
             raise ValueError(f"renderable record has no asset hash: {record.get('object_id')}")
         entry: dict[str, Any] = {"asset_id": str(asset_id), "source_path": str(asset_id), "source_sha256": digest,
-                                 "resource": f"generated/sli008/{world}/{renderable.get('mesh', {}).get('obj', '')}", "bounds": None}
+                                 "resource": f"generated/sli008/{world}/{renderable.get('mesh', {}).get('obj') or renderable.get('collision', {}).get('shape_resource', '')}", "bounds": None}
         bounds = renderable.get("bounds") or {}
         lo, hi = bounds.get("min"), bounds.get("max")
         if bounds.get("coordinate_space") == "godot_asset_local" and isinstance(lo, list) and isinstance(hi, list) and len(lo) == 3 and len(hi) == 3 and all(math.isfinite(float(v)) for v in (*lo, *hi)):
