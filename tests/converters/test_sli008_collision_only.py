@@ -41,7 +41,7 @@ new SimGroup(LocationGroup) {
 class TestCollisionOnlyStatic(unittest.TestCase):
     def test_platform_collision_places_collision_without_a_mesh(self):
         """Protects: platform_collision.dts (only a Collision-1 detail, no visible mesh) is
-        placed with its collision shape and no mesh node.
+        placed with its collision shape, no mesh node and no mesh.obj file.
         Truth: the DTS holds one detail 'detail2' with a null mesh and 'Collision-1' with a
         24-vertex mesh, so the original draws nothing and collides."""
         with tempfile.TemporaryDirectory() as temporary:
@@ -52,10 +52,17 @@ class TestCollisionOnlyStatic(unittest.TestCase):
             result = assets.compile_world(mission, root / "out")
             record = json.loads(Path(result["records"]).read_text())["records"][-1]
             scene = Path(result["scene"]).read_text()
+            written = sorted(p.name for p in (root / "out").rglob("mesh.*"))
+            from converters.packages.sli009_streaming import _sli008_asset_meta
+            meta = _sli008_asset_meta("Hub2012", json.loads(Path(result["records"]).read_text())["records"], json.loads(Path(result["manifest"]).read_text()))
         self.assertEqual(record["disposition"], "converted_candidate")
         self.assertTrue(record["renderable"]["collision_only"])
         self.assertEqual(record["collision_profile"], "source")
         self.assertNotIn('type="MeshInstance3D"', scene)
+        # An empty mesh.obj would be packaged and fail Godot's import ("import remap lacks importer/type/path").
+        self.assertEqual(written, [])
+        self.assertEqual(record["renderable"]["mesh"]["obj"], "")
+        self.assertTrue(next(iter(meta.values()))["resource"].endswith("collision.tres"))
         self.assertIn("sli008_placed_static_collision", scene)
         self.assertIn(f'metadata/object_id = "{record["object_id"]}"', scene)
 
