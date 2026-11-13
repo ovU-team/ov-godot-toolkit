@@ -12,7 +12,8 @@ Contract placement rules (the truth the checker enforces):
   ``//!``) ending on the line directly above a class or struct declared at
   namespace scope, and above each member function declaration or definition in
   a ``public:`` section of such a class. ``private:``/``protected:`` sections,
-  ``GDCLASS``-style upper-case macros, ``_bind_methods``, deleted functions and
+  ``GDCLASS``-style upper-case macros, ``_bind_methods``, deleted functions, functions declared ``override`` or
+  ``final`` (Doxygen inherits the base documentation) and
   constructors or destructors without parameters are skipped. Nested types are
   not inspected.
 * GDScript (``.gd``): only scripts that declare ``class_name`` are inspected,
@@ -226,7 +227,7 @@ def _member_function(text, class_name):
         return None
     if (re.match(r"[A-Z][A-Z0-9_]*$", name) and name != class_name) or name == "_bind_methods":
         return None
-    if re.search(r"=\s*delete\b", t):
+    if re.search(r"=\s*delete\b", t) or re.search(r"\)[^)]*\b(override|final)\b", t):
         return None
     depth = 0
     params = ""

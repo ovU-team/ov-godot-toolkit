@@ -10,6 +10,7 @@ RECURSIVE              = YES
 EXCLUDE_PATTERNS       = */third_party/* */build/*
 EXCLUDE                = third_party build
 EXTRACT_ALL            = NO
+INHERIT_DOCS           = YES
 WARN_IF_UNDOCUMENTED   = YES
 WARN_LOGFILE           = build/reference/warnings.log
 JAVADOC_AUTOBRIEF      = YES

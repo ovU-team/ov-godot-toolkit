@@ -110,6 +110,23 @@ class ContractCheckTest(unittest.TestCase):
         self.assertEqual(f[("method", "Real::body")], True)
         self.assertEqual(f[("method", "Real::after")], False)
 
+    def test_cpp_override_and_final_methods_are_exempt(self):
+        """Protects: methods declared override or final are not demanded, plain virtuals still are.
+        Truth: Doxygen INHERIT_DOCS copies the base class documentation to overrides (the maintainer-approved
+        convention), hand-written fixture."""
+        self.write("a.hpp", """\
+            /** Doc. */
+            class D : public B {
+            public:
+                void over(int a) override;
+                int fin(int a) const final;
+                void body(int a) override { work(); }
+                virtual void plain(int a);
+            };
+            """)
+        f = self.findings()
+        self.assertEqual(sorted(n for (k, n) in f if k == "method"), ["D::plain"])
+
     # ---- GDScript
 
     def test_gdscript_members_need_double_hash_block(self):
