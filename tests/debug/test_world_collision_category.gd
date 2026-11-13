@@ -93,9 +93,13 @@ func _check_provider() -> void:
 	checks.check(int(category.call("value_text", "terrain")) > 0, "terrain_squares_in_range")
 	checks.check(category.call("value_text", "nearest").begins_with("source_rotated"), "nearest_object " + category.call("value_text", "nearest"))
 	checks.check(category.call("value_text", "nearest_class") == "ClientEditTSStatic" and category.call("value_text", "nearest_asset") == "pillar.dts", "nearest_catalog_provenance")
-	checks.check(category.call("value_text", "nearest_profile") == "source" and category.call("value_text", "nearest_step") == "dts collision mesh · toolkit.converters", "nearest_converter_step")
+	checks.check(category.call("value_text", "nearest_profile") == "source" and category.call("value_text", "nearest_step") == "dts collision mesh", "nearest_converter_step")
 	var label: Label = shell.call("value_label", "nearest_step")
-	checks.check(label != null and label.text == "dts collision mesh · toolkit.converters", "provenance_on_screen")
+	checks.check(label != null and label.text == "dts collision mesh", "provenance_on_screen")
+	# Protects: the component owning the nearest collider is shown on its own row under the converter step.
+	# Truth: the ledger component IDs, spelled out by hand (the converters write the static mesh).
+	var component: Label = shell.call("value_label", "nearest_component")
+	checks.check(component != null and component.text == "toolkit.converters" and category.call("value_text", "nearest_component") == "toolkit.converters", "component_on_screen")
 	var snapshot: Dictionary = category.call("snapshot")
 	var stray: Array = snapshot["colliders"].filter(func(c: Dictionary) -> bool: return c["object_id"] == "stray_body")
 	checks.check(stray.size() == 1 and stray[0]["provenance"]["step"] == Index.NO_SOURCE, "uncatalogued_body_has_no_source")
@@ -117,7 +121,7 @@ func _check_provider() -> void:
 	shell.call("refresh")
 	checks.check(category.call("value_text", "legacy_box") == "4", "legacy_boxes_shown_while_built " + category.call("value_text", "legacy_box"))
 	var boxes: Array = category.call("snapshot")["colliders"].filter(func(c: Dictionary) -> bool: return c["kind"] == Index.KIND_BOX)
-	checks.check(boxes.size() == 4 and boxes.all(func(c: Dictionary) -> bool: return c["provenance"]["step"] == Index.STEPS[Index.KIND_BOX]), "legacy_box_step")
+	checks.check(boxes.size() == 4 and boxes.all(func(c: Dictionary) -> bool: return c["provenance"]["step"] == "legacy visual box"), "legacy_box_step")
 	made[0].free()
 
 ## Protects: a player blocker body (catalog profile "blocker", as
@@ -144,7 +148,7 @@ func _check_blocker_row() -> void:
 	await checks.settle()
 	var category: Node3D = shell.call("get_category", CATEGORY_ID)
 	checks.check(category.call("value_text", "source_blocker") == "1" and category.call("value_text", "interior_hull") == "0", "player_blocker_counted_in_its_row")
-	checks.check(category.call("value_text", "nearest_step") == "source blocker · toolkit.converters", "player_blocker_step " + category.call("value_text", "nearest_step"))
+	checks.check(category.call("value_text", "nearest_step") == "source blocker" and category.call("value_text", "nearest_component") == "toolkit.converters", "player_blocker_step " + category.call("value_text", "nearest_step"))
 	shell.call("publish", "world_collision_blocked", {"ok": false, "error": "static_object_collision", "object_id": "wall_blocker"})
 	checks.check(category.call("value_text", "last_blocked") == "wall_blocker blocker", "player_blocker_last_blocked " + category.call("value_text", "last_blocked"))
 	made[0].free()

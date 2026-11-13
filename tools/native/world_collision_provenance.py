@@ -39,20 +39,20 @@ from typing import Any
 INTERIOR_CLASSES = {"ClientEditInteriorInstance", "InteriorInstance"}
 VOLUME_CLASSES = {"ClientEditTrigger", "ClientEditPlayerBlocker", "ClientEditVehicleBlocker", "Trigger", "PlayerBlocker"}
 DTS_PROFILES = {"source", "unknown", "blocked"}
-# The provenance label per collider kind, "<converter step> · <ledger component ID>". The component
-# is the one that owns the code producing that collision (docs/reference/onverse-unbounded.md): the
-# converters write hull, mesh, blocker and catalog volume geometry; the runtime samples the terrain heightfield
+# The provenance per collider kind: the converter step label and, separately, the ledger component ID
+# that owns the code producing that collision (docs/reference/onverse-unbounded.md): the converters
+# write hull, mesh, blocker and catalog volume geometry; the runtime samples the terrain heightfield
 # and draws the legacy visual box (toolkit.godot.content).
-# runtime/resources/debug/world_collision_index.gd STEPS holds the same strings for the debug panel and
+# runtime/resources/debug/world_collision_index.gd STEPS holds the same pairs for the debug panel and
 # tests/native/test_world_collision_provenance.py fails when the two differ.
 STEPS = {
-    "terrain": "terrain heightfield · toolkit.godot.content",
-    "interior_hull": "dif hull · toolkit.converters",
-    "static_mesh": "dts collision mesh · toolkit.converters",
-    "legacy_box": "legacy visual box · toolkit.godot.content",
-    "volume": "catalog volume · toolkit.converters",
+    "terrain": ("terrain heightfield", "toolkit.godot.content"),
+    "interior_hull": ("dif hull", "toolkit.converters"),
+    "static_mesh": ("dts collision mesh", "toolkit.converters"),
+    "legacy_box": ("legacy visual box", "toolkit.godot.content"),
+    "volume": ("catalog volume", "toolkit.converters"),
 }
-FIELDS = ["kind", "object_id", "class", "asset", "source_sha256", "step", "collision_profile", "collision_status",
+FIELDS = ["kind", "object_id", "class", "asset", "source_sha256", "step", "component", "collision_profile", "collision_status",
           "loaded_before", "loaded_after", "no_visible_mesh", "no_original_source", "legacy_box", "unclear_source",
           "godot_x", "godot_y", "godot_z", "torque_x", "torque_y", "torque_z", "aabb_min", "aabb_max",
           "shape_resource", "shape_sha256", "triangles", "hulls", "skipped_empty_details", "source_file", "source_lines", "source_span_sha256"]
@@ -107,7 +107,7 @@ def _base_row(kind: str, obj: dict[str, Any], asset: dict[str, Any]) -> dict[str
     source = (obj.get("source_transform") or {}).get("position") or [None] * 3
     span = obj.get("source_span") or {}
     return {"kind": kind, "object_id": obj.get("object_id", ""), "class": obj.get("class", ""), "asset": obj.get("asset_id") or "",
-            "source_sha256": asset.get("source_sha256", ""), "step": STEPS[kind], "collision_profile": obj.get("collision_profile", ""),
+            "source_sha256": asset.get("source_sha256", ""), "step": STEPS[kind][0], "component": STEPS[kind][1], "collision_profile": obj.get("collision_profile", ""),
             "collision_status": "", "loaded_before": True, "loaded_after": True, "no_visible_mesh": False,
             "no_original_source": False, "legacy_box": False, "unclear_source": False,
             "godot_x": position[0], "godot_y": position[1], "godot_z": position[2],

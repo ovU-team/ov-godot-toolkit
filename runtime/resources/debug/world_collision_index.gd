@@ -26,20 +26,19 @@ const KIND_BOX: String = "legacy_box"
 const KIND_VOLUME: String = "volume"
 const KIND_BLOCKER: String = "source_blocker"
 const KINDS: Array[String] = [KIND_TERRAIN, KIND_HULL, KIND_MESH, KIND_BLOCKER, KIND_BOX, KIND_VOLUME]
-## The label each collider kind shows as its provenance, "<converter step> · <component ID>".
-## The component ID is the ledger component that owns the code producing that collision
-## (docs/reference/onverse-unbounded.md): the converters write the hull, mesh and blocker
-## geometry and the catalog volumes, and the runtime samples the terrain heightfield and
-## draws the legacy visual box (toolkit.godot.content). This is the one table for the
-## labels; tools/native/world_collision_provenance.py carries the same strings for its
-## CSV and a test compares the two.
+## What each collider kind shows as its provenance: the converter "step" label and the ledger
+## "component" ID that owns the code producing that collision (docs/reference/onverse-unbounded.md).
+## The converters write the hull, mesh and blocker geometry and the catalog volumes; the runtime
+## samples the terrain heightfield and draws the legacy visual box (toolkit.godot.content). This is
+## the one table: tools/native/world_collision_provenance.py carries the same pairs for its CSV
+## and a test compares the two. The panel shows them on separate rows, so each fits its own row.
 const STEPS: Dictionary = {
-	KIND_TERRAIN: "terrain heightfield · toolkit.godot.content",
-	KIND_HULL: "dif hull · toolkit.converters",
-	KIND_MESH: "dts collision mesh · toolkit.converters",
-	KIND_BOX: "legacy visual box · toolkit.godot.content",
-	KIND_VOLUME: "catalog volume · toolkit.converters",
-	KIND_BLOCKER: "source blocker · toolkit.converters",
+	KIND_TERRAIN: {"step": "terrain heightfield", "component": "toolkit.godot.content"},
+	KIND_HULL: {"step": "dif hull", "component": "toolkit.converters"},
+	KIND_MESH: {"step": "dts collision mesh", "component": "toolkit.converters"},
+	KIND_BOX: {"step": "legacy visual box", "component": "toolkit.godot.content"},
+	KIND_VOLUME: {"step": "catalog volume", "component": "toolkit.converters"},
+	KIND_BLOCKER: {"step": "source blocker", "component": "toolkit.converters"},
 }
 const NO_SOURCE: String = "no source"
 const INTERIOR_CLASSES: Array[String] = ["ClientEditInteriorInstance", "InteriorInstance"]
@@ -144,16 +143,17 @@ func snapshot(origin: Vector3, radius: float, budget_usec: int = -1) -> Dictiona
 		"complete": pending == 0, "pending": pending}
 
 ## Catalog provenance of one collider: {object_id, class, asset, source_sha256,
-## collision_profile, step}. Unknown object ids get step NO_SOURCE.
+## collision_profile, step, component}. Unknown object ids get step and component NO_SOURCE.
 func provenance(object_id: String, kind: String) -> Dictionary:
 	var entry: Variant = _objects.get(object_id)
 	if not (entry is Dictionary):
-		return {"object_id": object_id, "class": "", "asset": "", "source_sha256": "", "collision_profile": "", "step": NO_SOURCE}
+		return {"object_id": object_id, "class": "", "asset": "", "source_sha256": "", "collision_profile": "", "step": NO_SOURCE, "component": NO_SOURCE}
 	var asset_id: String = str(entry.get("asset_id", ""))
 	var asset: Dictionary = _assets.get(asset_id, {}) if _assets.get(asset_id) is Dictionary else {}
 	return {"object_id": object_id, "class": str(entry.get("class", "")), "asset": asset_id,
 		"source_sha256": str(asset.get("source_sha256", "")), "collision_profile": str(entry.get("collision_profile", "")),
-		"step": STEPS.get(kind, NO_SOURCE)}
+		"step": str(STEPS[kind]["step"]) if STEPS.has(kind) else NO_SOURCE,
+		"component": str(STEPS[kind]["component"]) if STEPS.has(kind) else NO_SOURCE}
 
 func _is_interior(entry: Dictionary) -> bool:
 	if INTERIOR_CLASSES.has(str(entry.get("class", ""))):

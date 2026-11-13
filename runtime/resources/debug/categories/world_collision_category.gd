@@ -39,12 +39,13 @@ const DETAIL_ROWS: Array[Dictionary] = [
 	{"key": "nearest_asset", "label": "Asset", "color": DETAIL_COLOR},
 	{"key": "nearest_profile", "label": "Profile", "color": DETAIL_COLOR},
 	{"key": "nearest_step", "label": "Converter step", "color": DETAIL_COLOR},
+	{"key": "nearest_component", "label": "Component", "color": DETAIL_COLOR},
 	{"key": "last_blocked", "label": "Last blocked", "color": Color(1.0, 0.55, 0.3)},
 ]
 ## Converter steps as the "Last blocked" row abbreviates them.
-const SHORT_STEPS: Dictionary = {Index.STEPS[Index.KIND_HULL]: "dif hull", Index.STEPS[Index.KIND_MESH]: "dts mesh",
-	Index.STEPS[Index.KIND_BOX]: "legacy box", Index.STEPS[Index.KIND_BLOCKER]: "blocker"}
-## The "Converter step" value carries the component ID too ("dts collision mesh · toolkit.converters", 39 characters).
+const SHORT_STEPS: Dictionary = {"dif hull": "dif hull", "dts collision mesh": "dts mesh", "legacy visual box": "legacy box",
+	"source blocker": "blocker"}
+## The longest "Converter step" label ("terrain heightfield", 19) and "Component" ID ("toolkit.godot.content", 21) fit.
 const STEP_CHARACTERS: int = 40
 ## Value text longer than this is cut with an ellipsis so the column keeps its width.
 const VALUE_CHARACTERS: int = 26
@@ -118,7 +119,7 @@ func refresh() -> void:
 		set_value(row["key"], str(count), "value" if count > 0 else "muted")
 	var colliders: Array = _snapshot["colliders"]
 	if colliders.is_empty():
-		for key: String in ["nearest", "nearest_class", "nearest_asset", "nearest_profile", "nearest_step"]:
+		for key: String in ["nearest", "nearest_class", "nearest_asset", "nearest_profile", "nearest_step", "nearest_component"]:
 			set_value(key, "none in range", "muted")
 	else:
 		var nearest: Dictionary = colliders[0]
@@ -128,6 +129,7 @@ func refresh() -> void:
 		_set_source("nearest_asset", str(source["asset"]).get_file())
 		_set_source("nearest_profile", source["collision_profile"])
 		_set_source("nearest_step", source["step"] if source["step"] != Index.NO_SOURCE else "", STEP_CHARACTERS)
+		_set_source("nearest_component", source["component"] if source["component"] != Index.NO_SOURCE else "", STEP_CHARACTERS)
 	_show_blocked()
 	if shell != null:
 		shell.call("_redraw_world")
