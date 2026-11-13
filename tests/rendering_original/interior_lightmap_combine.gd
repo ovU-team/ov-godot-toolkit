@@ -25,8 +25,7 @@ func quad(material: ShaderMaterial, uv: Vector2, uv2: Vector2, x: float) -> Mesh
 
 func _initialize() -> void:
 	OS.low_processor_usage_mode = false
-	var shader := Shader.new()
-	shader.code = FileAccess.get_file_as_string(OS.get_cmdline_user_args()[0])
+	var shader: Shader = load(OS.get_cmdline_user_args()[0])
 	var lightmap := solid(2, 1, [[64, 64, 64], [200, 100, 60]])
 	var material_texture := solid(2, 1, [[128, 128, 128], [200, 200, 200]])
 	# name, uv (material texture), uv2 (lightmap)

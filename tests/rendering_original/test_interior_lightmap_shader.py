@@ -2,26 +2,20 @@
 from __future__ import annotations
 
 import shutil
-import subprocess
-import tempfile
+import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-SHADER = ROOT / "runtime/resources/shaders/original_interior_lightmap.gdshader"
+sys.path.insert(0, str(Path(__file__).parent))
+from harness import run_script
+
 SCRIPT = Path(__file__).with_name("interior_lightmap_combine.gd")
 
 
-GLOBALS = '[shader_globals]\novu_layer_off_interior_lightmap={\n"type": "bool",\n"value": false\n}\n'
-
-
 def render() -> dict[str, tuple[int, int, int]]:
-    with tempfile.TemporaryDirectory() as project:
-        (Path(project) / "project.godot").write_text('config_version=5\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' + GLOBALS)
-        run = subprocess.run(["godot", "--path", project, "--rendering-method", "gl_compatibility", "--resolution", "800x200",
-                              "--script", str(SCRIPT), "--", str(SHADER)], capture_output=True, text=True, timeout=120)
+    text = run_script(SCRIPT, "original_interior_lightmap.gdshader", ["ovu_layer_off_interior_lightmap"], "800x200")
     out = {}
-    for line in run.stdout.splitlines():
+    for line in text.splitlines():
         if line.startswith(("RESULT ", "OFF ")):
             tag, name, r, g, b = line.split()
             out[name if tag == "RESULT" else "off_" + name] = (int(r), int(g), int(b))

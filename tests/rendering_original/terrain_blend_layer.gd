@@ -15,8 +15,7 @@ func map(r: int, g: int, b: int, a: int) -> ImageTexture:
 
 func _initialize() -> void:
 	OS.low_processor_usage_mode = false
-	var shader := Shader.new()
-	shader.code = FileAccess.get_file_as_string(OS.get_cmdline_user_args()[0])
+	var shader: Shader = load(OS.get_cmdline_user_args()[0])
 	var layers := Texture2DArray.new()
 	layers.create_from_images([flat(200), flat(250)])
 	var material := ShaderMaterial.new()
