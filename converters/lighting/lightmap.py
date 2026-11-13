@@ -153,13 +153,13 @@ def read_png(reader: Reader) -> tuple[dict, bytes, bytes]:
 
 
 def terrain_words(rgb: bytes) -> bytes:
-    """0x65b8b0: byte triples packed without masks into little-endian u16."""
+    """0x65b8b0: byte triples (B, G, R) packed without masks into little-endian u16 B<<11|G<<6|R<<1|1."""
     if len(rgb) % 3:
         raise LightmapError("terrain RGB length is not a multiple of three")
     out = bytearray(len(rgb) // 3 * 2)
     for pixel in range(len(rgb) // 3):
-        r, g, b = rgb[pixel * 3:pixel * 3 + 3]
-        word = (((((r << 5) | g) << 5) | b) << 1 | 1) & 0xffff
+        b, g, r = rgb[pixel * 3:pixel * 3 + 3]
+        word = (((((b << 5) | g) << 5) | r) << 1 | 1) & 0xffff
         struct.pack_into("<H", out, pixel * 2, word)
     return bytes(out)
 

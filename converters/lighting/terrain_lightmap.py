@@ -1,11 +1,13 @@
 """Terrain lightmap page from the original lighting cache, emitted as data (UNB-057).
 
 The cache's terrain chunk holds one 512 x 512 page. Each byte is a 5-bit
-channel value 0..31: 2015 packs three channel values into one 16-bit word
-(0x657a00 scales by 31, adds 0.5, shifts the first channel by 10, the second
-by 5, sets bit 0; the cache reader unpacks the same word, 0x65b8b0) and GL
-expands a 5-bit channel c to c / 31. The page is therefore written as 8-bit
-RGB with byte = round(c * 255 / 31), which is exactly invertible.
+channel value 0..31. Byte 0 is BLUE, byte 1 green, byte 2 red: 2015 packs the
+16-bit word as B << 11 | G << 6 | R << 1 | 1 (0x657a00 scales by 31, adds 0.5,
+shifts by 11, 6 and 1 and sets bit 0; TerrainChunk::write 0x65b9c0, the cache
+reader unpacks the same word, 0x65b8b0) and GL expands a 5-bit channel c to
+c / 31. The page is therefore written as 8-bit RGB (bytes swapped from the
+cache's B, G, R order) with byte = round(c * 255 / 31), which is exactly
+invertible.
 
 The page covers the whole 256 x 256 square terrain block (two texels per
 square). Its source-space corner is -128 * squareSize on both axes, the same
@@ -30,8 +32,15 @@ def expand5(value: int) -> int:
     return (value * 255 + 15) // 31
 
 
-def expand_page(rgb: bytes) -> bytes:
-    return bytes(expand5(b) for b in rgb)
+def expand_page(bgr: bytes) -> bytes:
+    """Cache bytes (B, G, R per texel) to an 8-bit RGB page."""
+    if len(bgr) % 3:
+        raise ValueError("terrain page length is not a multiple of three")
+    out = bytearray(len(bgr))
+    out[0::3] = bytes(expand5(v) for v in bgr[2::3])
+    out[1::3] = bytes(expand5(v) for v in bgr[1::3])
+    out[2::3] = bytes(expand5(v) for v in bgr[0::3])
+    return bytes(out)
 
 
 def grid_corner(square_size: float) -> float:
@@ -73,7 +82,7 @@ def describe(decoded, cache_name: str, cache_sha256: str, square_size: float, te
                     "u": "(source_x - corner) / extent", "v": "(source_y - corner) / extent, v = 0 is the first row",
                     "godot": "godot_x = source_x, godot_z = -source_y",
                     "orientation_status": "empirical: best of 8 axis flips against placed objects; not read from an address"},
-        "packing": {"reference": "0x657a00 pack, 0x65b8b0 unpack", "bits_per_channel": 5, "word": "((c0 << 5 | c1) << 5 | c2) << 1 | 1"},
+        "packing": {"reference": "0x657a00 pack, 0x65b8b0 unpack", "bits_per_channel": 5, "word": "B << 11 | G << 6 | R << 1 | 1; page bytes are B, G, R"},
         "combine": {"status": "not established", "note": "how the renderer applies the page to terrain layers has no cited address yet"},
     }
     return document, png_rgb(PAGE_SIZE, PAGE_SIZE, expand_page(raw))

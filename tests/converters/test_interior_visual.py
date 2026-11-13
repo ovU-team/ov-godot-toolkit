@@ -196,6 +196,16 @@ class TerrainPageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             expand5(32)
 
+    def test_expand_page_swaps_blue_first_bytes_to_rgb(self):
+        """Protects: the emitted page has red and blue the right way round.
+        Truth: HubDay cache texel bytes (B,G,R) = (10,12,14) (flat lit) and (12,16,19) (sun-facing slope) with the
+        word layout B<<11|G<<6|R<<1|1 (0x657a00, TerrainChunk::write 0x65b9c0); red 14 expands to 14*255/31 = 115.2.
+        """
+        from converters.lighting.terrain_lightmap import expand_page
+        self.assertEqual(list(expand_page(bytes([10, 12, 14]))), [115, 99, 82])
+        self.assertEqual(list(expand_page(bytes([12, 16, 19]))), [156, 132, 99])
+        self.assertEqual(list(expand_page(bytes([0, 0, 31]))), [255, 0, 0])
+
     def test_mapping(self):
         from converters.lighting.terrain_lightmap import source_to_page_uv
         self.assertEqual(source_to_page_uv(-1024, -1024, 8), (0.0, 0.0))
