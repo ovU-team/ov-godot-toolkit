@@ -11,7 +11,7 @@ import re
 import unittest
 from pathlib import Path
 
-SHADER = Path(__file__).resolve().parents[2] / "runtime" / "resources" / "shaders" / "source_terrain.gdshader"
+SHADERS = [Path(__file__).resolve().parents[2] / "runtime" / "resources" / "shaders" / name for name in ("source_terrain.gdshader", "source_terrain_lightmap.gdshader")]
 
 
 def samplers(text):
@@ -23,7 +23,11 @@ def samplers(text):
 
 class TerrainShaderSamplingTest(unittest.TestCase):
     def setUp(self):
-        self.samplers = samplers(SHADER.read_text())
+        self.samplers = {}
+        for shader in SHADERS:  # both variants must sample alike
+            for name, hints in samplers(shader.read_text()).items():
+                self.samplers.setdefault(name, hints)
+                self.assertEqual(self.samplers[name], hints, f"{name} differs between the variants")
 
     def test_every_layer_texture_is_trilinear_anisotropic_and_repeating(self):
         layers = {name: hints for name, hints in self.samplers.items() if name.startswith("layer_") or name == "layers"}

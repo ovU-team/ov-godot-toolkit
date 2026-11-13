@@ -62,6 +62,9 @@ func _initialize() -> void:
 			RenderingServer.global_shader_parameter_set("ovu_layer_off_interior_lightmap", true)
 			for i in 60:
 				await process_frame
+			# A global changed at runtime reaches the draw a little later under load: wait real time as well as frames.
+			await create_timer(1.0).timeout
+			await process_frame
 		var image := root.get_texture().get_image()
 		for i in cases.size():
 			var px: Color = image.get_pixel(int((2.0 * i + 0.9) / 8.0 * 800.0), 100)

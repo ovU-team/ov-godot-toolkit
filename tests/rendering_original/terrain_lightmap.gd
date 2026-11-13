@@ -1,7 +1,7 @@
 extends SceneTree
 ## Renders tiny ground quads with the source terrain shader at chosen positions (in squares from the block corner) and prints
 ## "RESULT <name> r g b" for each. Cases differ in the page, in whether the page is attached, and in the debug layer.
-## usage: godot --path <project declaring the globals> --script this.gd -- <res:// shader>
+## usage: godot --path <project declaring the globals> --script this.gd -- <res:// shader> [layer_off]
 
 const BACKGROUND_C := 16
 
@@ -46,6 +46,12 @@ func quad(centre: Vector2) -> ArrayMesh:
 
 func _initialize() -> void:
 	OS.low_processor_usage_mode = false
+	# One state per process: "on" or "layer_off". A global flipped after the first draw was intermittently never seen by the
+	# materials (measured, also with the unmodified shader), so the off state sets the global before anything is drawn.
+	var state := "ON"
+	if OS.get_cmdline_user_args().size() > 1 and OS.get_cmdline_user_args()[1] == "layer_off":
+		state = "LAYER_OFF"
+		RenderingServer.global_shader_parameter_set("ovu_layer_off_terrain_lightmap", true)
 	var shader: Shader = load(OS.get_cmdline_user_args()[0])
 	var layers := Texture2DArray.new()
 	layers.create_from_images([flat(160)])
@@ -92,13 +98,12 @@ func _initialize() -> void:
 		instance.position = Vector3((i - 3) - cases[i][1].x, 0, cases[i][1].y)
 		root.add_child(instance)
 		materials.append(m)
-	for tag in ["ON", "LAYER_OFF"]:
-		if tag == "LAYER_OFF":
-			RenderingServer.global_shader_parameter_set("ovu_layer_off_terrain_lightmap", true)
-		for i in 60:
-			await process_frame
-		var shot := root.get_texture().get_image()
-		for i in cases.size():
-			var px: Color = shot.get_pixel(400 + (i - 3) * 50, 100)
-			print("RESULT %s %s %d %d %d" % [tag, cases[i][0], roundi(px.r * 255.0), roundi(px.g * 255.0), roundi(px.b * 255.0)])
+	for i in 60:
+		await process_frame
+	await create_timer(1.0).timeout
+	await process_frame
+	var shot := root.get_texture().get_image()
+	for i in cases.size():
+		var px: Color = shot.get_pixel(400 + (i - 3) * 50, 100)
+		print("RESULT %s %s %d %d %d" % [state, cases[i][0], roundi(px.r * 255.0), roundi(px.g * 255.0), roundi(px.b * 255.0)])
 	quit()

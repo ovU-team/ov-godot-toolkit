@@ -17,7 +17,9 @@ BLENDED = 148
 
 def render() -> dict[tuple[str, str], tuple[int, int, int]]:
     out = {}
-    for line in run_script(SCRIPT, "source_terrain.gdshader", GLOBALS, "800x200").splitlines():
+    text = run_script(SCRIPT, "source_terrain_lightmap.gdshader", GLOBALS, "800x200") + run_script(
+        SCRIPT, "source_terrain_lightmap.gdshader", GLOBALS, "800x200", ["layer_off"])
+    for line in text.splitlines():
         if line.startswith("RESULT "):
             _, state, name, r, g, b = line.split()
             out[(state, name)] = (int(r), int(g), int(b))

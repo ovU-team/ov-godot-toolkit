@@ -1,6 +1,6 @@
 extends SceneTree
 ## Renders one terrain square with the source terrain shader and prints "<tag> r g b" for the centre pixel, first with
-## the blend on and then after the debug global ovu_layer_off_terrain_blend is set at runtime.
+## the blend on and then with the debug global ovu_layer_off_terrain_blend set (second argument `plain`).
 ## usage: godot --path <project declaring the global> --script this.gd -- <shader file>
 
 func flat(value: int) -> Image:
@@ -15,6 +15,8 @@ func map(r: int, g: int, b: int, a: int) -> ImageTexture:
 
 func _initialize() -> void:
 	OS.low_processor_usage_mode = false
+	if OS.get_cmdline_user_args().size() > 1 and OS.get_cmdline_user_args()[1] == "plain":
+		RenderingServer.global_shader_parameter_set("ovu_layer_off_terrain_blend", true)
 	var shader: Shader = load(OS.get_cmdline_user_args()[0])
 	var layers := Texture2DArray.new()
 	layers.create_from_images([flat(200), flat(250)])
@@ -51,11 +53,14 @@ func _initialize() -> void:
 	root.add_child(camera)
 	root.size = Vector2i(200, 200)
 	camera.transform = Transform3D(Basis.IDENTITY, Vector3(0.9, 0.9, 5))
-	for tag in ["BLEND", "PLAIN"]:
-		if tag == "PLAIN":
-			RenderingServer.global_shader_parameter_set("ovu_layer_off_terrain_blend", true)
-		for i in 60:
-			await process_frame
-		var px: Color = root.get_texture().get_image().get_pixel(100, 100)
-		print("%s %d %d %d" % [tag, roundi(px.r * 255.0), roundi(px.g * 255.0), roundi(px.b * 255.0)])
+	# One state per process (see terrain_lightmap.gd): "BLEND" or "PLAIN" with the global set before the first draw.
+	var tag := "BLEND"
+	if OS.get_cmdline_user_args().size() > 1 and OS.get_cmdline_user_args()[1] == "plain":
+		tag = "PLAIN"
+	for i in 60:
+		await process_frame
+	await create_timer(1.0).timeout
+	await process_frame
+	var px: Color = root.get_texture().get_image().get_pixel(100, 100)
+	print("%s %d %d %d" % [tag, roundi(px.r * 255.0), roundi(px.g * 255.0), roundi(px.b * 255.0)])
 	quit()
