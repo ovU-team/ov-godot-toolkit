@@ -42,8 +42,10 @@ const DETAIL_ROWS: Array[Dictionary] = [
 	{"key": "last_blocked", "label": "Last blocked", "color": Color(1.0, 0.55, 0.3)},
 ]
 ## Converter steps as the "Last blocked" row abbreviates them.
-const SHORT_STEPS: Dictionary = {"dif hull": "dif hull", "dts collision mesh": "dts mesh", "legacy visual box": "legacy box",
-	"source blocker": "blocker"}
+const SHORT_STEPS: Dictionary = {Index.STEPS[Index.KIND_HULL]: "dif hull", Index.STEPS[Index.KIND_MESH]: "dts mesh",
+	Index.STEPS[Index.KIND_BOX]: "legacy box", Index.STEPS[Index.KIND_BLOCKER]: "blocker"}
+## The "Converter step" value carries the component ID too ("dts collision mesh · toolkit.converters", 39 characters).
+const STEP_CHARACTERS: int = 40
 ## Value text longer than this is cut with an ellipsis so the column keeps its width.
 const VALUE_CHARACTERS: int = 26
 ## Nearest colliders that get a world label.
@@ -125,16 +127,16 @@ func refresh() -> void:
 		_set_source("nearest_class", source["class"])
 		_set_source("nearest_asset", str(source["asset"]).get_file())
 		_set_source("nearest_profile", source["collision_profile"])
-		_set_source("nearest_step", source["step"] if source["step"] != Index.NO_SOURCE else "")
+		_set_source("nearest_step", source["step"] if source["step"] != Index.NO_SOURCE else "", STEP_CHARACTERS)
 	_show_blocked()
 	if shell != null:
 		shell.call("_redraw_world")
 
-func _set_source(key: String, text: String) -> void:
+func _set_source(key: String, text: String, limit: int = VALUE_CHARACTERS) -> void:
 	if text.is_empty():
 		set_value(key, Index.NO_SOURCE, "absent")
 	else:
-		set_value(key, _cut(text))
+		set_value(key, _cut(text, limit))
 
 func _show_blocked() -> void:
 	var object_id: String = str(_last_blocked.get("object_id", ""))

@@ -59,10 +59,26 @@ class TestWorldCollisionProvenance(unittest.TestCase):
         rows = self.rows()
         self.assertEqual(sorted(rows), [("interior_hull", "hall"), ("legacy_box", "rock"), ("legacy_box", "sign"),
                                         ("static_mesh", "rock"), ("terrain", "t1"), ("volume", "gate")])
-        self.assertEqual(rows[("static_mesh", "rock")]["step"], "dts collision mesh")
+        self.assertEqual(rows[("static_mesh", "rock")]["step"], "dts collision mesh · toolkit.converters")
         self.assertEqual(rows[("interior_hull", "hall")]["hulls"], 7)
         self.assertEqual(rows[("static_mesh", "rock")]["shape_resource"], "collisions/aa/collision.tres")
         self.assertEqual(rows[("static_mesh", "rock")]["source_sha256"], "a" * 64)
+
+    def test_step_labels_name_the_owning_component_and_match_the_debug_panel(self):
+        """Protects: every provenance label names the ledger component that produces the collision,
+        and the CSV export and the in-game debug panel show the same four strings.
+        Truth: the component IDs in docs/reference/onverse-unbounded.md (toolkit.converters writes
+        hull, mesh and blocker geometry; toolkit.godot.content samples the terrain heightfield),
+        spelled out here by hand, and the real debug panel source for the parity check."""
+        expected = {"terrain": "terrain heightfield · toolkit.godot.content",
+                    "interior_hull": "dif hull · toolkit.converters",
+                    "static_mesh": "dts collision mesh · toolkit.converters"}
+        for kind, label in expected.items():
+            self.assertEqual(provenance.STEPS[kind], label)
+        self.assertEqual(self.rows()[("terrain", "t1")]["step"], expected["terrain"])
+        panel = (ROOT / "runtime/resources/debug/world_collision_index.gd").read_text(encoding="utf-8")
+        for label in (*expected.values(), "source blocker · toolkit.converters"):
+            self.assertIn('"%s"' % label, panel)
 
     def test_flags_and_loaded_state(self):
         rows = self.rows()

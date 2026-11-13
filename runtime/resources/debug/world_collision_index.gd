@@ -26,13 +26,20 @@ const KIND_BOX: String = "legacy_box"
 const KIND_VOLUME: String = "volume"
 const KIND_BLOCKER: String = "source_blocker"
 const KINDS: Array[String] = [KIND_TERRAIN, KIND_HULL, KIND_MESH, KIND_BLOCKER, KIND_BOX, KIND_VOLUME]
+## The label each collider kind shows as its provenance, "<converter step> · <component ID>".
+## The component ID is the ledger component that owns the code producing that collision
+## (docs/reference/onverse-unbounded.md): the converters write the hull, mesh and blocker
+## geometry, and the runtime samples the terrain heightfield. This is the one table for
+## the labels; tools/native/world_collision_provenance.py carries the same four strings
+## for its CSV and a test compares the two. The legacy box and the catalog volume keep
+## their step name alone until the maintainer assigns them a component.
 const STEPS: Dictionary = {
-	KIND_TERRAIN: "terrain heightfield",
-	KIND_HULL: "dif hull",
-	KIND_MESH: "dts collision mesh",
+	KIND_TERRAIN: "terrain heightfield · toolkit.godot.content",
+	KIND_HULL: "dif hull · toolkit.converters",
+	KIND_MESH: "dts collision mesh · toolkit.converters",
 	KIND_BOX: "legacy visual box",
 	KIND_VOLUME: "catalog volume",
-	KIND_BLOCKER: "source blocker",
+	KIND_BLOCKER: "source blocker · toolkit.converters",
 }
 const NO_SOURCE: String = "no source"
 const INTERIOR_CLASSES: Array[String] = ["ClientEditInteriorInstance", "InteriorInstance"]

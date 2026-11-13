@@ -39,10 +39,16 @@ from typing import Any
 INTERIOR_CLASSES = {"ClientEditInteriorInstance", "InteriorInstance"}
 VOLUME_CLASSES = {"ClientEditTrigger", "ClientEditPlayerBlocker", "ClientEditVehicleBlocker", "Trigger", "PlayerBlocker"}
 DTS_PROFILES = {"source", "unknown", "blocked"}
+# The provenance label per collider kind, "<converter step> · <ledger component ID>". The component
+# is the one that owns the code producing that collision (docs/reference/onverse-unbounded.md): the
+# converters write hull, mesh and blocker geometry; the runtime samples the terrain heightfield.
+# runtime/resources/debug/world_collision_index.gd STEPS holds the same strings for the debug panel and
+# tests/native/test_world_collision_provenance.py fails when the two differ. legacy_box and volume
+# have no component assigned yet and keep their step name alone.
 STEPS = {
-    "terrain": "terrain heightfield",
-    "interior_hull": "dif hull",
-    "static_mesh": "dts collision mesh",
+    "terrain": "terrain heightfield · toolkit.godot.content",
+    "interior_hull": "dif hull · toolkit.converters",
+    "static_mesh": "dts collision mesh · toolkit.converters",
     "legacy_box": "legacy visual box",
     "volume": "catalog volume",
 }
