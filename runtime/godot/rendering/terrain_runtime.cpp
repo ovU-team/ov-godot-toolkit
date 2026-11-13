@@ -120,7 +120,7 @@ Ref<ShaderMaterial> OVTerrainRuntime::build_source_material(const Dictionary &me
     material->set_shader_parameter("grid_spacing",double(adapt.get("source_square_size",8.0)));
     const Dictionary alpha = as_dict(metadata.get("alpha_planes",Dictionary()));
     const PackedByteArray bytes = read_bytes(world_root_path.path_join(get_string(alpha,"path")));
-    if (bytes.size()!=source_width*source_depth*textures.size()) { UtilityFunctions::push_warning("SLI-007 layer maps unavailable; source surface uses layer 0 only"); status="missing"; return material; }
+    if (bytes.size()!=source_width*source_depth*textures.size()) { UtilityFunctions::push_warning("terrain layer maps unavailable; source surface uses layer 0 only"); status="missing"; return material; }
     // Blender::blend_c parity: per-square layer ids (at most four) and corner weights; the shader interpolates and combines them.
     const TypedArray<ImageTexture> packed = OVTerrainMesh::blend_textures(bytes,source_width,source_depth);
     if (packed.size()!=5) { status="missing"; return material; }
@@ -153,20 +153,20 @@ bool OVTerrainRuntime::load_terrain3d(const Dictionary &metadata,const Ref<Image
 }
 void OVTerrainRuntime::load_terrain() {
     if (!Thread::is_main_thread()) { error("terrain_resource_thread_invalid"); return; }
-    if(terrain_resource_path.is_empty()||world_root_path.is_empty()){error("SLI-007 terrain scene is missing resource paths");return;}
-    Ref<FileAccess> file=FileAccess::open(terrain_resource_path,FileAccess::READ); if(file.is_null()){error("Cannot open SLI-007 terrain resource: "+terrain_resource_path);return;}
-    Dictionary metadata=as_dict(JSON::parse_string(file->get_as_text())); if(metadata.is_empty()){error("SLI-007 terrain metadata is malformed");return;}
+    if(terrain_resource_path.is_empty()||world_root_path.is_empty()){error("terrain scene is missing resource paths");return;}
+    Ref<FileAccess> file=FileAccess::open(terrain_resource_path,FileAccess::READ); if(file.is_null()){error("Cannot open terrain resource: "+terrain_resource_path);return;}
+    Dictionary metadata=as_dict(JSON::parse_string(file->get_as_text())); if(metadata.is_empty()){error("terrain metadata is malformed");return;}
     Dictionary height_meta=as_dict(metadata.get("height",Dictionary())),control_meta=as_dict(metadata.get("control_map",Dictionary())),adapt=as_dict(metadata.get("origin_adaptation",Dictionary()));
-    int64_t w=control_meta.get("width",0),h=control_meta.get("height",0),region=adapt.get("region_size",0); if(w!=512||h!=512||region!=256){error("SLI-007 runtime requires 512x512 source-adapted import data");return;}
-    PackedByteArray hb=read_bytes(world_root_path.path_join(get_string(height_meta,"path"))),cb=read_bytes(world_root_path.path_join(get_string(control_meta,"path"))); if(hb.size()!=w*h*4||cb.size()!=w*h*4){error("SLI-007 RF maps have unexpected byte lengths");return;}
+    int64_t w=control_meta.get("width",0),h=control_meta.get("height",0),region=adapt.get("region_size",0); if(w!=512||h!=512||region!=256){error("terrain runtime requires 512x512 source-adapted import data");return;}
+    PackedByteArray hb=read_bytes(world_root_path.path_join(get_string(height_meta,"path"))),cb=read_bytes(world_root_path.path_join(get_string(control_meta,"path"))); if(hb.size()!=w*h*4||cb.size()!=w*h*4){error("terrain RF maps have unexpected byte lengths");return;}
     Ref<Image> hi=Image::create_from_data(w,h,false,Image::FORMAT_RF,hb),ci=Image::create_from_data(w,h,false,Image::FORMAT_RF,cb);
-    Array rows=as_array(metadata.get("materials",Array())); if(rows.size()<1||rows.size()>13){error("SLI-007 expects 1 to 13 recovered material assets");return;}
+    Array rows=as_array(metadata.get("materials",Array())); if(rows.size()<1||rows.size()>13){error("terrain expects 1 to 13 recovered material assets");return;}
     double uv=as_dict(metadata.get("source_material_settings",Dictionary())).get("terrain_layer_uv_scale",0.03125); TypedArray<Texture2D> textures;
     for(int64_t i=0;i<rows.size();++i){Dictionary row=as_dict(rows[i]),tm=as_dict(row.get("texture",Dictionary())); String path=terrain_resource_path.get_base_dir().path_join(get_string(tm,"resource_path")); Ref<Resource> res=ResourceLoader::get_singleton()->load(path); Ref<Texture2D> tex=res; if(tex.is_null()){error("Cannot load recovered terrain Texture2D resource: "+path);return;} textures.push_back(tex);}
     bool has=terrain3d_available(); String surface=render_surface; Array diagnostics;
     if(!has){diagnostics.append(make_dict({{"level","warning"},{"code","terrain3d_unavailable"},{"message","Terrain3D GDExtension did not register ("+terrain3d_class_name+"); source mesh and Torque-split collider are active without native data queries."}})); if(render_surface=="terrain3d"){surface="source_mesh";diagnostics.append(make_dict({{"level","warning"},{"code","terrain3d_render_fallback"},{"message","render_surface terrain3d requested but Terrain3D is unavailable; showing the source mesh."}}));}}
     int64_t start=Time::get_singleton()->get_ticks_usec(); Array dims=as_array(metadata.get("source_dimensions",Array::make(256,256))); source_width=dims[0];source_depth=dims[1];source_spacing=adapt.get("source_square_size",8.0);Array go=as_array(adapt.get("source_grid_origin",Array::make(-1024.0,-1024.0)));Vector2 origin(go[0],go[1]);
-    PackedFloat32Array source=OVTerrainMesh::source_heights(hi,source_width,source_depth); if(source.size()!=source_width*source_depth){error("SLI-007 source height image does not cover converted terrain footprint");return;}
+    PackedFloat32Array source=OVTerrainMesh::source_heights(hi,source_width,source_depth); if(source.size()!=source_width*source_depth){error("terrain source height image does not cover converted terrain footprint");return;}
     // The original joins square 255 to sample 0 (index & 0xff): carry one wrapped edge row and column so all 256x256 squares exist.
     const int64_t grid_w=source_width+1,grid_d=source_depth+1; PackedFloat32Array heights; heights.resize(grid_w*grid_d);
     for(int64_t y=0;y<grid_d;++y)for(int64_t x=0;x<grid_w;++x)heights.set(y*grid_w+x,source[(y%source_depth)*source_width+(x%source_width)]);
@@ -176,8 +176,8 @@ void OVTerrainRuntime::load_terrain() {
     int64_t empty_count=0; Array runs=as_array(as_dict(metadata.get("source_empty_squares",Dictionary())).get("decoded_runs",Array()));
     for(int64_t r=0;r<runs.size();++r){Dictionary run=as_dict(runs[r]);int64_t run_start=run.get("start_offset",0),count=run.get("count",0);for(int64_t k=0;k<count;++k){int64_t walk=(run_start+k)&0xFFFF,sx=walk&0xFF,sy=walk>>8;if(sx>=source_width||sy>=source_depth)continue;int64_t at=sy*source_width+sx;if(!(square_flags[at]&OVSourceTerrainSamples::EMPTY))++empty_count;square_flags.set(at,uint8_t(square_flags[at]|OVSourceTerrainSamples::EMPTY));}}
     const bool tiled=int64_t(as_dict(as_dict(metadata.get("source_material_settings",Dictionary())).get("source_values",Dictionary())).get("tile",0))!=0;
-    source_samples.instantiate(); if(!source_samples->bind(heights,Vector2i(grid_w,grid_d),origin,source_spacing,square_flags,tiled)){error("SLI-007 source terrain sampler frame is invalid");return;}
-    Dictionary built=OVTerrainMesh::build(heights,grid_w,grid_d,origin,source_spacing,square_flags,Vector2i(source_width,source_depth)); if(!built.has("mesh")||!built.has("faces")){error("SLI-007 source terrain mesh preparation failed");return;} double build_msec=double(Time::get_singleton()->get_ticks_usec()-start)/1000.0;
+    source_samples.instantiate(); if(!source_samples->bind(heights,Vector2i(grid_w,grid_d),origin,source_spacing,square_flags,tiled)){error("terrain source sampler frame is invalid");return;}
+    Dictionary built=OVTerrainMesh::build(heights,grid_w,grid_d,origin,source_spacing,square_flags,Vector2i(source_width,source_depth)); if(!built.has("mesh")||!built.has("faces")){error("terrain source mesh preparation failed");return;} double build_msec=double(Time::get_singleton()->get_ticks_usec()-start)/1000.0;
     Ref<ConcavePolygonShape3D> generic; generic.instantiate(); generic->set_backface_collision_enabled(false); generic->set_faces(built["faces"]);
     collision_adapter=memnew(StaticBody3D);collision_adapter->set_name("SourceTerrainCollisionAdapter");collision_adapter->set_meta("source_collision",true);collision_adapter->set_meta("triangulation",TRIANGULATION);CollisionShape3D *cs=memnew(CollisionShape3D);cs->set_name("SourceTorqueSplitShape");cs->set_shape(generic);collision_adapter->add_child(cs);
     if(tiled){const double period=double(source_width)*source_spacing;for(int dx=-1;dx<=1;++dx)for(int dy=-1;dy<=1;++dy){if(dx==0&&dy==0)continue;CollisionShape3D *copy=memnew(CollisionShape3D);copy->set_name("SourceTorqueSplitShapeTile_"+String::num_int64(dx)+"_"+String::num_int64(dy));copy->set_shape(generic);copy->set_position(Vector3(dx*period,0.0,-dy*period));collision_adapter->add_child(copy);}}

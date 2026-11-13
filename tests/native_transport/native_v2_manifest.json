@@ -13,7 +13,7 @@
     "tests/native_transport/native_v2_peer_state.gd",
     "tests/native_transport/native_v2_codec_admission.gd",
     "tests/native_transport/reference/native_peer_state.gd",
-    "tests/native_transport/reference/sli010_protocol.gd",
+    "tests/native_transport/reference/protocol_reference.gd",
     "tests/native_transport/reference/native_codec.gd",
     "tests/native_transport/native_v2_manifest.json"
   ],

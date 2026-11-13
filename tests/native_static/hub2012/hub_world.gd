@@ -4,7 +4,7 @@ extends RefCounted
 ## the authority form (one OVInteriorPhysicsWorld with the parsed DIF hulls and
 ## the collected static meshes), each with the world's player blockers attached
 ## by OVSourceBlockers. Needs a project whose res://generated holds the
-## converted Hub2012 world (sli007 terrain, sli008 scene and blockers, sli010
+## converted Hub2012 world (terrain scene, world asset scene and blockers, world catalog
 ## catalog). HUB_BLOCKERS=0 leaves the blockers out, to compare costs.
 const MASK: int = 1 << 19
 

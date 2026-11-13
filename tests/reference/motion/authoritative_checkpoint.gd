@@ -2,7 +2,7 @@ extends RefCounted
 ## Parse a wire player record into native checkpoint values before any restore.
 ## Live input levels/configuration/effect flags remain from the local template;
 ## only authoritative physical state is replaced.
-const Protocol = preload("sli010_protocol.gd")
+const Protocol = preload("protocol_reference.gd")
 static func parse(snapshot: Dictionary, player: Dictionary, template: Dictionary) -> Dictionary:
 	var identity_error: String = snapshot_identity_error(snapshot)
 	if not identity_error.is_empty():

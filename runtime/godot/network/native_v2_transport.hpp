@@ -10,7 +10,7 @@
 
 namespace godot {
 
-/** Native-v2 ENet adapter. Its packet format and admission state are separate from SLI-010 JSON. */
+/** Native-v2 ENet adapter. Its packet format and admission state are separate from world catalog JSON. */
 class OVNativeV2Transport : public OVClientTransport {
     GDCLASS(OVNativeV2Transport, OVClientTransport)
 

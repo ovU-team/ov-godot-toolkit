@@ -2,7 +2,7 @@ extends RefCounted
 ## Connection-local world state. Only complete, matching roster/motion sets leave
 ## this boundary. Losing a disposable chunk never changes the visible actor set.
 
-const Protocol = preload("res://tests/native_transport/reference/sli010_protocol.gd")
+const Protocol = preload("res://tests/native_transport/reference/protocol_reference.gd")
 const SET_LIFETIME_US: int = 153847
 var generation: int = 0
 var world: Dictionary = {}

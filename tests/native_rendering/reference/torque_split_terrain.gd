@@ -1,5 +1,5 @@
 extends RefCounted
-## Torque TerrainBlock level-0 triangulation for the SLI-007 source footprint.
+## Torque TerrainBlock level-0 triangulation for the terrain source footprint.
 ##
 ## Binary evidence (onverse.bin sha1 47e2e1f5..., stripped i386 ELF):
 ## - Grid build at 0x0836d8d0 walks levels 8..0. For level 0 (0x0836e02f..0x0836e062)

@@ -17,7 +17,7 @@
 namespace godot {
 
 /**
- * Client-side SLI-010 protocol adapter over pinned ENet/DTLS.
+ * Client-side world catalog protocol adapter over pinned ENet/DTLS.
  *
  * The adapter owns its ENet host, peer, and loaded certificate references.
  * Call close() before discarding an active instance. Authentication policy is
@@ -91,7 +91,7 @@ public:
     String get_transport_error() const;
 };
 
-/** Browser/platform-TLS WebSocket transport with the SLI-010 client API. */
+/** Browser/platform-TLS WebSocket transport with the world catalog client API. */
 class OVWebSocketTransport : public OVClientTransport {
     GDCLASS(OVWebSocketTransport, OVClientTransport)
 

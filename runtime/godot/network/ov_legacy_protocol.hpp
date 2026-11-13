@@ -8,7 +8,7 @@
 
 namespace godot {
 
-/** Bounded SLI-010 JSON envelopes and session/world motion identity checks. */
+/** Bounded world catalog JSON envelopes and session/world motion identity checks. */
 class OVLegacyProtocol : public RefCounted {
     GDCLASS(OVLegacyProtocol, RefCounted)
 protected:

@@ -10,7 +10,7 @@ class OVSourceTerrainSamples;
 class Image;
 class Texture2D;
 class ShaderMaterial;
-/** Native SLI-007 scene adapter. It reads only the caller-selected manifest and
+/** Native terrain scene adapter. It reads only the caller-selected manifest and
  * files, builds source mesh/collision resources on the main thread, and owns a
  * terrain sampler for runtime height queries. */
 class OVTerrainRuntime : public Node3D {

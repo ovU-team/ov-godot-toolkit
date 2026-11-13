@@ -35,7 +35,7 @@ func _fixture_path(label: String) -> String:
 func _run() -> void:
     var reference_lifecycle = load("res://tests/native_content/reference_loading_lifecycle.gd")
     var reference_terrain = load("res://tests/native_static/reference/source_terrain_samples.gd")
-    var reference_stream = load("res://tests/native_content/reference_sli009_stream_runtime.gd")
+    var reference_stream = load("res://tests/native_content/reference_stream_runtime.gd")
     if reference_lifecycle == null or reference_terrain == null or reference_stream == null:
         push_error("native content differential references failed to load")
         quit(1)

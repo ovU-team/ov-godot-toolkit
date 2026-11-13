@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Export every collider a world loads, with converter provenance and flags.
 
-Reads the SLI-010 world catalog and the SLI-008 world directory the client and
+Reads the world catalog and the world asset directory the client and
 the authority load, and writes <world>_collision_provenance.json and .csv. One
 row per collider:
 
-  terrain        the SLI-007 terrain heightfield
+  terrain        the terrain heightfield
   interior_hull  a placed DIF interior (its InteriorConvex hulls)
   static_mesh    a placed DTS shape with converter Collision-* geometry
   legacy_box     the oriented visual-bounds box OVStaticObjectBoxes built for a
@@ -40,9 +40,9 @@ INTERIOR_CLASSES = {"ClientEditInteriorInstance", "InteriorInstance"}
 VOLUME_CLASSES = {"ClientEditTrigger", "ClientEditPlayerBlocker", "ClientEditVehicleBlocker", "Trigger", "PlayerBlocker"}
 DTS_PROFILES = {"source", "unknown", "blocked"}
 STEPS = {
-    "terrain": "sli007 terrain heightfield",
-    "interior_hull": "sli008 dif hull",
-    "static_mesh": "sli008 dts collision mesh",
+    "terrain": "terrain heightfield",
+    "interior_hull": "dif hull",
+    "static_mesh": "dts collision mesh",
     "legacy_box": "legacy visual box",
     "volume": "catalog volume",
 }
@@ -179,7 +179,7 @@ def export(catalog: dict[str, Any], world_root: Path) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--catalog", required=True, type=Path, help="SLI-010 world catalog JSON")
+    parser.add_argument("--catalog", required=True, type=Path, help="world catalog JSON")
     parser.add_argument("--world-root", required=True, type=Path, help="generated sli008/<World> directory")
     parser.add_argument("--out", required=True, type=Path, help="output directory")
     args = parser.parse_args()

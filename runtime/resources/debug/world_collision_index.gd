@@ -27,12 +27,12 @@ const KIND_VOLUME: String = "volume"
 const KIND_BLOCKER: String = "source_blocker"
 const KINDS: Array[String] = [KIND_TERRAIN, KIND_HULL, KIND_MESH, KIND_BLOCKER, KIND_BOX, KIND_VOLUME]
 const STEPS: Dictionary = {
-	KIND_TERRAIN: "sli007 terrain heightfield",
-	KIND_HULL: "sli008 dif hull",
-	KIND_MESH: "sli008 dts collision mesh",
+	KIND_TERRAIN: "terrain heightfield",
+	KIND_HULL: "dif hull",
+	KIND_MESH: "dts collision mesh",
 	KIND_BOX: "legacy visual box",
 	KIND_VOLUME: "catalog volume",
-	KIND_BLOCKER: "sli008 source blocker",
+	KIND_BLOCKER: "source blocker",
 }
 const NO_SOURCE: String = "no source"
 const INTERIOR_CLASSES: Array[String] = ["ClientEditInteriorInstance", "InteriorInstance"]

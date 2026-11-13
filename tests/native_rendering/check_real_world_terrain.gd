@@ -6,7 +6,7 @@ extends SceneTree
 ## Truth: mission data (Volcano_Island ClientEditInteriorInstance cave_geyser at -148.14343 228.00281 and its emptySquares entry
 ## 105581; 24 and 22 emptySquares entries expanding to 26 and 28 squares), the Win 2015 TER reader (12 and 11 layers), and
 ## Mac 0.7.3 unpackEmptySquares 0x2274e0 / getHeight 0x227edb (no height in an empty square) / renderBlock 0x233210 (tile).
-## Setup: `convert_world` each world into <project>/gen/sli007 (see converters/terrain/sli007_terrain_materials.py), then
+## Setup: `convert_world` each world into <project>/gen/sli007 (see converters/terrain/terrain_materials.py), then
 ##   godot --headless --path <project with the addon> --script res://tests/native_rendering/check_real_world_terrain.gd
 ## Layer textures are re-saved as ImageTexture .tres here so no editor import is needed. Prints REAL_WORLD_TERRAIN_OK.
 

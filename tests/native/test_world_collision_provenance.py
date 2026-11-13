@@ -59,7 +59,7 @@ class TestWorldCollisionProvenance(unittest.TestCase):
         rows = self.rows()
         self.assertEqual(sorted(rows), [("interior_hull", "hall"), ("legacy_box", "rock"), ("legacy_box", "sign"),
                                         ("static_mesh", "rock"), ("terrain", "t1"), ("volume", "gate")])
-        self.assertEqual(rows[("static_mesh", "rock")]["step"], "sli008 dts collision mesh")
+        self.assertEqual(rows[("static_mesh", "rock")]["step"], "dts collision mesh")
         self.assertEqual(rows[("interior_hull", "hall")]["hulls"], 7)
         self.assertEqual(rows[("static_mesh", "rock")]["shape_resource"], "collisions/aa/collision.tres")
         self.assertEqual(rows[("static_mesh", "rock")]["source_sha256"], "a" * 64)

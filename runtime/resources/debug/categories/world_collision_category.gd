@@ -42,8 +42,8 @@ const DETAIL_ROWS: Array[Dictionary] = [
 	{"key": "last_blocked", "label": "Last blocked", "color": Color(1.0, 0.55, 0.3)},
 ]
 ## Converter steps as the "Last blocked" row abbreviates them.
-const SHORT_STEPS: Dictionary = {"sli008 dif hull": "dif hull", "sli008 dts collision mesh": "dts mesh", "legacy visual box": "legacy box",
-	"sli008 source blocker": "blocker"}
+const SHORT_STEPS: Dictionary = {"dif hull": "dif hull", "dts collision mesh": "dts mesh", "legacy visual box": "legacy box",
+	"source blocker": "blocker"}
 ## Value text longer than this is cut with an ellipsis so the column keeps its width.
 const VALUE_CHARACTERS: int = 26
 ## Nearest colliders that get a world label.

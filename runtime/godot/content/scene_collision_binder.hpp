@@ -46,7 +46,7 @@ public:
      * the same space and mask as interior hulls.
      *
      * A static collision body is a StaticBody3D in static_group, or a direct
-     * child of world named "Collision_<object_id>" (the sli008 scene form).
+     * child of world named "Collision_<object_id>" (the world asset scene form).
      * Its identity is its object_id metadata, else the name suffix. Every
      * non-interior catalog object whose collision_profile is "source" must
      * have exactly one body, and every body must be such an object; otherwise

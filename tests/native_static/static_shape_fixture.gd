@@ -3,7 +3,7 @@ extends RefCounted
 ## pillar) far smaller than its 6 x 3 x 6 m visual bounds, placed twice
 ## ("source_rotated" turned 30 degrees and scaled 2 x 1.5 x 0.5, "source_plain"
 ## unrotated), plus an "unknown" and a "blocked" object with the same visual
-## bounds and no collision mesh. Files follow the sli008 layout
+## bounds and no collision mesh. Files follow the world asset layout
 ## (assets/<sha>.json, collisions/<sha>/collision.tres) under world_root.
 
 const PILLAR_ASSET: String = "~/data/live_assets/shapes/static/fixture/pillar.dts"
@@ -77,7 +77,7 @@ static func pillar_faces() -> PackedVector3Array:
 		faces.append_array([c[quad[0]], c[quad[1]], c[quad[2]], c[quad[0]], c[quad[2]], c[quad[3]]])
 	return faces
 
-## The sli008 scene form a client loads: Collision_<id> StaticBody3D nodes with
+## The world asset scene form a client loads: Collision_<id> StaticBody3D nodes with
 ## the shape resource, placed by position, quaternion and scale.
 func build_scene() -> Node3D:
 	var world: Node3D = Node3D.new()

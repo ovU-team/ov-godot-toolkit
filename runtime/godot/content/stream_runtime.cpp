@@ -552,7 +552,7 @@ bool OVStreamRuntime::within_permission_area(const Dictionary &mutation) const {
     const Dictionary bounds = asset.get("bounds", Dictionary());
 
     // Legacy callers provide degree-based oriented boxes. The producer schema
-    // is selected only as a complete area+asset pair; SLI-007 source transforms
+    // is selected only as a complete area+asset pair; terrain source transforms
     // use radians and its catalog preserves the exact HomeArea oriented box.
     const bool producer_area = area.get("coordinate_space", Variant()) == "godot_world" &&
                                area.get("status", Variant()) == "verified_source_transform";
