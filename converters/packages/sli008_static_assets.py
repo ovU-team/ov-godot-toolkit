@@ -1206,13 +1206,23 @@ def _discover_lightmap_cache(source: Path, archive: Path|None) -> tuple[Path,str
     The mission names `..._ter_<id>.ter`; the cache is the sibling
     `..._ter_<id>.lm` in the same terrain folder (ovNow: tempBuilder_ter_<id>.lm,
     never the `-raw` dumps). Its SHA-256 is recorded; binding still checks the
-    interior count and every resource CRC.
+    interior count and every resource CRC. Chunk 0 must also equal
+    `~crc32(mission bytes) ^ 19` (the cache version): missions that share a
+    terrain id (HubDay, HubNight, Hub2012 all use 10017) must not bind another
+    mission's cache.
     """
     if archive is None: return None
-    match=re.search(r'terrainFile\s*=\s*"[^"]*_ter_(\d+)\.ter"',source.read_text(encoding="utf-8",errors="replace"))
+    mission_bytes=source.read_bytes()
+    match=re.search(r'terrainFile\s*=\s*"[^"]*_ter_(\d+)\.ter"',mission_bytes.decode("utf-8",errors="replace"))
     if not match: return None
     folder=archive/"data/live_assets/engine/terrain"
-    candidates=sorted(p for p in folder.glob(f"*_ter_{match.group(1)}.lm") if not p.name.endswith("-raw.lm"))
+    expected=((zlib.crc32(mission_bytes)^0xffffffff)^19)&0xffffffff
+    def chunk0_matches(path: Path) -> bool:
+        with path.open("rb") as handle: head=handle.read(16)
+        if len(head)<16: return False
+        version,_count,kind,identity=struct.unpack("<4I",head)
+        return version==19 and kind==0 and identity==expected
+    candidates=sorted(p for p in folder.glob(f"*_ter_{match.group(1)}.lm") if not p.name.endswith("-raw.lm") and chunk0_matches(p))
     return (candidates[0],sha(candidates[0])) if len(candidates)==1 else None
 
 

@@ -122,20 +122,30 @@ class MaterialTextTests(unittest.TestCase):
 
 
 class DiscoveryTests(unittest.TestCase):
-    """Protects: the world pipeline finds the lighting cache named by the mission's terrain id, never a `-raw` dump.
+    """Protects: the world pipeline finds the lighting cache named by the mission's terrain id and made for that
+    mission, never a `-raw` dump and never another mission's cache that shares the terrain id.
     Truth: the recovered ovNow layout (tempBuilder_ter_10017.lm beside tempBuilder_ter_10017-raw.lm; the mission's
-    terrainFile is tempNewBuilder_ter_10017.ter), hand-built here.
+    terrainFile is tempNewBuilder_ter_10017.ter) and the cache bytes: chunk 0 of the HubDay cache holds 0x99954cc2
+    = ~crc32(HubDay.builder.mis) ^ 19, while HubNight.builder.mis would need 0x4ab9f7e9 and Hub2012 0x1d90e254
+    (computed from the ovNow files; the same rule the original uses to decide a cache is stale).
     """
-    def make(self, names, terrain="tempNewBuilder_ter_10017.ter"):
+    @staticmethod
+    def cache_for(mission_bytes, version=19):
+        import struct, zlib
+        return struct.pack("<4I", version, 1, 0, ((zlib.crc32(mission_bytes) ^ 0xffffffff) ^ 19) & 0xffffffff)
+
+    def make(self, names, terrain="tempNewBuilder_ter_10017.ter", stale=()):
         import tempfile
         from converters.packages.sli008_static_assets import _discover_lightmap_cache
         root = Path(tempfile.mkdtemp())
         folder = root / "data/live_assets/engine/terrain"
         folder.mkdir(parents=True)
-        for name in names:
-            (folder / name).write_bytes(b"x")
         mission = root / "m.mis"
-        mission.write_text(f'terrainFile = "~/data/live_assets/engine/terrain/{terrain}";')
+        text = f'terrainFile = "~/data/live_assets/engine/terrain/{terrain}";'
+        mission.write_text(text)
+        for name in names:
+            body = self.cache_for(b"another mission") if name in stale else self.cache_for(text.encode())
+            (folder / name).write_bytes(body)
         return _discover_lightmap_cache(mission, root), folder
 
     def test_picks_matching_id_and_skips_raw(self):
@@ -145,6 +155,33 @@ class DiscoveryTests(unittest.TestCase):
     def test_missing_or_ambiguous_finds_nothing(self):
         self.assertIsNone(self.make(["tempBuilder_ter_10020.lm"])[0])
         self.assertIsNone(self.make(["a_ter_10017.lm", "b_ter_10017.lm"])[0])
+
+    def test_cache_made_for_another_mission_is_not_bound(self):
+        self.assertIsNone(self.make(["tempBuilder_ter_10017.lm"], stale=("tempBuilder_ter_10017.lm",))[0])
+        found, folder = self.make(["a_ter_10017.lm", "b_ter_10017.lm"], stale=("b_ter_10017.lm",))
+        self.assertEqual(found[0], folder / "a_ter_10017.lm")
+
+    def test_wrong_cache_version_is_not_bound(self):
+        import tempfile
+        from converters.packages.sli008_static_assets import _discover_lightmap_cache
+        root = Path(tempfile.mkdtemp())
+        folder = root / "data/live_assets/engine/terrain"
+        folder.mkdir(parents=True)
+        text = 'terrainFile = "~/x/tempNewBuilder_ter_10017.ter";'
+        (root / "m.mis").write_text(text)
+        (folder / "t_ter_10017.lm").write_bytes(self.cache_for(text.encode(), version=18))
+        self.assertIsNone(_discover_lightmap_cache(root / "m.mis", root))
+
+    def test_original_hubday_binds_and_hubnight_does_not(self):
+        root = os.environ.get("OV_UNB057_ROOT")
+        if not root:
+            self.skipTest("OV_UNB057_ROOT (the recovered ovNow `onverse` folder) is not set")
+        from converters.packages.sli008_static_assets import _discover_lightmap_cache
+        base = Path(root)
+        hit = _discover_lightmap_cache(base / "server/data/HubDay.builder.mis", base)
+        self.assertEqual(hit[0].name, "tempBuilder_ter_10017.lm")
+        for other in ("HubNight", "Hub2012"):
+            self.assertIsNone(_discover_lightmap_cache(base / f"server/data/{other}.builder.mis", base), other)
 
 
 class TerrainPageTests(unittest.TestCase):
