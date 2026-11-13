@@ -24,6 +24,7 @@ func quad(material: ShaderMaterial, uv: Vector2, uv2: Vector2, x: float) -> Mesh
 	return instance
 
 func _initialize() -> void:
+	OS.low_processor_usage_mode = false
 	var shader := Shader.new()
 	shader.code = FileAccess.get_file_as_string(OS.get_cmdline_user_args()[0])
 	var lightmap := solid(2, 1, [[64, 64, 64], [200, 100, 60]])
@@ -56,8 +57,14 @@ func _initialize() -> void:
 	camera.transform = Transform3D(Basis.IDENTITY, Vector3(3.9, 0.9, 5))
 	for i in 40:
 		await process_frame
-	var image := root.get_texture().get_image()
-	for i in cases.size():
-		var px: Color = image.get_pixel(int((2.0 * i + 0.9) / 8.0 * 800.0), 100)
-		print("RESULT %s %d %d %d" % [cases[i][0], roundi(px.r * 255.0), roundi(px.g * 255.0), roundi(px.b * 255.0)])
+	for pass_name in ["RESULT", "OFF"]:
+		if pass_name == "OFF":
+			# UNB-025: the debug layer flips the host project's global bool at runtime, no reload.
+			RenderingServer.global_shader_parameter_set("ovu_layer_off_interior_lightmap", true)
+			for i in 60:
+				await process_frame
+		var image := root.get_texture().get_image()
+		for i in cases.size():
+			var px: Color = image.get_pixel(int((2.0 * i + 0.9) / 8.0 * 800.0), 100)
+			print("%s %s %d %d %d" % [pass_name, cases[i][0], roundi(px.r * 255.0), roundi(px.g * 255.0), roundi(px.b * 255.0)])
 	quit()

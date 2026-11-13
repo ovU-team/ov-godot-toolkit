@@ -12,16 +12,19 @@ SHADER = ROOT / "runtime/resources/shaders/original_interior_lightmap.gdshader"
 SCRIPT = Path(__file__).with_name("interior_lightmap_combine.gd")
 
 
+GLOBALS = '[shader_globals]\novu_layer_off_interior_lightmap={\n"type": "bool",\n"value": false\n}\n'
+
+
 def render() -> dict[str, tuple[int, int, int]]:
     with tempfile.TemporaryDirectory() as project:
-        (Path(project) / "project.godot").write_text('config_version=5\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
+        (Path(project) / "project.godot").write_text('config_version=5\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' + GLOBALS)
         run = subprocess.run(["godot", "--path", project, "--rendering-method", "gl_compatibility", "--resolution", "800x200",
                               "--script", str(SCRIPT), "--", str(SHADER)], capture_output=True, text=True, timeout=120)
     out = {}
     for line in run.stdout.splitlines():
-        if line.startswith("RESULT "):
-            name, r, g, b = line.split()[1:]
-            out[name] = (int(r), int(g), int(b))
+        if line.startswith(("RESULT ", "OFF ")):
+            tag, name, r, g, b = line.split()
+            out[name if tag == "RESULT" else "off_" + name] = (int(r), int(g), int(b))
     return out
 
 
@@ -55,6 +58,17 @@ class CombineTests(unittest.TestCase):
 
     def test_material_comes_from_uv(self):
         self.close("uv_selects_texture_not_uv2", (100, 100, 100))
+
+
+    def test_layer_off_shows_plain_material_texture_unlit(self):
+        """Protects: UNB-025 the interior lightmap debug layer; the global bool off swaps the lightmap for the plain
+        material texture, with no reload and no change while it is false.
+        Truth: hand-derived: material texels 128 and 200 shown as they are (UV picks the texel), whatever the
+        lightmap texel (64 or 200,100,60) is. Tolerance 2 covers 8-bit rounding."""
+        self.close("off_half_light_mid_texture", (128, 128, 128))
+        self.close("off_clamped_high", (200, 200, 200))
+        self.close("off_uv2_selects_lightmap_not_uv", (128, 128, 128))
+        self.close("off_uv_selects_texture_not_uv2", (200, 200, 200))
 
 
 if __name__ == "__main__":
