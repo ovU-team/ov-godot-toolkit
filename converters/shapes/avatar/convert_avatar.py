@@ -572,7 +572,6 @@ func mesh_instance_skin(skin: Skin) -> void:
 func _material(record: Dictionary) -> StandardMaterial3D:
     var material := StandardMaterial3D.new()
     material.resource_name = str(record["source_name"])
-    material.albedo_color = Color.WHITE if str(record.get("source_name", "")) == "hair.base" else Color(0.78, 0.58, 0.43, 1.0)
     if skin_texture != null and str(record.get("source_name", "")) == "skin.base.m":
         material.albedo_texture = skin_texture
     else:
@@ -585,6 +584,9 @@ func _material(record: Dictionary) -> StandardMaterial3D:
                 var image := Image.load_from_file(ProjectSettings.globalize_path(tex_res_path))
                 if image != null and not image.is_empty():
                     material.albedo_texture = ImageTexture.create_from_image(image)
+    # The texture carries the colour (the original swaps whole skin textures per tone);
+    # a tint on top would multiply it. The tint is only the fallback when no texture loaded.
+    material.albedo_color = Color.WHITE if material.albedo_texture != null or str(record.get("source_name", "")) == "hair.base" else Color(0.78, 0.58, 0.43, 1.0)
     return material
 
 func _build_animations(package: Dictionary) -> void:

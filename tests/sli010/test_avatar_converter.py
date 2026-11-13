@@ -4,6 +4,8 @@ import hashlib
 import json
 import math
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -21,6 +23,10 @@ SOURCE_ROOT = Path(os.environ["ONVERSE_SOURCE_ROOT"]) if os.environ.get("ONVERSE
 MALE = SOURCE_ROOT / "onverse/data/live_assets/shapes/avatar/body/male/male.dts"
 SKIP_REASON = DTSLIB_ERROR or "set ONVERSE_SOURCE_ROOT to the read-only source corpus"
 ACTIONS = ["back", "fall", "idle", "jump", "land", "root", "run", "standjump", "strafeleft", "straferight", "walk", "walkback", "walkleft", "walkright"]
+
+
+def Color_html(r: float, g: float, b: float) -> str:
+    return "%02x%02x%02x%02x" % (round(r * 255), round(g * 255), round(b * 255), 255)
 
 
 @unittest.skipUnless(convert_avatar is not None and MALE.is_file(), SKIP_REASON)
@@ -147,6 +153,39 @@ class AvatarConverterTests(unittest.TestCase):
             self.assertNotIn('PackedVector2Array(item["uvs"])', runtime)
             self.assertNotIn("Animation.TYPE_METHOD", runtime)
             self.assertNotIn("set_bone_pose_rotation", runtime)
+
+    @unittest.skipUnless(shutil.which("godot"), "godot is not on PATH; the generated material builder cannot be run")
+    def test_skin_material_is_white_when_textured_and_tinted_only_without_texture(self) -> None:
+        """Protects: the default avatar keeps the skin texture's own colours; a tint multiplied
+        onto skin.base.m.jpg darkened it to orange-brown in game.
+        Truth: the original swaps whole skin textures per tone (skin.<tone>.<m|f>.jpg beside
+        skin.base.m.jpg; Player::updatePlayerSkins, win-2015 0x489a20, builds only texture-name
+        globals and has no colour constant), so the texture's colour is the final colour; the
+        no-texture fallback stays the recovered tint (0.78, 0.58, 0.43)."""
+        probe = (
+            "extends SceneTree\n"
+            "func _initialize() -> void:\n"
+            "\tvar script: GDScript = load('res://avatar/avatar_runtime.gd')\n"
+            "\tvar node = script.new()\n"
+            "\tvar skin = node._material({'source_name': 'skin.base.m', 'godot_texture': 'skin.base.m.jpg'})\n"
+            "\tvar bare = node._material({'source_name': 'skin.base.m', 'godot_texture': 'missing.jpg'})\n"
+            "\tvar hair = node._material({'source_name': 'hair.base', 'godot_texture': 'missing.jpg'})\n"
+            "\tprint('PROBE skin_tex=%s skin=%s bare_tex=%s bare=%s hair=%s' % [skin.albedo_texture != null, skin.albedo_color.to_html(true), bare.albedo_texture != null, bare.albedo_color.to_html(true), hair.albedo_color.to_html(true)])\n"
+            "\tquit(0)\n"
+        )
+        with tempfile.TemporaryDirectory() as project:
+            convert_avatar(MALE, str(Path(project) / "avatar"), SOURCE_ROOT)
+            (Path(project) / "project.godot").write_text("config_version=5\n")
+            (Path(project) / "probe.gd").write_text(probe)
+            done = subprocess.run(["godot", "--headless", "--path", project, "--script", "res://probe.gd"], capture_output=True, text=True, timeout=120)
+            line = next((l for l in done.stdout.splitlines() if l.startswith("PROBE ")), "")
+            self.assertTrue(line, done.stdout + done.stderr)
+            fields = dict(item.split("=") for item in line.split()[1:])
+            self.assertEqual(fields["skin_tex"], "true")
+            self.assertEqual(fields["skin"], "ffffffff")
+            self.assertEqual(fields["bare_tex"], "false")
+            self.assertEqual(fields["bare"], Color_html(0.78, 0.58, 0.43))
+            self.assertEqual(fields["hair"], "ffffffff")
 
     def test_malformed_dts_is_rejected_without_partial_artifact(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
