@@ -32,6 +32,8 @@ def Color_html(r: float, g: float, b: float) -> str:
 @unittest.skipUnless(convert_avatar is not None and MALE.is_file(), SKIP_REASON)
 class AvatarConverterTests(unittest.TestCase):
     def test_deterministic_provenance_and_sequences(self) -> None:
+        """Protects: the avatar package carries the current format ID ovu.avatar.v2, and two conversions of one DTS give byte-identical packages.
+        Truth: the approved UNB-209 map entry for the retired sli010.avatar.v1; the byte equality of two runs over the recovered AvatarMale DTS in the read-only source archive."""
         with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
             a = convert_avatar(MALE, first, SOURCE_ROOT)
             b = convert_avatar(MALE, second, SOURCE_ROOT)

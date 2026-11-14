@@ -15,6 +15,8 @@ else:
 @unittest.skipIf(_scene_for is None, MISSING)
 class AnimationBindingTests(unittest.TestCase):
     def test_regenerated_animated_nodes_match_native_and_legacy_consumers(self):
+        """Protects: the UV-animated node the converter writes for a world scene under the current world folder (generated/world/<World>) is bound by the native class and the legacy script alike.
+        Truth: the real consumers named in the test (OVUVAnimation and scripts/source_liquids/dts_uv_animation.gd) read the generated scene; the folder name is the approved UNB-209 map entry for the retired generated/sli008."""
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             binding = root / "scripts/source_liquids/dts_uv_animation.gd"

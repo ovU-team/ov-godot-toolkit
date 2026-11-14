@@ -35,6 +35,8 @@ from converters.images.webp_packing import inspect_pck_webp_payloads
 
 class TestStreaming(unittest.TestCase):
     def test_uid_registry_receipt_proves_distinct_final_pck_closure(self):
+        """Protects: a receipt in the current layout and with the current UID_REGISTRY_RECEIPT text is accepted, and malformed or inconsistent receipts are rejected.
+        Truth: the entry digest is computed by hand in the test from the two entries (path, NUL, sha256, newline), not by the parser; the receipt text is the approved UNB-209 rename of the retired SLI009_UID_REGISTRY_RECEIPT."""
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "scene.tscn"
@@ -97,6 +99,8 @@ class TestStreaming(unittest.TestCase):
                 compile_world("Hub2012", Path(temporary) / "out")
 
     def test_package_sources_include_pilot_terrain_entry_for_both_worlds(self):
+        """Protects: the package source closure of a prepared consumer includes the terrain scene and manifests from the current terrain and world folders.
+        Truth: the consumer's own converted files on disk (real converter output selected with OVU_CONSUMER_PROJECT_ROOT) and the approved folder names; skipped without that consumer."""
         if not (PROJECT_ROOT / "project.godot").is_file():
             self.skipTest("set OVU_CONSUMER_PROJECT_ROOT to the prepared Godot consumer")
         for world in ("Hub2012", "Volcano_Island"):
@@ -243,7 +247,9 @@ func _textured_count(node):
                     self.assertEqual([r["object_id"] for r in records], sorted(r["object_id"] for r in records))
 
     def test_package_ignores_host_import_sidecar_rewrites_and_detects_param_changes(self):
-        """Touching or uid/format-rewriting a .import sidecar cannot change the
+        """Protects: a uid or format rewrite of a .import sidecar does not change the package plan, while changed import parameters do, with the project in the current layout (generated/world, generated/terrain).
+        Truth: the hand-written sidecars, products and md5 files the test builds in a temporary project, following the Godot import cache layout it names; the paths use the approved folder names.
+        Touching or uid/format-rewriting a .import sidecar cannot change the
         package; changed import parameters must come with a real reimport."""
         import hashlib as _h
         import os
@@ -367,6 +373,8 @@ func _textured_count(node):
                 plan("source")
 
     def test_world_bounds_use_canonical_radians_and_all_eight_corners(self):
+        """Protects: world bounds of a rotated, scaled box are the extremes of its eight transformed corners, with rotations read as radians.
+        Truth: the hand-computed corners below: Basis(Y, +90 deg) maps local +X to -Z and local +Z to +X, and the box and scale are literals in the test."""
         asset = {"asset-box": {"space": "asset_local", "godot_min": [-1.0, 0.0, -3.0], "godot_max": [1.0, 2.0, 3.0]}}
         # Canonical rotations are radians in the right-handed Godot sense:
         # Basis(Y, +90 deg) maps local +X to -Z and local +Z to +X.

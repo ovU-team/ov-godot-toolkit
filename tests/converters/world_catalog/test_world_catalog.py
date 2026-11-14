@@ -42,6 +42,8 @@ class TestWorldCatalog(unittest.TestCase):
                 assert all(lo[i] < hi[i] for i in range(3))
 
     def test_interior_objects_have_source_bounds_and_count_for_collision(self):
+        """Protects: the catalog built from converted output in either layer-folder spelling gives every placed interior its source bounds and counts it for collision.
+        Truth: the recovered archive's converted output selected with OV_GENERATED_ROOT; the bounds in the interior metadata are compared with the catalog's, both read from disk; skipped without the corpus."""
         for world in WORLD_NAMES:
             c = build_catalog(world, GENERATED, SOURCE)
             interiors = [o for o in c["objects"].values() if o["class"] in ("InteriorInstance", "ClientEditInteriorInstance") and o["disposition"] not in ("blocked", "unsupported")]

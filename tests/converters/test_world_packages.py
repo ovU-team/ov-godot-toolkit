@@ -24,6 +24,8 @@ FIXTURES = Path(env_value("OVU_WORLD_PACKAGE_FIXTURES")) if env_value("OVU_WORLD
 class TestWorldPackages(unittest.TestCase):
     @unittest.skipUnless(FIXTURES.is_dir(), "set OVU_WORLD_PACKAGE_FIXTURES to select source MIS files")
     def test_both_worlds_parse_with_source_trace_and_explicit_unsupported(self):
+        """Protects: the world IR of both recovered missions carries the current format ID ovu.world-ir.v2 with a source trace on every record.
+        Truth: the recovered Hub2012 and Volcano_Island missions in the read-only archive and the approved UNB-209 map entry for the retired sli005.world-ir.v1."""
         for filename in ("Hub2012.builder.mis", "Volcano_Island.builder.mis"):
             ir = parse_builder_mis(FIXTURES / filename)
             self.assertEqual(ir["schema"], "ovu.world-ir.v2")
@@ -104,6 +106,8 @@ class TestWorldPackages(unittest.TestCase):
         self.assertEqual(island["opaque_suffix_bytes"], 0)
 
     def test_transport_round_trip(self):
+        """Protects: a package chunk is written with the current magic OVUPKZST and its NUL byte, and unpacks to the bytes that were packed.
+        Truth: the approved UNB-209 package magic (OVUPKZST) and the literal payload in the test."""
         payload = b"world package deterministic transport payload\x00" * 20
         encoded = encode_zstd(payload)
         self.assertTrue(encoded.startswith(b"OVUPKZST\0"))

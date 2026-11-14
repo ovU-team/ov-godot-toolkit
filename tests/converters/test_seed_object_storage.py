@@ -47,6 +47,8 @@ class SeedObjectStorageTest(unittest.TestCase):
         self.out = make_output(self.root)
 
     def test_layout(self):
+        """Protects: a world descriptor built from a package that records no registry path names its entry scene and UID registry under the current world folder.
+        Truth: the hand-written package fixture of make_output (PCK-fixture-bytes and its manifest) and the literal paths asserted below, which use the approved folder name `world`."""
         self.assertEqual(run(self.storage, self.out), 0)
         digest = hashlib.sha256(b"PCK-fixture-bytes").hexdigest()
         self.assertEqual((self.storage / "packages/hub2012-base.pck.sha256").read_text(), digest + "\n")

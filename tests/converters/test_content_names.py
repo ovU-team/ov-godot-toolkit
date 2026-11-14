@@ -89,8 +89,9 @@ class TableAgreementTests(unittest.TestCase):
     def test_no_retired_name_is_spelled_outside_the_tables(self):
         """Protects: writers and readers go through the tables, so a retired name typed into converter, tool or
         runtime code fails here.
-        Truth: UNB-209 contract v2 ("old names appear nowhere else in code except the tables and tests of the old
-        layout"); the only exception is the avatar folder the map does not name (names.AVATAR_FOLDER)."""
+        Truth: the literal requirement of UNB-209 contract v2 ("old names appear nowhere else in code except the tables and
+        tests of the old layout"), a reference outside the code under test; the only exception is the avatar folder the
+        map does not name (names.AVATAR_FOLDER)."""
         pattern = re.compile(r"sli0\d\d|SLI005ZSTD", re.I)
         tables = {ROOT / "converters/content_names.py", HPP, GD}
         offenders = []
@@ -134,8 +135,8 @@ class ReaderTests(unittest.TestCase):
 
     def test_interior_metadata_with_the_retired_format_id_is_still_an_interior(self):
         """Protects: the catalog builder treats interior metadata written before the rename as an interior.
-        Truth: the converter wrote `sli008.interior-renderable.v1` for interiors (fb6a3ae static_assets.py line 1069);
-        the catalog then marks the asset kind "interior"."""
+        Truth: the real pre-rename writer (fb6a3ae static_assets.py line 1069) wrote the literal `sli008.interior-renderable.v1`
+        for interiors, and the known consumer behaviour is that the catalog marks such an asset kind "interior"."""
         for schema in ("sli008.interior-renderable.v1", "ovu.interior-renderable.v2"):
             with self.subTest(schema=schema):
                 record = asset_record("a.dif", {"schema": schema, "source": {"sha256": "a" * 64}}, Path("."))
@@ -152,7 +153,8 @@ class ReaderTests(unittest.TestCase):
     def test_catalog_reads_an_old_layout_and_a_new_layout_alike(self):
         """Protects: build_catalog over a consumer with the retired layer folders gives the same catalog as over one
         with the current folders, apart from the catalog's own format ID.
-        Truth: the same three documents are written under each layout by hand; no converter output is involved."""
+        Truth: the same three hand-written documents are written under each layout, a literal fixture; no converter
+        output is involved."""
         world = "Hub2012"
         documents = {
             "world": {f"{world}/world_object_records.json": {"records": [], "diagnostics": []}},

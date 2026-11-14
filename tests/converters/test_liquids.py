@@ -89,6 +89,8 @@ class TestLiquids(unittest.TestCase):
 
     @unittest.skipUnless(SOURCE_TEST_READY, "set OVU_ASSET_FIXTURES and OVU_CONSUMER_PROJECT_ROOT")
     def test_source_volcano_world_emits_planes_and_waterfall_uv_animation(self):
+        """Protects: the Volcano_Island scene puts its 12 liquid planes in the node group placed_liquid (the current name of the retired sli008_placed_liquid) and animates the waterfall.
+        Truth: the recovered Volcano_Island mission in the read-only archive (twelve water blocks counted in the test) and the approved UNB-209 group name."""
         source=ARCHIVE/"server/data/Volcano_Island.builder.mis"
         with tempfile.TemporaryDirectory() as temporary:
             project=Path(temporary)/"project"

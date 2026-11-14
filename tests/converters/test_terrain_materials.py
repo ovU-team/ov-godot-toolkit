@@ -35,6 +35,8 @@ class TestTerrainMaterials(unittest.TestCase):
         cls.terrain = cls.fixture / "data/live_assets/engine/terrain"
 
     def test_fingerprints_and_frozen_records(self):
+        """Protects: terrain records carry the current format ID ovu.world-records.v2 and the recovered missions keep their source hashes.
+        Truth: the SHA-256 of each recovered mission file is a literal in the test, and the format ID is the approved UNB-209 map entry for the retired sli007.world-records.v1; needs the terrain fixtures."""
         expected = {
             "Hub2012.builder.mis": "494d5733ee023a9e5b6e12dbd4323c68b1bd2f2a4cc38e289527d40644dd8fec",
             "Volcano_Island.builder.mis": "cf50d3eee5411c8cca00f49f0616d46808ef173d3c3f60f213f909aeed0674d4",
