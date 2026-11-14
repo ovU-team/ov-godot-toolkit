@@ -1,8 +1,8 @@
 extends RefCounted
 """Versioned, bounded JSON envelope shared by the world catalog server and client.
 
-server/protocol.gd (dedicated-server project) and net/sli010_protocol.gd
-(exported client project) must stay byte-identical; tests enforce this because
+authority/protocol.gd (ovU-backend) and session/instance_protocol.gd
+(ovU-client) must stay byte-identical; tests enforce this because
 Godot exports skip the nested res://server project.
 """
 

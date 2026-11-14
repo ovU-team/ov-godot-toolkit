@@ -1,5 +1,5 @@
 extends RefCounted
-## Test-only reference copied from sli011_touch_input.gd (SHA-256 0f67363de934975d733a240929c23d713d0a72511428cc4d57982a40d581c49e). Only the clock injection in handle_event_at is added; event semantics remain the extracted source.
+## Test-only reference copied from the client's avatar/controls/touch_input.gd (SHA-256 0f67363de934975d733a240929c23d713d0a72511428cc4d57982a40d581c49e). Only the clock injection in handle_event_at is added; event semantics remain the extracted source.
 
 
 ## TODO: Touch and gesture input adapter with phone pinch zoom, dynamic movement handoff, velocity estimation, and sudden tap debounce.

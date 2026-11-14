@@ -1,5 +1,5 @@
 extends RefCounted
-## Test reference extracted from sli011_console_commands.gd
+## Test reference extracted from the client's ui/debug/console_commands.gd
 
 static func find_poi(pois: Dictionary, poi_query: String) -> Dictionary:
 	var q := poi_query.strip_edges().to_lower()

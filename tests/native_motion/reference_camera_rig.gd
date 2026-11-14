@@ -1,5 +1,5 @@
 extends Node3D
-## Test-only reference copied from sli011_camera_rig.gd (SHA-256 b2ec3946a740f95ea2304876d81ab285e60bea7e2b01ee07b4910d6230392ffa).
+## Test-only reference copied from the client's avatar/controls/camera_rig.gd (SHA-256 b2ec3946a740f95ea2304876d81ab285e60bea7e2b01ee07b4910d6230392ffa).
 
 ## Torque-style camera following avatar yaw, plus discrete zoom.
 ## Provenance: AvatarMale PlayerData sets cameraMaxDist=15, cameraMinDist=0,
