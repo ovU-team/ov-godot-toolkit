@@ -2847,7 +2847,7 @@ def run_directory_bundle(source_dir, output_dir=None, base_project_dir=None, *, 
             normalize_shell_span(declaration)
 
     manifest = {
-        "schema": "sli-004-area-directory-v1",
+        "schema": "ovu.area-directory.v2",
         "source": {"directory": _source_relative(source_root, source_tree), "directoryGUI": _source_relative(cs_path, source_tree), "source_sha256": _sha256_file(cs_path), "exec_graph": registrations, "directory_gui": directory_gui_ir},
         "accounting": {"regions": len(regions), "locations": len(locations), "areas": len(areas), "area_gui_files": len(area_gui_sources), "assets": len(assets), "gui_files": len(gui_sources), "source_assignments": sum(item["source_assignments"] for item in gui_sources)},
         "gui_sources": gui_sources, "area_gui_sources": area_gui_sources, "source_controls": source_controls, "regions": regions, "locations": locations, "areas": areas, "assets": assets, "diagnostics": diagnostics,

@@ -450,7 +450,7 @@ def build_catalog(world: str, generated_root: str | Path, source_root: str | Pat
     for rec in records_doc.get("records", []):
         aid=rec.get("asset_id")
         if aid and aid not in assets:
-            assets[aid]={"asset_id":aid,"source_path":aid,"source_sha256":None,"resource":None,"bounds":None,"diagnostics":[{"level":"warning","code":"asset_unconverted","message":"Referenced asset has no verified SLI-008 renderable metadata; retained for referential integrity and denied placement"}]}
+            assets[aid]={"asset_id":aid,"source_path":aid,"source_sha256":None,"resource":None,"bounds":None,"diagnostics":[{"level":"warning","code":"asset_unconverted","message":"Referenced asset has no verified renderable metadata; retained for referential integrity and denied placement"}]}
     # Include terrain as a real, source-hashed catalog asset for every world.
     for t in terrain.get("terrain_assets", []):
         src=t.get("source",{}); aid=f"terrain:{t.get('terrain_object_id')}"
@@ -479,13 +479,13 @@ def build_catalog(world: str, generated_root: str | Path, source_root: str | Pat
     dependency_hash=source_root_hash(source_rows)
     source_hash=source_tree_hash(source_root_path) if source_root_path and source_root_path.is_dir() else dependency_hash
     base_hash=str(manifest.get("base_hash", ""));
-    if not SHA_RE.fullmatch(base_hash): diagnostics.append({"level":"error","code":"invalid_base_hash","message":"SLI-009 base hash is missing or malformed"})
+    if not SHA_RE.fullmatch(base_hash): diagnostics.append({"level":"error","code":"invalid_base_hash","message":"Streaming base hash is missing or malformed"})
     chunks=chunk_entries(manifest,world)
     for key,chunk in chunks.items():
         chunk["resolved_resource_hashes"]={dep:assets[dep]["source_sha256"] for dep in chunk["dependencies"] if dep in assets and SHA_RE.fullmatch(str(assets[dep].get("source_sha256", "")))}
         chunk["dependency_status"]={dep:("verified" if dep in chunk["resolved_resource_hashes"] else "unresolved") for dep in chunk["dependencies"]}
     unresolved=sum(1 for chunk in chunks.values() for status in chunk["dependency_status"].values() if status == "unresolved")
-    if unresolved: diagnostics.append({"level":"warning","code":"package_dependency_closure_unresolved","count":unresolved,"message":"Upstream chunk payloads are retained; unresolved source dependencies remain explicit until SLI-009 regeneration"})
+    if unresolved: diagnostics.append({"level":"warning","code":"package_dependency_closure_unresolved","count":unresolved,"message":"Upstream chunk payloads are retained; unresolved source dependencies remain explicit until streaming regeneration"})
     catalog={"schema":"ovu.world-catalog.v2","world_id":world,"base_hash":base_hash,"source_root_hash":source_hash,"source_dependency_hash":dependency_hash,"terrain":terrain_record(terrain,g7),"assets":dict(sorted(assets.items())),"objects":dict(sorted(objects.items())),"chunks":chunks,"permission_areas":dict(sorted(permission.items())),"diagnostics":diagnostics}
     blockers=blocker_record(gw,objects)
     if blockers is not None: catalog["blockers"]=blockers

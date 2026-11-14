@@ -21,13 +21,10 @@ LAYER_FOLDERS: tuple[tuple[str, str], ...] = (
     ("sli008", "world"),
     ("sli009", "streaming"),
     ("sli010/world_catalog", "catalog"),
+    ("sli010/avatar", "avatar"),
 )
 
-PACKAGES, TERRAIN, WORLD, STREAMING, CATALOG = (new for _, new in LAYER_FOLDERS)
-
-# The avatar conversion folder under generated/. The approved map names no current folder for it, so it keeps its
-# retired name here until the maintainer decides one (reported under DECISIONS of UNB-209 step 4a).
-AVATAR_FOLDER = "sli010/avatar"
+PACKAGES, TERRAIN, WORLD, STREAMING, CATALOG, AVATAR = (new for _, new in LAYER_FOLDERS)
 
 # Format IDs: the slice number is dropped and the version goes up by one. The three world indexes keep their
 # component names (maintainer answer, 2026-11-14) because dropping the slice number alone would collide.
@@ -59,6 +56,7 @@ FORMAT_IDS: tuple[tuple[str, str], ...] = (
     ("sli010.world-catalog-index.v1", "ovu.world-catalog-index.v2"),
     ("sli010.world-catalog.v1", "ovu.world-catalog.v2"),
     ("sli011.torque_action_animation.v1", "ovu.torque_action_animation.v2"),
+    ("sli-004-area-directory-v1", "ovu.area-directory.v2"),  # hyphen form, no version rule applies
 )
 
 # Scene node groups written into world and terrain scenes.

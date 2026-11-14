@@ -14,6 +14,7 @@ const LAYER_FOLDERS: Array = [
 	["sli008", "world"],
 	["sli009", "streaming"],
 	["sli010/world_catalog", "catalog"],
+	["sli010/avatar", "avatar"],
 ]
 
 ## Format IDs: the slice number is dropped and the version goes up by one; the three world indexes keep their
@@ -46,6 +47,7 @@ const FORMAT_IDS: Array = [
 	["sli010.world-catalog-index.v1", "ovu.world-catalog-index.v2"],
 	["sli010.world-catalog.v1", "ovu.world-catalog.v2"],
 	["sli011.torque_action_animation.v1", "ovu.torque_action_animation.v2"],
+	["sli-004-area-directory-v1", "ovu.area-directory.v2"],
 ]
 
 ## Scene node groups written into world and terrain scenes.

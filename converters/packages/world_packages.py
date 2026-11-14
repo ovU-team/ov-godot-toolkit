@@ -304,7 +304,7 @@ def _flatten(objects: Iterable[dict[str, Any]], text: str, source_name: str, raw
         if cls == "ClientEditHomeArea":
             record["area_bounds"] = {"center": props.get("position"), "rotation": props.get("rotation"), "size": props.get("scale"), "permission_policy": "manual_local_grant_default_deny"}
         if disposition == "unsupported":
-            diagnostics.append({"level": "warning", "code": "unsupported_object", "class": cls, "path": obj["path"], "source_span": span, "message": f"No SLI-005 converter for {cls}; full source properties retained"})
+            diagnostics.append({"level": "warning", "code": "unsupported_object", "class": cls, "path": obj["path"], "source_span": span, "message": f"No converter for {cls}; full source properties retained"})
         records.append(record)
         for child in obj.get("children", []):
             walk(child, obj)

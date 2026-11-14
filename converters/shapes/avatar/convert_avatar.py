@@ -465,7 +465,7 @@ def _animation_behavior(animations: dict[str, Any], source_root: Path, player_bi
 
 def _runtime_script() -> str:
     return '''extends Node3D
-## Runtime materializer for the deterministic SLI-010 avatar package.
+## Runtime materializer for the deterministic avatar package.
 ## It creates the Skeleton3D, skinned ArrayMesh, recovered material, and tracks.
 @export_file("*.json") var package_path: String = "avatar.json"
 ## Torque Player action-animation rules recovered by the converter.
@@ -734,7 +734,7 @@ def convert_avatar(source: str | Path, output_dir: str | Path, source_root: str 
     script_resource_path = _godot_resource_path(output / "avatar_runtime.gd", client_root)
     texture_resource_path = _godot_resource_path(output / "skin.base.m.jpg", client_root)
     if client_root == output_resolved:
-        (output / "project.godot").write_text('''config_version=5\n\n[application]\nconfig/name="SLI-010 Avatar Conversion"\nrun/main_scene="res://avatar.tscn"\n\n[rendering]\nrenderer/rendering_method="gl_compatibility"\nrenderer/rendering_method.mobile="gl_compatibility"\n''', encoding="utf-8")
+        (output / "project.godot").write_text('''config_version=5\n\n[application]\nconfig/name="Avatar Conversion"\nrun/main_scene="res://avatar.tscn"\n\n[rendering]\nrenderer/rendering_method="gl_compatibility"\nrenderer/rendering_method.mobile="gl_compatibility"\n''', encoding="utf-8")
         (output / "avatar.tscn").write_text(f'''[gd_scene load_steps=2 format=3]\n\n[ext_resource type="Script" path="{script_resource_path}" id="1_avatar"]\n\n[node name="Avatar" type="Node3D"]\nscript = ExtResource("1_avatar")\npackage_path = "avatar.json"\n\n[node name="Skeleton3D" type="Skeleton3D" parent="."]\n\n[node name="AvatarMesh" type="MeshInstance3D" parent="."]\n\n[node name="AnimationPlayer" type="AnimationPlayer" parent="."]\n''', encoding="utf-8")
     else:
         if (output / "project.godot").exists():

@@ -63,15 +63,15 @@ AVATAR_INPUTS = [AVATAR_DTS, "onverse/data/live_assets/shapes/avatar/motion/", "
 CONVERTER_PROFILES: dict[str, dict[str, Any]] = {
     "ui": {"title": "UI conversion", "converters": ["converters/ui/gui_converter_pilot.py"], "inputs": UI_ROOTS},
     "travel-directory": {"title": "Travel and Area", "converters": ["converters/ui/gui_converter_pilot.py"], "inputs": ["onverse/client/locationsystem/ui/directory/", LIVE_ASSETS + "engine/location_map/"]},
-    "world-packages": {"title": "Game and world packages", "converters": ["converters/packages/world_packages.py", "tools/compile_world_package.gd", "converters/packages/streaming.py", "tools/compile_streaming_package.gd"], "inputs": [*MISSIONS, LIVE_ASSETS]},
-    "terrain": {"title": "Terrain conversion", "converters": ["converters/terrain/terrain_materials.py", "converters/packages/world_packages.py"], "inputs": [*MISSIONS, TERRAIN]},
-    "world-assets": {"title": "Assets and materials", "converters": ["converters/packages/static_assets.py", "converters/dtslib_loader.py", "converters/interiors/dif", "converters/lighting"], "inputs": [*MISSIONS, LIVE_ASSETS, BINARY]},
-    "streaming": {"title": "Streaming and overlay", "converters": ["converters/packages/streaming.py", "tools/compile_streaming_package.gd"], "inputs": [*MISSIONS, LIVE_ASSETS]},
+    "world-packages": {"title": "Game and world packages", "converters": ["converters/packages/world_packages.py", "tools/compile_world_package.gd", "converters/packages/streaming.py", "tools/compile_streaming_package.gd", "converters/content_names.py", "tools/content_names.gd"], "inputs": [*MISSIONS, LIVE_ASSETS]},
+    "terrain": {"title": "Terrain conversion", "converters": ["converters/terrain/terrain_materials.py", "converters/packages/world_packages.py", "converters/content_names.py"], "inputs": [*MISSIONS, TERRAIN]},
+    "world-assets": {"title": "Assets and materials", "converters": ["converters/packages/static_assets.py", "converters/dtslib_loader.py", "converters/interiors/dif", "converters/lighting", "converters/content_names.py"], "inputs": [*MISSIONS, LIVE_ASSETS, BINARY]},
+    "streaming": {"title": "Streaming and overlay", "converters": ["converters/packages/streaming.py", "tools/compile_streaming_package.gd", "converters/content_names.py", "tools/content_names.gd"], "inputs": [*MISSIONS, LIVE_ASSETS]},
     "avatar": {"title": "Source-supported animation", "converters": ["converters/shapes/avatar/convert_avatar.py", "converters/dtslib_loader.py"], "inputs": AVATAR_INPUTS},
-    "collision": {"title": "Collision and traversal", "converters": ["converters/packages/static_assets.py", "converters/terrain/terrain_materials.py", "converters/packages/catalog.py"], "inputs": [*MISSIONS, LIVE_ASSETS + "shapes/", TERRAIN]},
+    "collision": {"title": "Collision and traversal", "converters": ["converters/packages/static_assets.py", "converters/terrain/terrain_materials.py", "converters/packages/catalog.py", "converters/content_names.py"], "inputs": [*MISSIONS, LIVE_ASSETS + "shapes/", TERRAIN]},
     "materials": {"title": "Rendering and shader conversion", "converters": ["converters/packages/static_assets.py"], "inputs": [LIVE_ASSETS, BINARY]},
-    "world-catalog": {"title": "Integrated playable pilot", "converters": ["converters/packages/catalog.py", "converters/shapes/avatar/convert_avatar.py", "converters/packages/streaming.py", "converters/packages/static_assets.py", "converters/terrain/terrain_materials.py"], "inputs": [*MISSIONS, LIVE_ASSETS, *AVATAR_INPUTS]},
-    "instance": {"title": "Multiplayer and server", "converters": ["converters/packages/catalog.py"], "inputs": [*MISSIONS, "onverse/server/", BINARY]},
+    "world-catalog": {"title": "Integrated playable pilot", "converters": ["converters/packages/catalog.py", "converters/shapes/avatar/convert_avatar.py", "converters/packages/streaming.py", "converters/packages/static_assets.py", "converters/terrain/terrain_materials.py", "converters/content_names.py"], "inputs": [*MISSIONS, LIVE_ASSETS, *AVATAR_INPUTS]},
+    "instance": {"title": "Multiplayer and server", "converters": ["converters/packages/catalog.py", "converters/content_names.py"], "inputs": [*MISSIONS, "onverse/server/", BINARY]},
 }
 ENTRYPOINTS = sorted({*MISSIONS, AVATAR_DTS, *UI_ROOTS, DIRECTORY_ROOT})
 
@@ -429,7 +429,7 @@ def collect_converter_records(generated_root: Path) -> list[dict[str, Any]]:
         if doc:
             for asset in doc.get("assets", {}).values():
                 add("world-catalog", p, asset.get("source_path"), asset.get("source_sha256"))
-    p = g / names.AVATAR_FOLDER / "avatar.json"; doc = load(p)
+    p = names.resolve_layer(g, names.AVATAR) / "avatar.json"; doc = load(p)
     if doc:
         for key in ("dts", "player_binding", "animation_binding"):
             add("avatar", p, doc["source"].get(key, {}).get("path"), doc["source"].get(key, {}).get("sha256"))

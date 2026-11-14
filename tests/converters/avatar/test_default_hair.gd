@@ -4,7 +4,7 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 func _run() -> void:
-	const AVATAR_SCENE := "res://generated/sli010/avatar/avatar.tscn"
+	const AVATAR_SCENE := "res://generated/avatar/avatar.tscn"
 	if not ResourceLoader.exists(AVATAR_SCENE):
 		push_error("converted avatar scene %s is not present; run the world catalog avatar converter into this project first" % AVATAR_SCENE)
 		quit(1)

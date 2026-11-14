@@ -839,7 +839,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         materials.append({"material_slot":slot,"used_by_surface":used,"source_name":mat.name,"raw_flags":flags,"decoded_intent":decoded,"declared_policy":policy,"policy_basis":basis,"confidence":confidence,"render_options":{k:v for k,v in options.items() if k!="diagnostic"},"texture":texture,"texture_lookup":lookup_record,"godot_resource":resource_ref,"ifl_animation":ifl_record,"diagnostics":policy_diags})
         mtl.append("")
     def write_obj(destination: Path, uv_values: list[list[float]]) -> None:
-        obj=["# deterministic SLI-008 conversion","mtllib mesh.mtl"]
+        obj=["# deterministic conversion","mtllib mesh.mtl"]
         for x,y,z in verts: obj.append(f"v {x:.9g} {y:.9g} {z:.9g}")
         for u,v in uv_values: obj.append(f"vt {u:.9g} {v:.9g}")
         for x,y,z in norms: obj.append(f"vn {x:.9g} {y:.9g} {z:.9g}")
@@ -1023,7 +1023,7 @@ def export_dif(path: Path, source_ref: str, out_world: Path, texture_index: dict
         materials.append(record); blockers+=b
         if record["texture"]: mtl.append(f"map_Kd {record['texture']['export_path']}")
         mtl.append("")
-    obj=["# deterministic SLI-008 DIF conversion","mtllib mesh.mtl"]
+    obj=["# deterministic DIF conversion","mtllib mesh.mtl"]
     obj+= [f"v {x:.9g} {y:.9g} {z:.9g}" for x,y,z in mesh.positions]
     # Godot's OBJ importer stores v as 1 - vt; write 1 - t so Godot keeps t.
     obj+= [f"vt {u:.9g} {1.0-v:.9g}" for u,v in mesh.uvs]

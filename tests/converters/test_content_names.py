@@ -66,18 +66,22 @@ class TableAgreementTests(unittest.TestCase):
                 if old in named:
                     self.assertEqual(new, named[old])
                     continue
+                if old == "sli-004-area-directory-v1":  # hyphen form of the UI directory schema; the maintainer named it
+                    self.assertEqual(new, "ovu.area-directory.v2")
+                    continue
                 match = re.fullmatch(r"sli\d{3}\.(.+)\.v(\d+)", old)
                 self.assertIsNotNone(match)
                 self.assertEqual(new, f"ovu.{match.group(1)}.v{int(match.group(2)) + 1}")
         self.assertEqual(len({new for _, new in names.FORMAT_IDS}), len(names.FORMAT_IDS))
-        self.assertEqual(len(names.FORMAT_IDS), 27)
+        self.assertEqual(len(names.FORMAT_IDS), 28)
 
     def test_layers_groups_magic_and_script_follow_the_approved_map(self):
         """Protects: the layer folders, node groups, package magic and terrain script keep the approved names.
-        Truth: the approved UNB-209 rename map, typed out here."""
+        Truth: the approved UNB-209 rename map and the maintainer's follow-up answer of 2026-11-14
+        (sli010/avatar to avatar), typed out here."""
         self.assertEqual(dict(names.LAYER_FOLDERS), {
             "sli005": "packages", "sli007": "terrain", "sli008": "world", "sli009": "streaming",
-            "sli010/world_catalog": "catalog"})
+            "sli010/world_catalog": "catalog", "sli010/avatar": "avatar"})
         self.assertEqual(dict(names.GROUPS)["sli007_terrain_camera"], "terrain_camera")
         self.assertEqual({old: new for old, new in names.GROUPS if old.startswith("sli008_placed_")},
                          {f"sli008_placed_{kind}": f"placed_{kind}"
@@ -90,9 +94,9 @@ class TableAgreementTests(unittest.TestCase):
         """Protects: writers and readers go through the tables, so a retired name typed into converter, tool or
         runtime code fails here.
         Truth: the literal requirement of UNB-209 contract v2 ("old names appear nowhere else in code except the tables and
-        tests of the old layout"), a reference outside the code under test; the only exception is the avatar folder the
-        map does not name (names.AVATAR_FOLDER)."""
-        pattern = re.compile(r"sli0\d\d|SLI005ZSTD", re.I)
+        tests of the old layout"), a reference outside the code under test; hyphen-form IDs count too (maintainer
+        answer of 2026-11-14)."""
+        pattern = re.compile(r"sli-?0\d\d|SLI005ZSTD", re.I)
         tables = {ROOT / "converters/content_names.py", HPP, GD}
         offenders = []
         for folder, suffixes in (("converters", (".py", ".json")), ("tools", (".py", ".gd")), ("runtime", (".cpp", ".hpp", ".gd")),
@@ -132,6 +136,9 @@ class ReaderTests(unittest.TestCase):
             self.assertEqual(names.resolve_layer(generated, names.WORLD), generated / "world")
             (generated / "sli010/world_catalog").mkdir(parents=True)
             self.assertEqual(names.resolve_layer(generated, names.CATALOG), generated / "sli010/world_catalog")
+            self.assertEqual(names.resolve_layer(generated, names.AVATAR), generated / "avatar")
+            (generated / "sli010/avatar").mkdir(parents=True)
+            self.assertEqual(names.resolve_layer(generated, names.AVATAR), generated / "sli010/avatar")
 
     def test_interior_metadata_with_the_retired_format_id_is_still_an_interior(self):
         """Protects: the catalog builder treats interior metadata written before the rename as an interior.
@@ -184,6 +191,29 @@ class ReaderTests(unittest.TestCase):
                 rows = collect_converter_records(generated)
                 self.assertEqual([(r["area"], r["sha256"]) for r in rows], [("world-packages", digest)])
                 self.assertEqual(rows[0]["artifact"], f"{folder}/Hub2012/manifest.json")
+
+    def test_version_manifest_avatar_record_reads_either_layout(self):
+        """Protects: the avatar source-hash record is collected from the avatar folder in either spelling.
+        Truth: the avatar package is written by hand with a known DTS hash; the record must carry it and the folder
+        it was found in (approved map: sli010/avatar to avatar)."""
+        digest = "d" * 64
+        package = {"source": {"dts": {"path": "a.dts", "sha256": digest}}}
+        for folder in ("avatar", "sli010/avatar"):
+            with self.subTest(folder=folder), tempfile.TemporaryDirectory() as temporary:
+                generated = Path(temporary)
+                self._write_layers(generated, {folder: {"avatar.json": package}})
+                rows = [r for r in collect_converter_records(generated) if r["area"] == "avatar"]
+                self.assertEqual([(r["sha256"], r["artifact"]) for r in rows], [(digest, f"{folder}/avatar.json")])
+
+    def test_table_files_are_bound_into_the_converter_profiles(self):
+        """Protects: a change to a content-name table shows as tool drift of the areas that use it.
+        Truth: UNB-209 maintainer answer of 2026-11-14 (add both table files to CONVERTER_PROFILES)."""
+        from converters.packages.version_manifest.build_manifest import CONVERTER_PROFILES
+        for area in ("world-packages", "streaming"):
+            self.assertIn("converters/content_names.py", CONVERTER_PROFILES[area]["converters"])
+            self.assertIn("tools/content_names.gd", CONVERTER_PROFILES[area]["converters"])
+        for area in ("terrain", "world-assets", "collision", "world-catalog", "instance"):
+            self.assertIn("converters/content_names.py", CONVERTER_PROFILES[area]["converters"])
 
     def test_seed_entry_scene_follows_the_layout_the_package_was_built_in(self):
         """Protects: a package built before the rename gets its entry scene and UID registry under the retired world

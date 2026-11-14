@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from converters.images.webp_codec import WebPEncodeError, _sha256_bytes, verify_webp_bytes
-from converters.content_names import AVATAR_FOLDER, TERRAIN, WORLD, layer_of_name
+from converters.content_names import AVATAR, TERRAIN, WORLD, layer_of_name
 
 CTEX_MAGIC = b"GST2"
 CTEX_VERSION = 1
@@ -173,7 +173,7 @@ def inspect_pck_webp_payloads(pck_path: str | Path, *, require_webp: bool = True
             return "terrain"
         if layer == WORLD:
             return "liquids" if "/liquids/" in name else "static"
-        if f"{AVATAR_FOLDER}/" in name:
+        if layer == AVATAR:
             return "avatar"
         if "/ui/" in name or "legacy_ui/" in name or "travel_directory/" in name or "product-assets/" in name:
             return "ui"
