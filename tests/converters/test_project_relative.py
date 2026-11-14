@@ -15,6 +15,10 @@ from converters.packages.static_assets import _project_relative
 
 class ProjectRelativeTests(unittest.TestCase):
     def test_independent_of_working_directory(self):
+        """Protects: the world folder is taken relative to the project that holds the output, whatever the working
+        directory is, and is written under the current layer folder (generated/world).
+        Truth: the Godot rule that res:// is relative to the folder holding project.godot, and the approved UNB-209
+        folder name `world`."""
         with tempfile.TemporaryDirectory() as repo:
             project = Path(repo) / "client"
             world_dir = project / "generated/world/HubDay"
@@ -28,6 +32,8 @@ class ProjectRelativeTests(unittest.TestCase):
                 os.chdir(before)
 
     def test_without_a_project_falls_back_to_the_standard_folder(self):
+        """Protects: with no project the writer falls back to the standard current folder generated/world/<World>.
+        Truth: the approved UNB-209 folder name `world`, written out as a literal."""
         self.assertEqual(_project_relative(Path("/elsewhere/x"), None, "HubDay"), Path("generated/world/HubDay"))
 
     def test_a_folder_with_the_retired_layer_name_is_written_under_the_current_one(self):
