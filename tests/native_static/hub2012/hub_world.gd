@@ -46,7 +46,7 @@ func load_world(tree: SceneTree) -> void:
 		await tree.process_frame
 	samples = t.get("_source_samples")
 	var space: RID = w.get_world_3d().space
-	var prep: Dictionary = ClassDB.class_call_static("OVSceneCollisionBinder", "prepare_world_bodies", w, cat, "sli008_placed_interior", MASK)
+	var prep: Dictionary = ClassDB.class_call_static("OVSceneCollisionBinder", "prepare_world_bodies", w, cat, "placed_interior", MASK)
 	var st: Dictionary = ClassDB.class_call_static("OVSceneCollisionBinder", "prepare_static_shape_bodies", w, cat, MASK)
 	owners = (prep["owners"] as Dictionary).duplicate()
 	owners.merge(st["owners"])

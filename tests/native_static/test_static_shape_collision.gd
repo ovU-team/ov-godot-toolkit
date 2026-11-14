@@ -51,7 +51,7 @@ func _run() -> void:
 	root.add_child(scene)
 	var bound: Dictionary = ClassDB.class_call_static("OVSceneCollisionBinder", "prepare_static_shape_bodies", scene, fixture.catalog, MASK)
 	_check(bool(bound.get("ok", false)) and bound.get("static_bodies") == 2, "client_scene_bodies_bound " + str(bound))
-	var interiors: Dictionary = ClassDB.class_call_static("OVSceneCollisionBinder", "prepare_world_bodies", scene, fixture.catalog, "sli008_placed_interior", MASK)
+	var interiors: Dictionary = ClassDB.class_call_static("OVSceneCollisionBinder", "prepare_world_bodies", scene, fixture.catalog, "placed_interior", MASK)
 	_check(bool(interiors.get("ok", false)), "bound_static_bodies_are_not_interior_layer_conflicts " + str(interiors))
 	var client_hulls: Object = ClassDB.instantiate("OVStaticHullQueries")
 	client_hulls.call("configure", scene.get_world_3d().space, bound.get("owners", {}), MASK)

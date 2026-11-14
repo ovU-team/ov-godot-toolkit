@@ -2,6 +2,8 @@
 
 #include "static_shape_collision.hpp"
 
+#include <native_core/content_names.hpp>
+
 #include <godot_cpp/classes/node.hpp>
 #include <godot_cpp/classes/static_body3d.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -10,6 +12,7 @@
 #include <godot_cpp/variant/typed_array.hpp>
 #include <godot_cpp/variant/variant.hpp>
 
+#include <string_view>
 #include <vector>
 
 namespace godot {
@@ -37,9 +40,20 @@ bool is_interior_object(const Dictionary &entry, const Dictionary &assets) {
     return asset.get_type() == Variant::DICTIONARY && String(Dictionary(asset).get("kind", "")) == "interior";
 }
 
+/**
+ * True when `node` is in `group` or in the group that spells the same name the other way (current or retired,
+ * native_core/content_names.hpp), so scenes converted before the rename keep binding. O(1).
+ */
+bool in_group_either_spelling(const Node *node, const String &group) {
+    if (group.is_empty()) return false;
+    if (node->is_in_group(group)) return true;
+    const std::string_view other = native_core::content_names::group_counterpart(group.utf8().get_data());
+    return !other.empty() && node->is_in_group(String::utf8(other.data(), static_cast<int64_t>(other.size())));
+}
+
 /** Object id of a static collision body, or empty when the body is not one. */
 String static_body_object_id(StaticBody3D *body, Node3D *world, const String &static_group) {
-    const bool grouped = !static_group.is_empty() && body->is_in_group(static_group);
+    const bool grouped = in_group_either_spelling(body, static_group);
     const bool named = body->get_parent() == world && String(body->get_name()).begins_with("Collision_");
     if (!grouped && !named) return String();
     const String meta = body->get_meta("object_id", "");
@@ -55,13 +69,13 @@ void OVSceneCollisionBinder::_bind_methods() {
         D_METHOD("prepare_static_shape_bodies", "world", "catalog", "query_mask", "static_group"),
         &OVSceneCollisionBinder::prepare_static_shape_bodies,
         DEFVAL(1 << 19),
-        DEFVAL("sli008_placed_static_collision")
+        DEFVAL("placed_static_collision")
     );
     ClassDB::bind_static_method(
         "OVSceneCollisionBinder",
         D_METHOD("prepare_world_bodies", "world", "catalog", "interior_group", "interior_mask"),
         &OVSceneCollisionBinder::prepare_world_bodies,
-        DEFVAL("sli008_placed_interior"),
+        DEFVAL("placed_interior"),
         DEFVAL(1 << 19)
     );
 }
@@ -118,7 +132,7 @@ Dictionary OVSceneCollisionBinder::prepare_world_bodies(
             continue;
         }
         Node *parent = body->get_parent();
-        if (parent != nullptr && parent->is_in_group(interior_group)) {
+        if (parent != nullptr && in_group_either_spelling(parent, interior_group)) {
             const String object_id = String(parent->get_meta("object_id", ""));
             if (object_id.is_empty()) {
                 return make_error("interior_object_identity_missing");
@@ -133,7 +147,7 @@ Dictionary OVSceneCollisionBinder::prepare_world_bodies(
             present[object_id] = true;
             bodies.push_back(body);
         } else if ((body->get_collision_layer() & static_cast<uint32_t>(interior_mask)) != 0 &&
-                   static_body_object_id(body, world, "sli008_placed_static_collision").is_empty()) {
+                   static_body_object_id(body, world, "placed_static_collision").is_empty()) {
             return make_error("interior_query_layer_conflict");
         }
     }

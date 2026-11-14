@@ -75,6 +75,7 @@ func _run() -> void:
 	_test_layer_conflict()
 	_test_missing_instance()
 	_test_custom_group_and_mask()
+	_test_retired_group_name_is_still_bound()
 	_test_multiple_interiors_and_non_interior_bodies()
 	_test_atomic_failure_rollback()
 	_test_interior_bodies_take_the_catalog_placement()
@@ -113,7 +114,7 @@ func _test_interior_bodies_take_the_catalog_placement() -> void:
 	for native: bool in [false, true]:
 		var world := _create_world_node()
 		var parent := Node3D.new()
-		parent.add_to_group("sli008_placed_interior")
+		parent.add_to_group("placed_interior")
 		parent.set_meta("object_id", "wall_ruins")
 		parent.position = Vector3(WALL_RUINS_POSITION[0], WALL_RUINS_POSITION[1], WALL_RUINS_POSITION[2])
 		parent.quaternion = WALL_RUINS_QUATERNION
@@ -139,7 +140,7 @@ func _test_invalid_interior_transform_fails_closed() -> void:
 		"transform": {"position": [1.0, 2.0, 3.0], "rotation": [0.0, 1.0, 0.0, 0.0], "scale": [1.0, 0.0, 1.0]}}])
 	var world := _create_world_node()
 	var parent := Node3D.new()
-	parent.add_to_group("sli008_placed_interior")
+	parent.add_to_group("placed_interior")
 	parent.set_meta("object_id", "flat")
 	world.add_child(parent)
 	var body := StaticBody3D.new()
@@ -174,7 +175,7 @@ func _test_valid_scenario() -> void:
 	# Run with reference
 	var world_ref := _create_world_node()
 	var p1_ref := Node3D.new()
-	p1_ref.add_to_group("sli008_placed_interior")
+	p1_ref.add_to_group("placed_interior")
 	p1_ref.set_meta("object_id", "interior_1")
 	world_ref.add_child(p1_ref)
 	var b1_ref := StaticBody3D.new()
@@ -182,7 +183,7 @@ func _test_valid_scenario() -> void:
 	p1_ref.add_child(b1_ref)
 
 	var p2_ref := Node3D.new()
-	p2_ref.add_to_group("sli008_placed_interior")
+	p2_ref.add_to_group("placed_interior")
 	p2_ref.set_meta("object_id", "interior_2")
 	world_ref.add_child(p2_ref)
 	var b2_ref := StaticBody3D.new()
@@ -194,7 +195,7 @@ func _test_valid_scenario() -> void:
 	# Run with native
 	var world_nat := _create_world_node()
 	var p1_nat := Node3D.new()
-	p1_nat.add_to_group("sli008_placed_interior")
+	p1_nat.add_to_group("placed_interior")
 	p1_nat.set_meta("object_id", "interior_1")
 	world_nat.add_child(p1_nat)
 	var b1_nat := StaticBody3D.new()
@@ -202,7 +203,7 @@ func _test_valid_scenario() -> void:
 	p1_nat.add_child(b1_nat)
 
 	var p2_nat := Node3D.new()
-	p2_nat.add_to_group("sli008_placed_interior")
+	p2_nat.add_to_group("placed_interior")
 	p2_nat.set_meta("object_id", "interior_2")
 	world_nat.add_child(p2_nat)
 	var b2_nat := StaticBody3D.new()
@@ -235,7 +236,7 @@ func _test_atomic_failure_rollback() -> void:
 
 	var world_ref := _create_world_node()
 	var p1_ref := Node3D.new()
-	p1_ref.add_to_group("sli008_placed_interior")
+	p1_ref.add_to_group("placed_interior")
 	p1_ref.set_meta("object_id", "valid_1")
 	world_ref.add_child(p1_ref)
 	var b1_ref := StaticBody3D.new()
@@ -243,7 +244,7 @@ func _test_atomic_failure_rollback() -> void:
 	p1_ref.add_child(b1_ref)
 
 	var p2_ref := Node3D.new()
-	p2_ref.add_to_group("sli008_placed_interior")
+	p2_ref.add_to_group("placed_interior")
 	p2_ref.set_meta("object_id", "valid_2")
 	world_ref.add_child(p2_ref)
 	var b2_ref := StaticBody3D.new()
@@ -251,7 +252,7 @@ func _test_atomic_failure_rollback() -> void:
 	p2_ref.add_child(b2_ref)
 
 	var p3_ref := Node3D.new()
-	p3_ref.add_to_group("sli008_placed_interior")
+	p3_ref.add_to_group("placed_interior")
 	# missing object_id meta on p3_ref
 	world_ref.add_child(p3_ref)
 	var b3_ref := StaticBody3D.new()
@@ -260,7 +261,7 @@ func _test_atomic_failure_rollback() -> void:
 
 	var world_nat := _create_world_node()
 	var p1_nat := Node3D.new()
-	p1_nat.add_to_group("sli008_placed_interior")
+	p1_nat.add_to_group("placed_interior")
 	p1_nat.set_meta("object_id", "valid_1")
 	world_nat.add_child(p1_nat)
 	var b1_nat := StaticBody3D.new()
@@ -268,7 +269,7 @@ func _test_atomic_failure_rollback() -> void:
 	p1_nat.add_child(b1_nat)
 
 	var p2_nat := Node3D.new()
-	p2_nat.add_to_group("sli008_placed_interior")
+	p2_nat.add_to_group("placed_interior")
 	p2_nat.set_meta("object_id", "valid_2")
 	world_nat.add_child(p2_nat)
 	var b2_nat := StaticBody3D.new()
@@ -276,7 +277,7 @@ func _test_atomic_failure_rollback() -> void:
 	p2_nat.add_child(b2_nat)
 
 	var p3_nat := Node3D.new()
-	p3_nat.add_to_group("sli008_placed_interior")
+	p3_nat.add_to_group("placed_interior")
 	# missing object_id meta on p3_nat
 	world_nat.add_child(p3_nat)
 	var b3_nat := StaticBody3D.new()
@@ -296,7 +297,7 @@ func _test_atomic_failure_rollback() -> void:
 	# Case B: 3rd node is duplicate object_id ("valid_1")
 	var world_ref_dup := _create_world_node()
 	var p1_rd := Node3D.new()
-	p1_rd.add_to_group("sli008_placed_interior")
+	p1_rd.add_to_group("placed_interior")
 	p1_rd.set_meta("object_id", "valid_1")
 	world_ref_dup.add_child(p1_rd)
 	var b1_rd := StaticBody3D.new()
@@ -304,7 +305,7 @@ func _test_atomic_failure_rollback() -> void:
 	p1_rd.add_child(b1_rd)
 
 	var p2_rd := Node3D.new()
-	p2_rd.add_to_group("sli008_placed_interior")
+	p2_rd.add_to_group("placed_interior")
 	p2_rd.set_meta("object_id", "valid_2")
 	world_ref_dup.add_child(p2_rd)
 	var b2_rd := StaticBody3D.new()
@@ -312,7 +313,7 @@ func _test_atomic_failure_rollback() -> void:
 	p2_rd.add_child(b2_rd)
 
 	var p3_rd := Node3D.new()
-	p3_rd.add_to_group("sli008_placed_interior")
+	p3_rd.add_to_group("placed_interior")
 	p3_rd.set_meta("object_id", "valid_1")
 	world_ref_dup.add_child(p3_rd)
 	var b3_rd := StaticBody3D.new()
@@ -321,7 +322,7 @@ func _test_atomic_failure_rollback() -> void:
 
 	var world_nat_dup := _create_world_node()
 	var p1_nd := Node3D.new()
-	p1_nd.add_to_group("sli008_placed_interior")
+	p1_nd.add_to_group("placed_interior")
 	p1_nd.set_meta("object_id", "valid_1")
 	world_nat_dup.add_child(p1_nd)
 	var b1_nd := StaticBody3D.new()
@@ -329,7 +330,7 @@ func _test_atomic_failure_rollback() -> void:
 	p1_nd.add_child(b1_nd)
 
 	var p2_nd := Node3D.new()
-	p2_nd.add_to_group("sli008_placed_interior")
+	p2_nd.add_to_group("placed_interior")
 	p2_nd.set_meta("object_id", "valid_2")
 	world_nat_dup.add_child(p2_nd)
 	var b2_nd := StaticBody3D.new()
@@ -337,7 +338,7 @@ func _test_atomic_failure_rollback() -> void:
 	p2_nd.add_child(b2_nd)
 
 	var p3_nd := Node3D.new()
-	p3_nd.add_to_group("sli008_placed_interior")
+	p3_nd.add_to_group("placed_interior")
 	p3_nd.set_meta("object_id", "valid_1")
 	world_nat_dup.add_child(p3_nd)
 	var b3_nd := StaticBody3D.new()
@@ -357,7 +358,7 @@ func _test_atomic_failure_rollback() -> void:
 	# Case C: 3rd node has layer conflict (collision_layer & INTERIOR_MASK != 0)
 	var world_ref_lc := _create_world_node()
 	var p1_rl := Node3D.new()
-	p1_rl.add_to_group("sli008_placed_interior")
+	p1_rl.add_to_group("placed_interior")
 	p1_rl.set_meta("object_id", "valid_1")
 	world_ref_lc.add_child(p1_rl)
 	var b1_rl := StaticBody3D.new()
@@ -365,7 +366,7 @@ func _test_atomic_failure_rollback() -> void:
 	p1_rl.add_child(b1_rl)
 
 	var p2_rl := Node3D.new()
-	p2_rl.add_to_group("sli008_placed_interior")
+	p2_rl.add_to_group("placed_interior")
 	p2_rl.set_meta("object_id", "valid_2")
 	world_ref_lc.add_child(p2_rl)
 	var b2_rl := StaticBody3D.new()
@@ -378,7 +379,7 @@ func _test_atomic_failure_rollback() -> void:
 
 	var world_nat_lc := _create_world_node()
 	var p1_nl := Node3D.new()
-	p1_nl.add_to_group("sli008_placed_interior")
+	p1_nl.add_to_group("placed_interior")
 	p1_nl.set_meta("object_id", "valid_1")
 	world_nat_lc.add_child(p1_nl)
 	var b1_nl := StaticBody3D.new()
@@ -386,7 +387,7 @@ func _test_atomic_failure_rollback() -> void:
 	p1_nl.add_child(b1_nl)
 
 	var p2_nl := Node3D.new()
-	p2_nl.add_to_group("sli008_placed_interior")
+	p2_nl.add_to_group("placed_interior")
 	p2_nl.set_meta("object_id", "valid_2")
 	world_nat_lc.add_child(p2_nl)
 	var b2_nl := StaticBody3D.new()
@@ -446,14 +447,14 @@ func _test_missing_object_identity() -> void:
 	var cat: Dictionary = _build_catalog([{"object_id": "interior_1", "asset_id": "asset_1"}])
 	var world_ref := _create_world_node()
 	var p_ref := Node3D.new()
-	p_ref.add_to_group("sli008_placed_interior")
+	p_ref.add_to_group("placed_interior")
 	world_ref.add_child(p_ref)
 	var b_ref := StaticBody3D.new()
 	p_ref.add_child(b_ref)
 
 	var world_nat := _create_world_node()
 	var p_nat := Node3D.new()
-	p_nat.add_to_group("sli008_placed_interior")
+	p_nat.add_to_group("placed_interior")
 	world_nat.add_child(p_nat)
 	var b_nat := StaticBody3D.new()
 	p_nat.add_child(b_nat)
@@ -471,7 +472,7 @@ func _test_unexpected_instance() -> void:
 	var cat: Dictionary = _build_catalog([{"object_id": "interior_1", "asset_id": "asset_1"}])
 	var world_ref := _create_world_node()
 	var p_ref := Node3D.new()
-	p_ref.add_to_group("sli008_placed_interior")
+	p_ref.add_to_group("placed_interior")
 	p_ref.set_meta("object_id", "interior_unlisted")
 	world_ref.add_child(p_ref)
 	var b_ref := StaticBody3D.new()
@@ -479,7 +480,7 @@ func _test_unexpected_instance() -> void:
 
 	var world_nat := _create_world_node()
 	var p_nat := Node3D.new()
-	p_nat.add_to_group("sli008_placed_interior")
+	p_nat.add_to_group("placed_interior")
 	p_nat.set_meta("object_id", "interior_unlisted")
 	world_nat.add_child(p_nat)
 	var b_nat := StaticBody3D.new()
@@ -498,14 +499,14 @@ func _test_duplicate_instance() -> void:
 	var cat: Dictionary = _build_catalog([{"object_id": "interior_1", "asset_id": "asset_1"}])
 	var world_ref := _create_world_node()
 	var p1_ref := Node3D.new()
-	p1_ref.add_to_group("sli008_placed_interior")
+	p1_ref.add_to_group("placed_interior")
 	p1_ref.set_meta("object_id", "interior_1")
 	world_ref.add_child(p1_ref)
 	var b1_ref := StaticBody3D.new()
 	p1_ref.add_child(b1_ref)
 
 	var p2_ref := Node3D.new()
-	p2_ref.add_to_group("sli008_placed_interior")
+	p2_ref.add_to_group("placed_interior")
 	p2_ref.set_meta("object_id", "interior_1")
 	world_ref.add_child(p2_ref)
 	var b2_ref := StaticBody3D.new()
@@ -513,14 +514,14 @@ func _test_duplicate_instance() -> void:
 
 	var world_nat := _create_world_node()
 	var p1_nat := Node3D.new()
-	p1_nat.add_to_group("sli008_placed_interior")
+	p1_nat.add_to_group("placed_interior")
 	p1_nat.set_meta("object_id", "interior_1")
 	world_nat.add_child(p1_nat)
 	var b1_nat := StaticBody3D.new()
 	p1_nat.add_child(b1_nat)
 
 	var p2_nat := Node3D.new()
-	p2_nat.add_to_group("sli008_placed_interior")
+	p2_nat.add_to_group("placed_interior")
 	p2_nat.set_meta("object_id", "interior_1")
 	world_nat.add_child(p2_nat)
 	var b2_nat := StaticBody3D.new()
@@ -563,7 +564,7 @@ func _test_missing_instance() -> void:
 	# Only interior_1 is present in the world; interior_2 is missing
 	var world_ref := _create_world_node()
 	var p_ref := Node3D.new()
-	p_ref.add_to_group("sli008_placed_interior")
+	p_ref.add_to_group("placed_interior")
 	p_ref.set_meta("object_id", "interior_1")
 	world_ref.add_child(p_ref)
 	var b_ref := StaticBody3D.new()
@@ -571,7 +572,7 @@ func _test_missing_instance() -> void:
 
 	var world_nat := _create_world_node()
 	var p_nat := Node3D.new()
-	p_nat.add_to_group("sli008_placed_interior")
+	p_nat.add_to_group("placed_interior")
 	p_nat.set_meta("object_id", "interior_1")
 	world_nat.add_child(p_nat)
 	var b_nat := StaticBody3D.new()
@@ -620,6 +621,32 @@ func _test_custom_group_and_mask() -> void:
 	world_ref.free()
 	world_nat.free()
 
+## Protects: a world scene converted before the rename (its interior parents are in the retired group
+## "sli008_placed_interior") is still bound by the default call, and a caller that still passes the retired name binds a
+## scene made with the current group, so published worlds and an unchanged client keep their interior collision.
+## Truth: the two spellings are the retired and current group names of the approved UNB-209 map, and the expected
+## result is the single bound interior with the mask bit set, as in _test_valid_scenario; the GDScript reference does
+## not know the retired spelling, so the native result is checked directly.
+func _test_retired_group_name_is_still_bound() -> void:
+	var cat: Dictionary = _build_catalog([{"object_id": "interior_old", "asset_id": "asset_old"}])
+	for case: Array in [["sli008_placed_interior", ""], ["placed_interior", "sli008_placed_interior"]]:
+		var world := _create_world_node()
+		var parent := Node3D.new()
+		parent.add_to_group(String(case[0]))
+		parent.set_meta("object_id", "interior_old")
+		world.add_child(parent)
+		var body := StaticBody3D.new()
+		body.collision_layer = 1
+		parent.add_child(body)
+		var result: Dictionary
+		if String(case[1]).is_empty():
+			result = ClassDB.class_call_static("OVSceneCollisionBinder", "prepare_world_bodies", world, cat)
+		else:
+			result = ClassDB.class_call_static("OVSceneCollisionBinder", "prepare_world_bodies", world, cat, String(case[1]))
+		_check(result.get("ok") == true and result.get("interior_bodies") == 1, "retired_group_bound " + str(case) + " " + str(result))
+		_check(body.collision_layer == (1 | (1 << 19)), "retired_group_mask_applied " + str(case))
+		world.free()
+
 func _test_multiple_interiors_and_non_interior_bodies() -> void:
 	var cat: Dictionary = _build_catalog([
 		{"object_id": "int_a", "asset_id": "asset_a"},
@@ -633,7 +660,7 @@ func _test_multiple_interiors_and_non_interior_bodies() -> void:
 	world_ref.add_child(other_ref)
 
 	var pa_ref := Node3D.new()
-	pa_ref.add_to_group("sli008_placed_interior")
+	pa_ref.add_to_group("placed_interior")
 	pa_ref.set_meta("object_id", "int_a")
 	world_ref.add_child(pa_ref)
 	var ba_ref := StaticBody3D.new()
@@ -641,7 +668,7 @@ func _test_multiple_interiors_and_non_interior_bodies() -> void:
 	pa_ref.add_child(ba_ref)
 
 	var pb_ref := Node3D.new()
-	pb_ref.add_to_group("sli008_placed_interior")
+	pb_ref.add_to_group("placed_interior")
 	pb_ref.set_meta("object_id", "int_b")
 	world_ref.add_child(pb_ref)
 	var bb_ref := StaticBody3D.new()
@@ -654,7 +681,7 @@ func _test_multiple_interiors_and_non_interior_bodies() -> void:
 	world_nat.add_child(other_nat)
 
 	var pa_nat := Node3D.new()
-	pa_nat.add_to_group("sli008_placed_interior")
+	pa_nat.add_to_group("placed_interior")
 	pa_nat.set_meta("object_id", "int_a")
 	world_nat.add_child(pa_nat)
 	var ba_nat := StaticBody3D.new()
@@ -662,7 +689,7 @@ func _test_multiple_interiors_and_non_interior_bodies() -> void:
 	pa_nat.add_child(ba_nat)
 
 	var pb_nat := Node3D.new()
-	pb_nat.add_to_group("sli008_placed_interior")
+	pb_nat.add_to_group("placed_interior")
 	pb_nat.set_meta("object_id", "int_b")
 	world_nat.add_child(pb_nat)
 	var bb_nat := StaticBody3D.new()

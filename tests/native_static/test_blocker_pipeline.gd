@@ -72,7 +72,7 @@ func _run() -> void:
 	# Client form.
 	var scene: Node3D = Node3D.new()
 	root.add_child(scene)
-	var prep: Dictionary = OVSceneCollisionBinder.prepare_world_bodies(scene, catalog, "sli008_placed_interior", MASK)
+	var prep: Dictionary = OVSceneCollisionBinder.prepare_world_bodies(scene, catalog, "placed_interior", MASK)
 	var bound: Dictionary = OVSceneCollisionBinder.prepare_static_shape_bodies(scene, catalog, MASK)
 	_check(bool(prep.get("ok", false)) and bool(bound.get("ok", false)), "client_binder_accepts_world " + str(prep) + str(bound))
 	var client_blockers: OVSourceBlockers = OVSourceBlockers.new()

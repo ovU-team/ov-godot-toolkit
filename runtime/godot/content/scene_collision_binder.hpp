@@ -21,8 +21,9 @@ public:
     /** Binds the interior collision bodies of a world scene to the interior
      * query layer.
      *
-     * An interior body is a StaticBody3D whose parent is in interior_group;
-     * its identity is the parent's object_id metadata. Every catalog interior
+     * An interior body is a StaticBody3D whose parent is in interior_group
+     * (or in the group's other spelling, the retired name or its current one,
+     * native_core/content_names.hpp); its identity is the parent's object_id metadata. Every catalog interior
      * with source collision (status "source", shape_count > 0, profile not
      * "none") must have exactly one body and a valid catalog transform, and
      * any other body on interior_mask fails binding; on failure nothing is
@@ -38,14 +39,15 @@ public:
     static Dictionary prepare_world_bodies(
         Node3D *world,
         const Dictionary &catalog,
-        const String &interior_group = "sli008_placed_interior",
+        const String &interior_group = "placed_interior",
         int64_t interior_mask = 1 << 19);
 
     /** Binds the converter's static-object collision bodies in a world scene
      * to the interior query layer, so OVStaticHullQueries sees them through
      * the same space and mask as interior hulls.
      *
-     * A static collision body is a StaticBody3D in static_group, or a direct
+     * A static collision body is a StaticBody3D in static_group (or its other
+     * spelling, native_core/content_names.hpp), or a direct
      * child of world named "Collision_<object_id>" (the world asset scene form).
      * Its identity is its object_id metadata, else the name suffix. Every
      * non-interior catalog object whose collision_profile is "source" must
@@ -62,7 +64,7 @@ public:
         Node3D *world,
         const Dictionary &catalog,
         int64_t query_mask = 1 << 19,
-        const String &static_group = "sli008_placed_static_collision");
+        const String &static_group = "placed_static_collision");
 };
 
 } // namespace godot

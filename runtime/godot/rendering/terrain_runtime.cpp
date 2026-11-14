@@ -1,6 +1,9 @@
 #include "terrain_runtime.hpp"
 #include "terrain_mesh.hpp"
 #include "source_terrain_samples.hpp"
+#include <native_core/content_names.hpp>
+#include <initializer_list>
+#include <string_view>
 #include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/collision_shape3d.hpp>
 #include <godot_cpp/classes/concave_polygon_shape3d.hpp>
@@ -82,8 +85,14 @@ PackedByteArray OVTerrainRuntime::read_bytes(const String &path) {
     return f.is_valid() ? f->get_buffer(f->get_length()) : PackedByteArray();
 }
 Node3D *OVTerrainRuntime::find_camera() const {
-    const TypedArray<Node> nodes = get_tree()->get_nodes_in_group("sli007_terrain_camera");
-    for (int64_t i=0;i<nodes.size();++i) if (Camera3D *cam = Object::cast_to<Camera3D>(nodes[i])) return cam;
+    // A camera in the current group wins; scenes made before the rename still have the retired group
+    // (native_core/content_names.hpp).
+    constexpr std::string_view current = "terrain_camera";
+    for (const std::string_view group : {current, native_core::content_names::group_counterpart(current)}) {
+        if (group.empty()) continue;
+        const TypedArray<Node> nodes = get_tree()->get_nodes_in_group(String::utf8(group.data(), static_cast<int64_t>(group.size())));
+        for (int64_t i=0;i<nodes.size();++i) if (Camera3D *cam = Object::cast_to<Camera3D>(nodes[i])) return cam;
+    }
     Viewport *vp = get_viewport(); return vp ? vp->get_camera_3d() : nullptr;
 }
 Array OVTerrainRuntime::region_ranges(Object *data) {

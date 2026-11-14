@@ -6,7 +6,7 @@ extends RefCounted
 
 const INTERIOR_MASK: int = 1 << 19
 
-static func prepare_world_bodies(world: Node3D, catalog: Dictionary, interior_group: String = "sli008_placed_interior", interior_mask: int = INTERIOR_MASK) -> Dictionary:
+static func prepare_world_bodies(world: Node3D, catalog: Dictionary, interior_group: String = "placed_interior", interior_mask: int = INTERIOR_MASK) -> Dictionary:
 	if world == null or not world.is_inside_tree():
 		return {"ok": false, "error": "collision_world_not_in_tree"}
 	var assets: Dictionary = catalog.get("assets", {})

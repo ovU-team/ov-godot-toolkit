@@ -22,7 +22,7 @@ var shape_path: String
 
 ## Writes the fixture files under `directory` (absolute) and builds the catalog.
 func _init(directory: String) -> void:
-	world_root = directory.path_join("sli008/Fixture")
+	world_root = directory.path_join("world/Fixture")
 	DirAccess.make_dir_recursive_absolute(world_root.path_join("assets"))
 	DirAccess.make_dir_recursive_absolute(world_root.path_join("collisions/" + PILLAR_SHA))
 	var shape_rel: String = "collisions/%s/collision.tres" % PILLAR_SHA
@@ -48,7 +48,7 @@ func _init(directory: String) -> void:
 
 ## Rewrites the pillar's converter metadata with the given shape hash.
 func write_metadata(shape_sha256: String) -> void:
-	var metadata: Dictionary = {"collision": {"schema": "sli008.collision.v1", "status": "source",
+	var metadata: Dictionary = {"collision": {"schema": "ovu.collision.v2", "status": "source",
 		"source": {"reference": PILLAR_ASSET, "sha256": PILLAR_SHA},
 		"shape_resource": "collisions/%s/collision.tres" % PILLAR_SHA, "shape_sha256": shape_sha256}}
 	var file: FileAccess = FileAccess.open(world_root.path_join("assets/%s.json" % PILLAR_SHA), FileAccess.WRITE)
