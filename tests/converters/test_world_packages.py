@@ -26,7 +26,7 @@ class TestWorldPackages(unittest.TestCase):
     def test_both_worlds_parse_with_source_trace_and_explicit_unsupported(self):
         for filename in ("Hub2012.builder.mis", "Volcano_Island.builder.mis"):
             ir = parse_builder_mis(FIXTURES / filename)
-            self.assertEqual(ir["schema"], "sli005.world-ir.v1")
+            self.assertEqual(ir["schema"], "ovu.world-ir.v2")
             self.assertGreater(ir["stats"]["objects"], 100)
             self.assertTrue(ir["source"]["sha256"])
             self.assertTrue(all(record["source_span"]["sha256"] for record in ir["records"]))
@@ -106,8 +106,22 @@ class TestWorldPackages(unittest.TestCase):
     def test_transport_round_trip(self):
         payload = b"world package deterministic transport payload\x00" * 20
         encoded = encode_zstd(payload)
-        self.assertTrue(encoded.startswith(b"SLI005ZSTD\0"))
+        self.assertTrue(encoded.startswith(b"OVUPKZST\0"))
         self.assertEqual(decode_zstd(encoded), payload)
+
+    def test_transport_written_with_the_retired_magic_still_unpacks(self):
+        """Protects: a package chunk written before UNB-209 (retired magic) is still unpacked, so published packs stay
+        readable until the maintainer removes the compatibility table.
+        Truth: the retired magic is the 11 bytes the pre-rename encoder wrote (fb6a3ae): the ten characters of the
+        name and a NUL; the body is the zstd frame, built here with the zstd CLI rather than the code under test."""
+        import shutil
+        import subprocess
+        payload = b"old layout chunk payload\n" * 30
+        frame = subprocess.run([shutil.which("zstd"), "-q", "-c", "--no-check", "--no-dictID", "-T1", "-3"], input=payload,
+                               stdout=subprocess.PIPE, check=True).stdout
+        self.assertEqual(decode_zstd(b"SLI005ZSTD\0" + frame), payload)
+        with self.assertRaises(ValueError):
+            decode_zstd(b"NOTAMAGIC\0" + frame)
 
     def test_malformed_input_fails_closed(self):
         # Protects: a mission with a stray closing brace is rejected. A file that is only cut off at its end is NOT

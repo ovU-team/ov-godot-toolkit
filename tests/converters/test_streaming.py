@@ -39,8 +39,8 @@ class TestStreaming(unittest.TestCase):
             root = Path(temporary)
             source = root / "scene.tscn"
             source.write_bytes(b"scene")
-            entries = [{"source": str(source), "path": "generated/sli008/Hub2012/scene.tscn"}]
-            registry_path = "generated/sli008/Hub2012/resource-uids.json"
+            entries = [{"source": str(source), "path": "generated/world/Hub2012/scene.tscn"}]
+            registry_path = "generated/world/Hub2012/resource-uids.json"
             registry_json = '{"schema":"ov.resource-uid-registry/v1"}'
             registry_bytes = registry_json.encode()
             digest = hashlib.sha256()
@@ -51,19 +51,40 @@ class TestStreaming(unittest.TestCase):
                 "registry_path": f"res://{registry_path}", "registry_sha256": sha(registry_bytes),
                 "entry_count": 2, "entry_sha256": digest.hexdigest(),
             }
-            marker = "SLI009_UID_REGISTRY_RECEIPT " + json.dumps(receipt, separators=(",", ":"))
+            marker = "UID_REGISTRY_RECEIPT " + json.dumps(receipt, separators=(",", ":"))
             parsed = _parse_uid_registry_receipt(marker, "Hub2012", entries, root)
             self.assertEqual(parsed["entry_count"], 2)
             self.assertEqual(parsed["entry_sha256"], digest.hexdigest())
             for bad in (
                 marker + "\n" + marker,
-                "SLI009_UID_REGISTRY_RECEIPT {bad json}",
-                "SLI009_UID_REGISTRY_RECEIPT " + json.dumps({**receipt, "entry_count": 1}),
-                "SLI009_UID_REGISTRY_RECEIPT " + json.dumps({**receipt, "entry_sha256": "0" * 64}),
-                "SLI009_UID_REGISTRY_RECEIPT " + json.dumps({**receipt, "registry_sha256": "0" * 64}),
+                "UID_REGISTRY_RECEIPT {bad json}",
+                "UID_REGISTRY_RECEIPT " + json.dumps({**receipt, "entry_count": 1}),
+                "UID_REGISTRY_RECEIPT " + json.dumps({**receipt, "entry_sha256": "0" * 64}),
+                "UID_REGISTRY_RECEIPT " + json.dumps({**receipt, "registry_sha256": "0" * 64}),
             ):
                 with self.subTest(bad=bad[:80]), self.assertRaises(RuntimeError):
                     _parse_uid_registry_receipt(bad, "Hub2012", entries, root)
+
+    def test_uid_registry_receipt_with_the_retired_prefix_is_still_parsed(self):
+        """Protects: the receipt printed by a compile_streaming_package.gd from before UNB-209 (retired prefix) is
+        parsed like the current one.
+        Truth: the retired prefix is the text the fb6a3ae script printed (`SLI009_UID_REGISTRY_RECEIPT `); the entry
+        digest is computed by hand from the two entries, not by the parser."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "scene.tscn"
+            source.write_bytes(b"scene")
+            entries = [{"source": str(source), "path": "generated/world/Hub2012/scene.tscn"}]
+            registry_path = "generated/world/Hub2012/resource-uids.json"
+            registry_bytes = b'{"schema":"ov.resource-uid-registry/v1"}'
+            digest = hashlib.sha256()
+            for path, data in sorted(((entries[0]["path"], b"scene"), (registry_path, registry_bytes))):
+                digest.update(f"{path}\0{hashlib.sha256(data).hexdigest()}\n".encode())
+            receipt = {"schema": "ov.resource-uid-registry/v1", "world_id": "Hub2012", "registry_path": f"res://{registry_path}",
+                       "registry_sha256": hashlib.sha256(registry_bytes).hexdigest(), "entry_count": 2,
+                       "entry_sha256": digest.hexdigest()}
+            retired = "SLI009_UID_REGISTRY_RECEIPT " + json.dumps(receipt, separators=(",", ":"))
+            self.assertEqual(_parse_uid_registry_receipt(retired, "Hub2012", entries, root)["entry_count"], 2)
 
     def test_overlay_schema_is_owned_by_extracted_package(self):
         from converters.packages.streaming import OVERLAY_SCHEMA
@@ -80,13 +101,13 @@ class TestStreaming(unittest.TestCase):
             self.skipTest("set OVU_CONSUMER_PROJECT_ROOT to the prepared Godot consumer")
         for world in ("Hub2012", "Volcano_Island"):
             with self.subTest(world=world):
-                directory = PROJECT_ROOT / "generated/sli007" / world
+                directory = PROJECT_ROOT / "generated/terrain" / world
                 manifest = json.loads((directory / "manifest.json").read_text())
                 sources = _package_sources(world, PROJECT_ROOT, manifest)
                 self.assertIn(directory / "terrain-world.tscn", sources)
                 self.assertIn(directory / "manifest.json", sources)
                 self.assertIn(directory / "world-records.json", sources)
-                self.assertIn(PROJECT_ROOT / "generated/sli008" / world / "placement_manifest.json", sources)
+                self.assertIn(PROJECT_ROOT / "generated/world" / world / "placement_manifest.json", sources)
 
     def _assert_isolated_pck_loads(self, pck_path, world, temp):
         probe_root = Path(temp) / f"pck-probe-{world}"
@@ -101,9 +122,9 @@ func _initialize():
         return
     var world_id: String = String(args[1]).get_file().get_basename()
     for metadata: String in [
-        "res://generated/sli007/%s/manifest.json" % world_id,
-        "res://generated/sli007/%s/world-records.json" % world_id,
-        "res://generated/sli008/%s/placement_manifest.json" % world_id,
+        "res://generated/terrain/%s/manifest.json" % world_id,
+        "res://generated/terrain/%s/world-records.json" % world_id,
+        "res://generated/world/%s/placement_manifest.json" % world_id,
     ]:
         if not FileAccess.file_exists(metadata):
             quit(6)
@@ -147,7 +168,7 @@ func _textured_count(node):
         count += _textured_count(child)
     return count
 ''', encoding="utf-8")
-        scene_path = f"res://generated/sli008/{world}/{world}.tscn"
+        scene_path = f"res://generated/world/{world}/{world}.tscn"
         run = subprocess.run(["godot", "--headless", "--path", str(probe_root), "--log-file", str(Path(temp) / f"{world}-isolated.log"), "--script", str(probe), "--", str(pck_path), scene_path], capture_output=True, text=True, timeout=120)
         self.assertEqual(run.returncode, 0, run.stdout + "\n" + run.stderr)
         self.assertNotIn("ERROR:", run.stdout + run.stderr)
@@ -186,7 +207,7 @@ func _textured_count(node):
                 manifest = json.loads(Path(result["manifest"]).read_text())
                 self.assertEqual(manifest["base_hash"], result["base_hash"])
                 # asset_count is derived from the converted assets the world asset converter placed.
-                placement = json.loads((PROJECT_ROOT / "generated/sli008" / world / "placement_manifest.json").read_text())
+                placement = json.loads((PROJECT_ROOT / "generated/world" / world / "placement_manifest.json").read_text())
                 self.assertGreater(placement["renderable_asset_count"], 0)
                 self.assertEqual(manifest["asset_count"], placement["renderable_asset_count"], world)
                 provenance = manifest["import_provenance"]
@@ -228,17 +249,17 @@ func _textured_count(node):
         import os
         with tempfile.TemporaryDirectory() as temp:
             project = Path(temp)
-            world_dir = project / "generated/sli008/Hub2012"
+            world_dir = project / "generated/world/Hub2012"
             asset = world_dir / "renderables/abc"
             (asset / "textures").mkdir(parents=True)
             (world_dir / "placement_manifest.json").write_text('{"world_scene": null}\n')
             (world_dir / "world_object_records.json").write_text("{}\n")
             # Protects: UNB-051 a staged package lists the world's sky record.
-            # Truth: the sky record is read by the client at res://generated/sli008/<world>/sky/sky.json
+            # Truth: the sky record is read by the client at res://generated/world/<world>/sky/sky.json
             # (scripts/source_sky.gd), so a package without it silently shows the placeholder sky.
             (world_dir / "sky").mkdir()
             (world_dir / "sky/sky.json").write_text("{}\n")
-            terrain_dir = project / "generated/sli007/Hub2012"
+            terrain_dir = project / "generated/terrain/Hub2012"
             terrain_dir.mkdir(parents=True)
             (terrain_dir / "manifest.json").write_text('{"artifact_hashes": {"terrain-world.tscn": "fixture-hash"}}\n')
             (terrain_dir / "world-records.json").write_text('{"records": []}\n')
@@ -258,8 +279,8 @@ func _textured_count(node):
             ctex = bytes(header) + struct.pack("<I", len(payload)) + payload
             imported = project / ".godot/imported"; imported.mkdir(parents=True)
             (project / ".godot/editor").mkdir(parents=True)
-            mesh_res = "res://generated/sli008/Hub2012/renderables/abc/mesh.obj"
-            tex_res = "res://generated/sli008/Hub2012/renderables/abc/textures/t.webp"
+            mesh_res = "res://generated/world/Hub2012/renderables/abc/mesh.obj"
+            tex_res = "res://generated/world/Hub2012/renderables/abc/textures/t.webp"
             mesh_product = f"mesh.obj-{_h.md5(mesh_res.encode()).hexdigest()}.mesh"
             tex_product = f"t.webp-{_h.md5(tex_res.encode()).hexdigest()}.ctex"
 
@@ -279,9 +300,9 @@ func _textured_count(node):
 
             def write_cache(mesh_md5, tex_md5):
                 (project / ".godot/editor/filesystem_cache10").write_text(
-                    "0123\n::res://generated/sli008/Hub2012/renderables/abc/::0\n"
+                    "0123\n::res://generated/world/Hub2012/renderables/abc/::0\n"
                     f"mesh.obj::Mesh::1::0::0::1::::<><><>0<>0<>{mesh_md5}<>res://.godot/imported/{mesh_product}::uid://a::::\n"
-                    "::res://generated/sli008/Hub2012/renderables/abc/textures/::0\n"
+                    "::res://generated/world/Hub2012/renderables/abc/textures/::0\n"
                     f"t.webp::CompressedTexture2D::2::0::0::1::::<><><>0<>0<>{tex_md5}<>res://.godot/imported/{tex_product}::uid://b::::\n")
 
             params = [("compress/mode", "0"), ("mipmaps/generate", "false"), ("mipmaps/limit", "-1")]
@@ -299,16 +320,16 @@ func _textured_count(node):
             baseline, entries, provenance = plan("base")
             self.assertFalse(any(e["source"].endswith(".import") and e["source"].startswith("res://") for e in entries), "host sidecars must not be packaged")
             self.assertEqual({e["path"] for e in entries}, {
-                "generated/sli007/Hub2012/manifest.json",
-                "generated/sli007/Hub2012/world-records.json",
-                "generated/sli007/Hub2012/terrain-world.tscn",
-                "generated/sli008/Hub2012/world_object_records.json",
-                "generated/sli008/Hub2012/placement_manifest.json",
-                "generated/sli008/Hub2012/sky/sky.json",
-                "generated/sli008/Hub2012/renderables/abc/mesh.obj", "generated/sli008/Hub2012/renderables/abc/mesh.obj.import",
-                "generated/sli008/Hub2012/renderables/abc/textures/t.webp", "generated/sli008/Hub2012/renderables/abc/textures/t.webp.import",
+                "generated/terrain/Hub2012/manifest.json",
+                "generated/terrain/Hub2012/world-records.json",
+                "generated/terrain/Hub2012/terrain-world.tscn",
+                "generated/world/Hub2012/world_object_records.json",
+                "generated/world/Hub2012/placement_manifest.json",
+                "generated/world/Hub2012/sky/sky.json",
+                "generated/world/Hub2012/renderables/abc/mesh.obj", "generated/world/Hub2012/renderables/abc/mesh.obj.import",
+                "generated/world/Hub2012/renderables/abc/textures/t.webp", "generated/world/Hub2012/renderables/abc/textures/t.webp.import",
                 f".godot/imported/{mesh_product}", f".godot/imported/{tex_product}"})
-            staged = (project / "staging-base/generated/sli008/Hub2012/renderables/abc/textures/t.webp.import").read_text()
+            staged = (project / "staging-base/generated/world/Hub2012/renderables/abc/textures/t.webp.import").read_text()
             self.assertNotIn("uid", staged)
             self.assertNotIn("[params]", staged)
             # touch: mtime only
@@ -357,7 +378,7 @@ func _textured_count(node):
             self.assertAlmostEqual(got, want, places=9)
         # Cross-check every corner of real placements against the quaternion
         # the generated scene writes: q = (axis*sin(a/2), cos(a/2)).
-        records_path = PROJECT_ROOT / "generated/sli008/Hub2012/world_object_records.json"
+        records_path = PROJECT_ROOT / "generated/world/Hub2012/world_object_records.json"
         if not records_path.is_file():
             self.skipTest("set OVU_CONSUMER_PROJECT_ROOT to a consumer with prepared world records")
         records = json.loads(records_path.read_text())["records"]

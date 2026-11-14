@@ -4,13 +4,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
+from converters.content_names import WORLD, resolve_layer
 from converters.packages.catalog import WORLD_NAMES, adapt_permission_area, build_all, build_catalog, canonical, source_asset_path, validate_catalog
 
 # ONVERSE_SOURCE_ROOT: read-only source corpus; OV_GENERATED_ROOT: output of the
 # terrain and world asset converters (generated/ layout).
 SOURCE = Path(os.environ["ONVERSE_SOURCE_ROOT"]) if os.environ.get("ONVERSE_SOURCE_ROOT") else None
 GENERATED = Path(os.environ["OV_GENERATED_ROOT"]) if os.environ.get("OV_GENERATED_ROOT") else None
-if SOURCE is None or GENERATED is None or not (GENERATED / "sli008").is_dir():
+if SOURCE is None or GENERATED is None or not resolve_layer(GENERATED, WORLD).is_dir():
     raise unittest.SkipTest("set ONVERSE_SOURCE_ROOT and OV_GENERATED_ROOT (converted terrain and world asset output) to run catalog tests")
 
 def _within(value, spec):
@@ -49,7 +50,7 @@ class TestWorldCatalog(unittest.TestCase):
             for obj in interiors:
                 asset = c["assets"][obj["asset_id"]]
                 assert asset.get("kind") == "interior" and asset["resource"]["collision"]["status"] == "source"
-                meta = json.loads((GENERATED / "sli008" / world / asset["resource"]["metadata"]).read_text())
+                meta = json.loads((resolve_layer(GENERATED, WORLD) / world / asset["resource"]["metadata"]).read_text())
                 assert obj["bounds"] == asset["bounds"] and obj["bounds"]["space"] == "asset_local"
                 for i in range(3):
                     assert obj["bounds"]["godot_min"][i] <= min(meta["bounds"]["min"][i], meta["source_bounds"]["min"][i])

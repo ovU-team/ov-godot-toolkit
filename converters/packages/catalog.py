@@ -16,6 +16,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
+from converters.content_names import STREAMING, TERRAIN, WORLD, format_matches, resolve_layer  # noqa: E402
 from converters.worlds.world_poi_data import packageable_world_names  # noqa: E402
 
 WORLD_NAMES = packageable_world_names()
@@ -87,7 +88,7 @@ def asset_record(asset_id: str, meta: dict[str, Any], generated_world: Path) -> 
     }
     if bounds and bounds.get("coordinate_space") in ("godot_asset_local", "asset_local") and finite_vec(bounds.get("min"), 3) and finite_vec(bounds.get("max"), 3):
         lo = [float(x) for x in bounds["min"]]; hi = [float(x) for x in bounds["max"]]
-        # interiors (sli008.interior-renderable.v1) also record the
+        # interiors (ovu.interior-renderable.v2, or the retired format ID) also record the
         # source Interior boundingBox; the asset-local envelope is the union so
         # it encloses render geometry and every source hull.
         source_bounds = meta.get("source_bounds") if isinstance(meta.get("source_bounds"), dict) else None
@@ -98,7 +99,7 @@ def asset_record(asset_id: str, meta: dict[str, Any], generated_world: Path) -> 
         record["diagnostics"].append({"level": "warning", "code": "asset_bounds_unknown", "message": "No explicit Godot-local asset bounds were proven"})
     for field in ("mesh", "textures", "materials"):
         if field in meta: record["resource"][field] = meta[field]
-    if meta.get("schema") == "sli008.interior-renderable.v1":
+    if format_matches(meta.get("schema"), "ovu.interior-renderable.v2"):
         record["kind"] = "interior"
         record["resource"]["metadata"] = str(Path("interior_assets") / (source_hash + ".json"))
         record["resource"]["scene"] = meta.get("scene")
@@ -411,7 +412,7 @@ def chunk_entries(manifest: dict[str, Any], world: str) -> dict[str, Any]:
 
 def build_catalog(world: str, generated_root: str | Path, source_root: str | Path | None = None) -> dict[str, Any]:
     if world not in WORLD_NAMES: raise ValueError(f"unknown world: {world}")
-    generated = Path(generated_root); gw = generated / "sli008" / world; g7 = generated / "sli007" / world; g9 = generated / "sli009" / world
+    generated = Path(generated_root); gw = resolve_layer(generated, WORLD) / world; g7 = resolve_layer(generated, TERRAIN) / world; g9 = resolve_layer(generated, STREAMING) / world
     records_doc=load_json(gw / "world_object_records.json"); terrain=load_json(g7 / "world-records.json"); manifest=load_json(g9 / "catalog-manifest.json")
     # Static DTS metadata lives in assets/, DIF interior metadata in interior_assets/.
     meta={**index_asset_meta(gw / "assets"), **index_asset_meta(gw / "interior_assets")}; assets={}
@@ -485,7 +486,7 @@ def build_catalog(world: str, generated_root: str | Path, source_root: str | Pat
         chunk["dependency_status"]={dep:("verified" if dep in chunk["resolved_resource_hashes"] else "unresolved") for dep in chunk["dependencies"]}
     unresolved=sum(1 for chunk in chunks.values() for status in chunk["dependency_status"].values() if status == "unresolved")
     if unresolved: diagnostics.append({"level":"warning","code":"package_dependency_closure_unresolved","count":unresolved,"message":"Upstream chunk payloads are retained; unresolved source dependencies remain explicit until SLI-009 regeneration"})
-    catalog={"schema":"sli010.world-catalog.v1","world_id":world,"base_hash":base_hash,"source_root_hash":source_hash,"source_dependency_hash":dependency_hash,"terrain":terrain_record(terrain,g7),"assets":dict(sorted(assets.items())),"objects":dict(sorted(objects.items())),"chunks":chunks,"permission_areas":dict(sorted(permission.items())),"diagnostics":diagnostics}
+    catalog={"schema":"ovu.world-catalog.v2","world_id":world,"base_hash":base_hash,"source_root_hash":source_hash,"source_dependency_hash":dependency_hash,"terrain":terrain_record(terrain,g7),"assets":dict(sorted(assets.items())),"objects":dict(sorted(objects.items())),"chunks":chunks,"permission_areas":dict(sorted(permission.items())),"diagnostics":diagnostics}
     blockers=blocker_record(gw,objects)
     if blockers is not None: catalog["blockers"]=blockers
     catalog["stats"]={"assets":len(assets),"objects":len(objects),"chunks":len(catalog["chunks"]),"permission_areas":len(permission),"placeable_objects":sum(bool(o.get("asset_id") and o.get("bounds") and o.get("transform_valid") and not any(d.get("code") in {"unsupported_object","asset_bounds_unknown","invalid_godot_transform"} for d in o.get("diagnostics",[]))) for o in objects.values())}
@@ -543,7 +544,7 @@ def build_all(generated_root: str | Path, output_dir: str | Path, source_root: s
     result={}
     for world in WORLD_NAMES:
         c=build_catalog(world,generated_root,source_root); p=out / f"{world}.json"; p.write_bytes(canonical(c)); result[world]={"path":p.name,"sha256":sha_file(p),"stats":c["stats"]}
-    index={"schema":"sli010.world-catalog-index.v1","worlds":result}; index_path.write_bytes(canonical(index)); return index
+    index={"schema":"ovu.world-catalog-index.v2","worlds":result}; index_path.write_bytes(canonical(index)); return index
 
 def main() -> int:
     ap=argparse.ArgumentParser(); ap.add_argument("--world",choices=WORLD_NAMES); ap.add_argument("--generated-root",default="generated"); ap.add_argument("--source-root"); ap.add_argument("--output",required=True); args=ap.parse_args()

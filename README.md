@@ -226,13 +226,19 @@ archive and a mission file inside it. The commands below run from the toolkit ch
 `<archive>` is the source archive root. Generation needs Godot and the converter's
 native dependencies. These commands do not prepare those prerequisites.
 
+The folder names under `generated/` and the format IDs, node groups and package magic written into the content
+are the component names listed in `converters/content_names.py` (UNB-209). Content converted before that rename,
+with `sli005` to `sli010` folders and `sliNNN.*` format IDs, is still read by the catalog builder, the package
+unpackers and the native runtime through that table; the packaging scripts `tools/compile_world_package.gd` and
+`tools/compile_streaming_package.gd` preload `tools/content_names.gd`, so a consumer project copies that file with them.
+
 ```sh
-python3 converters/packages/world_packages.py <mission> --output <consumer>/generated/sli005
-python3 converters/terrain/terrain_materials.py <mission> --output <consumer>/generated/sli007 --archive-root <archive>
-python3 converters/packages/static_assets.py <mission> --output <consumer>/generated/sli008
+python3 converters/packages/world_packages.py <mission> --output <consumer>/generated/packages
+python3 converters/terrain/terrain_materials.py <mission> --output <consumer>/generated/terrain --archive-root <archive>
+python3 converters/packages/static_assets.py <mission> --output <consumer>/generated/world
 godot --headless --path <consumer> --editor --import --quit
-python3 converters/packages/streaming.py Hub2012 --input-root <consumer> --output <consumer>/generated/sli009
-python3 converters/packages/catalog.py --world Hub2012 --generated-root <consumer>/generated --source-root <archive> --output <consumer>/generated/sli010/world_catalog/Hub2012.json
+python3 converters/packages/streaming.py Hub2012 --input-root <consumer> --output <consumer>/generated/streaming
+python3 converters/packages/catalog.py --world Hub2012 --generated-root <consumer>/generated --source-root <archive> --output <consumer>/generated/catalog/Hub2012.json
 ```
 
 Use the corresponding mission for `Hub2012` in this example. The world catalog JSON is a
@@ -247,7 +253,7 @@ and refuses corrupt or conflicting stored bytes. Seed with a content-addressed I
 ```sh
 python3 converters/packages/seed_object_storage.py --storage <object_storage_dir> \
   --client-version <client> --toolkit-version <version> --toolkit-revision <revision> \
-  --converter-output <consumer>/generated/sli009/Hub2012 --world Hub2012 --content-addressed
+  --converter-output <consumer>/generated/streaming/Hub2012 --world Hub2012 --content-addressed
 ```
 
 The world ID is `hub2012`; the package ID is its full verified SHA-256. Repeating the

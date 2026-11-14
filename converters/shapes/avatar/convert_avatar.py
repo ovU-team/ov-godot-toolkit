@@ -429,7 +429,7 @@ def _animation_behavior(animations: dict[str, Any], source_root: Path, player_bi
             speed, rule = 0.0, "no_direction_no_velocity_scale"
         actions.append({"index": int(row["index"]), "name": name, "converted": True, "direction_torque": direction, "velocity_scale_speed": speed, "speed_rule": rule, "cyclic": record["cyclic"], "duration": record["duration"]})
     return {
-        "schema": "sli011.torque_action_animation.v1",
+        "schema": "ovu.torque_action_animation.v2",
         "tick_seconds": BINARY_FLOATS[0x8478FC8],
         "actions": actions,
         "move_actions": ["run", "back", "strafeleft", "straferight"],
@@ -477,11 +477,11 @@ func _ready() -> void:
         path = get_script().resource_path.get_base_dir().path_join(path)
     var file := FileAccess.open(path, FileAccess.READ)
     if file == null:
-        push_error("SLI010 avatar package missing: " + path)
+        push_error("Avatar package missing: " + path)
         return
     var package: Dictionary = JSON.parse_string(file.get_as_text())
     if package.is_empty():
-        push_error("SLI010 avatar package is malformed")
+        push_error("Avatar package is malformed")
         return
     animation_behavior = package.get("animation_behavior", {})
     var skeleton: Skeleton3D = get_node_or_null("Skeleton3D")
@@ -724,7 +724,7 @@ def convert_avatar(source: str | Path, output_dir: str | Path, source_root: str 
         diagnostics.append({"code": "mesh_orientation_inconsistent", "severity": "error", **orientation})
     from converters.shapes.avatar.convert_hair import convert_default_hair
     default_hair = convert_default_hair(source_root_path, output, shape, read_shape_file, _vector, _surfaces, bones)
-    package = {"schema": "sli010.avatar.v1", "source": {"dts": {"path": shape_rel, "sha256": _sha(source_path), "version": shape.source_version, "span": player_span}, "player_binding": {"path": "onverse/server/scripts/playerData.cs", "sha256": _sha(player_binding), "span": player_span}, "animation_binding": {"path": "onverse/common/avatarAnimation.cs", "sha256": _sha(source_binding), "constructor_span": constructor_span}}, "rig": {"bones": bones, "source_node_count": len(shape.nodes)}, "materials": materials, "meshes": meshes, "default_hair": default_hair, "mesh_orientation": orientation, "animations": {k: animations[k] for k in sorted(animations)}, "animation_behavior": behavior, "diagnostics": diagnostics, "unsupported": ["clothing customization", "non-male avatar constructors", "DTS decal and sorted mesh variants", "DSQ triggers and blend layering", "swim action rows (no swimming in the pilot)"], "deferred": ["collision", "network replication", "server authority"]}
+    package = {"schema": "ovu.avatar.v2", "source": {"dts": {"path": shape_rel, "sha256": _sha(source_path), "version": shape.source_version, "span": player_span}, "player_binding": {"path": "onverse/server/scripts/playerData.cs", "sha256": _sha(player_binding), "span": player_span}, "animation_binding": {"path": "onverse/common/avatarAnimation.cs", "sha256": _sha(source_binding), "constructor_span": constructor_span}}, "rig": {"bones": bones, "source_node_count": len(shape.nodes)}, "materials": materials, "meshes": meshes, "default_hair": default_hair, "mesh_orientation": orientation, "animations": {k: animations[k] for k in sorted(animations)}, "animation_behavior": behavior, "diagnostics": diagnostics, "unsupported": ["clothing customization", "non-male avatar constructors", "DTS decal and sorted mesh variants", "DSQ triggers and blend layering", "swim action rows (no swimming in the pilot)"], "deferred": ["collision", "network replication", "server authority"]}
     data = (json.dumps(package, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
     (output / "avatar.json").write_bytes(data)
     (output / "skin.base.m.jpg").write_bytes(default_skin.read_bytes())

@@ -64,7 +64,7 @@ class TestCollisionOnlyStatic(unittest.TestCase):
         self.assertEqual(written, [])
         self.assertEqual(record["renderable"]["mesh"]["obj"], "")
         self.assertTrue(next(iter(meta.values()))["resource"].endswith("collision.tres"))
-        self.assertIn("sli008_placed_static_collision", scene)
+        self.assertIn("placed_static_collision", scene)
         self.assertIn(f'metadata/object_id = "{record["object_id"]}"', scene)
 
 

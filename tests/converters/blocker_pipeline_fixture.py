@@ -65,15 +65,15 @@ def build(directory: Path) -> Path:
     mission = directory / f"{WORLD}.builder.mis"
     mission.write_text(MISSION, encoding="utf-8")
     generated = directory / "generated"
-    compile_world(mission, generated / "sli008")
-    stub7 = generated / "sli007" / WORLD
+    compile_world(mission, generated / "world")
+    stub7 = generated / "terrain" / WORLD
     stub7.mkdir(parents=True, exist_ok=True)
     (stub7 / "world-records.json").write_bytes(canonical({"records": [], "terrain_assets": []}))
-    stub9 = generated / "sli009" / WORLD
+    stub9 = generated / "streaming" / WORLD
     stub9.mkdir(parents=True, exist_ok=True)
     (stub9 / "catalog-manifest.json").write_bytes(canonical({"base_hash": "0" * 64, "chunks": []}))
     catalog = build_catalog(WORLD, generated)
-    path = generated / "sli010" / "world_catalog" / f"{WORLD}.json"
+    path = generated / "catalog" / f"{WORLD}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(canonical(catalog))
     return path

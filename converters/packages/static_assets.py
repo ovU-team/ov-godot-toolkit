@@ -23,6 +23,7 @@ from typing import Any
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+from converters.content_names import WORLD, current_path  # noqa: E402
 from converters.terrain.terrain_materials import parse_world_records  # noqa: E402
 from converters.terrain.liquids import convert_water_block  # noqa: E402
 from converters.images.texture_import_sidecar import write_mipmapped_texture_import_sidecar  # noqa: E402
@@ -34,8 +35,8 @@ from converters.dtslib_loader import require_dtslib  # noqa: E402
 require_dtslib()
 from dtslib import PRIM_FAN, PRIM_NO_MATERIAL, PRIM_STRIP, PRIM_TYPE_MASK, read_shape_file  # noqa: E402
 
-SCHEMA = "sli008.static-placement.v1"
-RENDERABLE_REPRESENTATION = "sli008.renderable.v9"
+SCHEMA = "ovu.static-placement.v2"
+RENDERABLE_REPRESENTATION = "ovu.renderable.v10"
 SUPPORTED_METADATA = {"ClientEditSky", "ClientEditSun", "ClientEditPOI", "ClientEditPoiPoint", "ClientEditHomeArea", "ClientEditHomePoint"}
 INTERIOR_CLASSES = {"InteriorInstance", "ClientEditInteriorInstance"}
 INTERACTIVE_CLASS = "ClientEditInteractiveObject"
@@ -169,7 +170,7 @@ def reconcile_chunk_key(record: dict[str, Any]) -> str:
         raise ValueError("source XY and Godot X/-Z chunk frames disagree")
     calculated=f"{raw_xy[0]}:{raw_xy[1]}"; original=record.get("chunk_key")
     if original!=calculated:
-        record["sli007_chunk_key"]=original
+        record["source_chunk_key"]=original
         record["chunk_key"]=calculated
         record.setdefault("diagnostics",[]).append({"level":"warning","code":"chunk_key_reconciled","source_chunk_key":original,"chunk_key":calculated,"basis":"floor(source_x/256):floor(source_y/256)=floor(godot_x/256):floor(-godot_z/256)"})
     record["chunk_key_frame"]="source_xy_256_equal_godot_x_neg_z_256"
@@ -894,7 +895,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
     bound_points=collision_vertices if collision_only else verts
     bounds={"min":[min(v[i] for v in bound_points) for i in range(3)],"max":[max(v[i] for v in bound_points) for i in range(3)],"coordinate_space":"godot_asset_local"}
     skipped_empty=[d["name"] for d in collision_rows if d.get("status")=="empty"]
-    collision_doc={"schema":"sli008.collision.v1","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"coordinate_basis":"source_dts_to_godot_once","detail_ranges":detail_rows,"details":collision_rows,"diagnostics":collision_diagnostics,"skipped_empty_details":skipped_empty}
+    collision_doc={"schema":"ovu.collision.v2","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"coordinate_basis":"source_dts_to_godot_once","detail_ranges":detail_rows,"details":collision_rows,"diagnostics":collision_diagnostics,"skipped_empty_details":skipped_empty}
     collision_status=_collision_asset_status(collision_rows)
     if collision_status=="source":
         collision_dir=out_world/"collisions"/digest; collision_dir.mkdir(parents=True,exist_ok=True)
@@ -909,7 +910,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         collision_doc["status"]="unsupported"
         collision_doc["diagnostics"].append({"code":"collision_detail_absent","message":"No explicit Collision-* detail exists in source DTS."})
     if collision_only and collision_status!="source": raise ValueError("DTS contains no supported static renderable geometry")
-    document={"collision_only":collision_only,"schema":"sli008.renderable.v1","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"mesh":{"obj":"" if collision_only else str(obj_path.relative_to(out_world)),"mtl":"" if collision_only else str(mtl_path.relative_to(out_world)),"sha256":None if collision_only else sha(obj_path),"material_slots":surface_slots,"surface_order":surface_order,"vertex_count":len(verts),"triangle_count":len(faces),"has_normals":True,"has_uvs":bool(uvs),"uv_animation":uv_animation,"orientation":{"torque_front_face":"GL_CW","godot_front_face":"clockwise","obj_face_order":"a,c,b (Godot OBJ importer swaps corners 0 and 1)","normal_agreement_triangles":agreement,"triangle_count":len(faces),"repaired_zero_normals":repaired_normals}},"representation":RENDERABLE_REPRESENTATION,"bounds":bounds,"textures":textures,"materials":materials,"conversion_blockers":conversion_blockers,"collision":collision_doc,"diagnostics":material_diag}
+    document={"collision_only":collision_only,"schema":"ovu.renderable.v2","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"mesh":{"obj":"" if collision_only else str(obj_path.relative_to(out_world)),"mtl":"" if collision_only else str(mtl_path.relative_to(out_world)),"sha256":None if collision_only else sha(obj_path),"material_slots":surface_slots,"surface_order":surface_order,"vertex_count":len(verts),"triangle_count":len(faces),"has_normals":True,"has_uvs":bool(uvs),"uv_animation":uv_animation,"orientation":{"torque_front_face":"GL_CW","godot_front_face":"clockwise","obj_face_order":"a,c,b (Godot OBJ importer swaps corners 0 and 1)","normal_agreement_triangles":agreement,"triangle_count":len(faces),"repaired_zero_normals":repaired_normals}},"representation":RENDERABLE_REPRESENTATION,"bounds":bounds,"textures":textures,"materials":materials,"conversion_blockers":conversion_blockers,"collision":collision_doc,"diagnostics":material_diag}
     if not collision_only: _write_obj_import_sidecar(obj_path)
     for frame in (uv_animation or {}).get("frame_meshes", []):
         _write_obj_import_sidecar(out_world / frame["path"])
@@ -920,7 +921,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
 # ---------------------------------------------------------------------------
 # DIF interiors (ClientEditInteriorInstance)
 # ---------------------------------------------------------------------------
-INTERIOR_REPRESENTATION = "sli008.interior.v3"
+INTERIOR_REPRESENTATION = "ovu.interior.v4"
 
 
 def _interior_material(slot: int, name: str, dif_path: Path, asset_dir: Path, out_world: Path, texture_index: dict[str,list[Path]], used: bool) -> tuple[dict[str,Any], list[dict[str,Any]]]:
@@ -1066,7 +1067,7 @@ def export_dif(path: Path, source_ref: str, out_world: Path, texture_index: dict
     bb=it.bounding_box  # Torque minX,minY,minZ,maxX,maxY,maxZ
     source_bounds={"min":[bb[0],bb[2],-bb[4]],"max":[bb[3],bb[5],-bb[1]],"coordinate_space":"godot_asset_local","origin":"Interior boundingBox"}
     used_names=[it.material_names[s] for s in order]
-    document={"schema":"sli008.interior-renderable.v1","representation":INTERIOR_REPRESENTATION,
+    document={"schema":"ovu.interior-renderable.v2","representation":INTERIOR_REPRESENTATION,
               "source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size,"resource_version":res.version,"interior_version":it.version,"detail_levels":len(res.detail_levels)},
               "reader":{"module":"converters/interiors/dif/reader.py","reference":"HiGuyMB/dif (BSD-3-Clause), verified against onverse.bin Interior::read 0x82f4c50","trailing_bytes":res.trailing_bytes,"skipped_features":res.skipped_features},
               "mesh":{"obj":str(obj_path.relative_to(out_world)),"mtl":str((asset_dir/"mesh.mtl").relative_to(out_world)),"sha256":sha(obj_path),"surface_order":order,"vertex_count":len(pos),"triangle_count":len(mesh.triangles),"surface_count":len(it.surfaces),"orientation":mesh.orientation,"uv":"texgen planeX/planeY in Torque object space; Godot v = t"},
@@ -1074,7 +1075,7 @@ def export_dif(path: Path, source_ref: str, out_world: Path, texture_index: dict
               "scene":{"path":str(scene_path.relative_to(out_world)),"sha256":sha(scene_path)},
               "bounds":bounds,"source_bounds":source_bounds,
               "materials":materials,"used_material_names":used_names,"conversion_blockers":blockers,
-              "collision":{"schema":"sli008.collision.v1","status":"source" if hulls else "empty","source":"InteriorConvex hulls","coordinate_basis":"source_dif_to_godot_once","hull_count":len(it.convex_hulls),"shape_count":len(hulls),"diagnostics":hull_diags}}
+              "collision":{"schema":"ovu.collision.v2","status":"source" if hulls else "empty","source":"InteriorConvex hulls","coordinate_basis":"source_dif_to_godot_once","hull_count":len(it.convex_hulls),"shape_count":len(hulls),"diagnostics":hull_diags}}
     meta_path.write_bytes(canonical(document))
     return document
 
@@ -1102,9 +1103,10 @@ def _project_relative(world_dir: Path, consumer_root: Path | None, world: str) -
 
     Taken from the project that holds the output, never from the process's working directory: a run started from
     the repository root once wrote res://client/generated/... and the liquid materials were missing from the package.
+    A folder that still has a retired layer name is written under the current one (converters/content_names.py).
     """
-    try: return world_dir.resolve().relative_to(consumer_root.resolve()) if consumer_root else Path("generated/sli008")/world
-    except ValueError: return Path("generated/sli008")/world
+    try: return current_path(world_dir.resolve().relative_to(consumer_root.resolve())) if consumer_root else Path("generated")/WORLD/world
+    except ValueError: return Path("generated")/WORLD/world
 
 
 def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_prefix: Path,
@@ -1151,7 +1153,7 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
         half=angle*0.5
         qx,qy,qz,qw=(axis[0]*math.sin(half),axis[1]*math.sin(half),axis[2]*math.sin(half),math.cos(half))
         node="Interior_"+re.sub(r"[^A-Za-z0-9_]","_",r["object_id"])
-        lines += [f'[node name="{node}" parent="." groups=["sli008_placed_interior"] instance=ExtResource("{interior_ids[r["interior_renderable"]["scene"]]}")]',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/interior_hash = "{r["interior_renderable"]["asset_hash"]}"','']
+        lines += [f'[node name="{node}" parent="." groups=["placed_interior"] instance=ExtResource("{interior_ids[r["interior_renderable"]["scene"]]}")]',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/interior_hash = "{r["interior_renderable"]["asset_hash"]}"','']
         lm=r.get("interior_lightmaps")
         if lm and lm["overrides"]:
             # The placed scene instances interior_lightmapped.tscn, which instances the GLB;
@@ -1172,7 +1174,7 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
         if not collision_only:
             rid=ids[r["renderable"]["mesh"]["obj"]]
             interactive=r.get("class")==INTERACTIVE_CLASS
-            group="sli008_placed_interactive" if interactive else "sli008_placed_static"
+            group="placed_interactive" if interactive else "placed_static"
             lines += [f'[node name="{node}" type="{node_class}" parent="." groups=["{group}"]]',f'mesh = ExtResource("{rid}")',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/bounds = {json.dumps(r["bounds"],separators=(",",":")) if r["bounds"] else "null"}',*([f'metadata/datablock = {json.dumps(str(r["properties"].get("dataBlock","")))}'] if interactive else []),'']
             order={slot:i for i,slot in enumerate(r["renderable"]["mesh"].get("surface_order",[]))}
             for material in sorted((x for x in r["renderable"].get("materials",[]) if x.get("used_by_surface") and x.get("godot_resource")),key=lambda x:order.get(x["material_slot"],x["material_slot"])):
@@ -1187,7 +1189,7 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
         collision=r["renderable"].get("collision",{})
         if collision.get("status")=="source" and collision.get("shape_resource"):
             cid=collision_ids[collision["shape_resource"]]
-            lines += [f'[node name="Collision_{node[7:]}" type="StaticBody3D" parent="." groups=["sli008_placed_static_collision"]]',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/collision_sha256 = "{collision["shape_sha256"]}"','',f'[node name="CollisionShape3D" type="CollisionShape3D" parent="Collision_{node[7:]}"]',f'shape = ExtResource("{cid}")','']
+            lines += [f'[node name="Collision_{node[7:]}" type="StaticBody3D" parent="." groups=["placed_static_collision"]]',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/collision_sha256 = "{collision["shape_sha256"]}"','',f'[node name="CollisionShape3D" type="CollisionShape3D" parent="Collision_{node[7:]}"]',f'shape = ExtResource("{cid}")','']
     for r in records:
         liquid=r.get("liquid_renderable")
         if not liquid: continue
@@ -1195,7 +1197,7 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
         half=angle*0.5
         qx,qy,qz,qw=(axis[0]*math.sin(half),axis[1]*math.sin(half),axis[2]*math.sin(half),math.cos(half))
         node="Liquid_"+re.sub(r"[^A-Za-z0-9_]","_",r["object_id"])
-        lines += [f'[node name="{node}" type="MeshInstance3D" parent="." groups=["sli008_placed_liquid"]]','mesh = SubResource("SourceLiquidPlane")',f'material_override = ExtResource("{liquid_ids[liquid["material_resource"]]}")',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/source_liquid_schema = "{liquid["schema"]}"','']
+        lines += [f'[node name="{node}" type="MeshInstance3D" parent="." groups=["placed_liquid"]]','mesh = SubResource("SourceLiquidPlane")',f'material_override = ExtResource("{liquid_ids[liquid["material_resource"]]}")',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/source_liquid_schema = "{liquid["schema"]}"','']
     target.parent.mkdir(parents=True,exist_ok=True); target.write_text("\n".join(lines),encoding="utf-8")
     return sum(1 for r in records if r.get("renderable") or r.get("liquid_renderable"))
 
@@ -1467,14 +1469,14 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
         records.append(r)
     diagnostics.extend(blocker_doc["diagnostics"])
     records_path=world_dir/"world_object_records.json"
-    records_doc={"schema":"sli008.world-object-records.v1","world_id":world,"source":doc["source"],"records":records,"diagnostics":doc.get("diagnostics",[])}
+    records_doc={"schema":"ovu.world-object-records.v2","world_id":world,"source":doc["source"],"records":records,"diagnostics":doc.get("diagnostics",[])}
     records_path.write_bytes(canonical(records_doc))
     scene=world_dir/(world+".tscn")
     project_relative=_project_relative(world_dir,consumer_root,world)
     animation_node_class=_uv_animation_node_class(consumer_root) if any(r.get("renderable",{}).get("mesh",{}).get("uv_animation") for r in records) else "MeshInstance3D"
     actual=_scene_for(world,records,scene,project_relative,animation_node_class)
     if actual!=placed+placed_liquids: raise AssertionError("scene placement count diverges from converted geometry")
-    scene_interiors=scene.read_text(encoding="utf-8").count('groups=["sli008_placed_interior"]')
+    scene_interiors=scene.read_text(encoding="utf-8").count('groups=["placed_interior"]')
     if scene_interiors!=placed_interiors: raise AssertionError("scene interior placement count diverges from converted interiors")
     manifest={"schema":SCHEMA,"world_id":world,"source_file":source.name,"source_hash":full_hash,"chunk_key_frame":"floor(source_x/256):floor(source_y/256)=floor(godot_x/256):floor(-godot_z/256)","source_object_count":len(records),"metadata_accounted_count":len(records),"actually_placed_geometry_count":actual,"actually_placed_liquid_count":placed_liquids,"actually_placed_interior_count":placed_interiors,"interior_record_count":sum(r["class"] in INTERIOR_CLASSES for r in records),"renderable_asset_count":sum(1 for a in asset_cache.values() if "error" not in a and not a.get("conversion_blockers")),"interior_asset_count":sum(1 for a in dif_cache.values() if "error" not in a and not a.get("conversion_blockers")),"retained_interior_asset_count":len(interior_cache),"blocked_record_count":sum(r.get("disposition")=="blocked" for r in records),"unsupported_record_count":sum(r.get("disposition")=="unsupported" for r in records),"world_scene":scene.name,"world_scene_sha256":sha(scene),"records_file":records_path.name,"records_sha256":sha(records_path),"diagnostics":diagnostics,"interior_lightmaps":{"terrain_lightmap":("terrain_lightmap/terrain_lightmap.json" if lm_terrain is not None else None),"cache":lm_source,"applied_count":sum(1 for r in records if (r.get("interior_lightmaps") or {}).get("status")=="applied")},"deduplicated_assets":[{"sha256":k,"status":"blocked" if "error" in v or v.get("conversion_blockers") else "converted","error":v.get("error"),"conversion_blockers":v.get("conversion_blockers",[])} for k,v in sorted(asset_cache.items())],"deduplicated_interiors":[{"sha256":k,"status":"blocked" if "error" in v or v.get("conversion_blockers") else "converted","source_reference":v.get("source",{}).get("reference"),"error":v.get("error"),"conversion_blockers":v.get("conversion_blockers",[]),"skipped_features":v.get("reader",{}).get("skipped_features",[]),"orientation":v.get("mesh",{}).get("orientation"),"collision_shapes":v.get("collision",{}).get("shape_count")} for k,v in sorted(dif_cache.items())],"retained_interior_assets":[v for _,v in sorted(interior_cache.items())],"dif_reader_attribution":"converters/interiors/dif reader ported from HiGuyMB/dif (BSD-3-Clause); see tools/third_party/higuy_dif/NOTICE"}
     manifest["semantic_records"]={"file":"world_semantics.json","sha256":sha(semantics_path),"schema":semantics["schema"],"counts":semantics["counts"],"error_count":sum(d["level"]=="error" for d in semantics["diagnostics"])}

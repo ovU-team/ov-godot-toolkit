@@ -83,7 +83,7 @@ class TestInteractiveObjectShapes(unittest.TestCase):
         self.assertEqual(list(meta), [placed["asset_id"]])
         text = scene.read_text()
         node = next(b for b in text.split("\n\n") if f'metadata/object_id = "{placed["object_id"]}"' in b and "[node" in b and "MeshInstance3D" in b)
-        self.assertIn('groups=["sli008_placed_interactive"]', node)
+        self.assertIn('groups=["placed_interactive"]', node)
         self.assertIn('metadata/datablock = "DB_5420"', node)
 
     def test_unresolved_datablock_stays_an_unsupported_record(self):

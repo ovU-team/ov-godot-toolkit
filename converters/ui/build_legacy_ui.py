@@ -17,6 +17,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / 'converters' / 'ui'))  # gui_converter_pilot imports ui_profiles as a top-level module
+from converters.content_names import TERRAIN, resolve_layer
 from converters.ui.ui_conversion import convert_corpus
 from converters.ui.gui_converter_pilot import _extract_directory_registrations, command_registry_key, TorqueBitmapResolver
 
@@ -126,7 +127,7 @@ def build(source: Path, project: Path, world_records_root: Path | None = None) -
     qualities = [{'label': label, 'id': int(identifier)} for label, identifier in re.findall(r'OptQualityMenu\.add\("([^"]+)",\s*(\d+)\)', quality_text)]
     commands = ['CC_Quit();', 'CC_Logout();', 'ShowDirectory();', 'ShowOptions();', 'MainChatHUD.focus();', 'optionsDlg.applyGraphics();']
     points = {}
-    records_root = world_records_root or project / 'generated/sli007'
+    records_root = world_records_root or resolve_layer(project / 'generated', TERRAIN)
     for world in ('Hub2012', 'Volcano_Island'):
         records_path = records_root / world / 'world-records.json'
         points[world] = {}

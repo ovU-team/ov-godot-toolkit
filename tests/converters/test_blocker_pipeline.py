@@ -45,7 +45,7 @@ class BlockerPipelineTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.catalog_path = build(self.root)
-        self.world = self.root / "generated" / "sli008" / WORLD
+        self.world = self.root / "generated" / "world" / WORLD
 
     def tearDown(self):
         self.temp.cleanup()
@@ -95,7 +95,7 @@ class BlockerPipelineTests(unittest.TestCase):
         """Protects: the client's world package includes the blocker records and scene, so
         the client loads the same verified file the authority does.
         Truth: the catalog's records_file and scene paths, which both consumers read
-        relative to generated/sli008/<world>."""
+        relative to generated/world/<world>."""
         from converters.packages.streaming import _package_sources
         catalog = json.loads(self.catalog_path.read_text())
         packaged = {path.relative_to(self.world).as_posix() for path in _package_sources(WORLD, self.root, {})

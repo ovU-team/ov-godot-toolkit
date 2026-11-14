@@ -27,6 +27,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from converters.content_names import PACKAGES, resolve_layer, strip_magic, with_magic  # noqa: E402
+
 SUPPORTED = {
     "ClientEditTerrainBlock": "terrain",
     "ClientEditTSStatic": "static",
@@ -342,7 +344,7 @@ def parse_builder_mis(source: str | Path) -> dict[str, Any]:
         level = "warning" if depth == auto_closed else "error"
         diagnostics.append({"level": level, "code": "unbalanced_braces" if level == "error" else "unbalanced_braces_auto_closed", "message": f"brace depth {depth}"})
     unsupported_count = sum(record["disposition"] == "unsupported" for record in records)
-    return {"schema": "sli005.world-ir.v1", "source": {"path": source_name, "name": source_name, "sha256": hashlib.sha256(raw_bytes).hexdigest(), "bytes": len(raw_bytes)}, "records": records, "diagnostics": diagnostics, "stats": {"objects": len(records), "supported": len(records) - unsupported_count, "unsupported": unsupported_count}}
+    return {"schema": "ovu.world-ir.v2", "source": {"path": source_name, "name": source_name, "sha256": hashlib.sha256(raw_bytes).hexdigest(), "bytes": len(raw_bytes)}, "records": records, "diagnostics": diagnostics, "stats": {"objects": len(records), "supported": len(records) - unsupported_count, "unsupported": unsupported_count}}
 
 def _png16_grayscale(width: int, height: int, samples: list[int]) -> bytes:
     if width <= 0 or height <= 0 or len(samples) != width * height:
@@ -508,8 +510,9 @@ def package_world(ir: dict[str, Any], output_dir: str | Path, source_path: str |
             except (OSError, ValueError, UnicodeError, struct.error) as error:
                 record["terrain_import_diagnostic"] = {"status": "blocked", "code": "terrain_decode_failed", "message": str(error), "source_reference": source_ref}
         # The avatar conversion sits beside the world folders when --output is
-        # <consumer>/generated/sli005, and under <output>/generated/sli005 otherwise.
-        avatar_source = next((c for c in (root / "avatar/male-bind-pose.json", root / "generated/sli005/avatar/male-bind-pose.json") if c.is_file()), root / "avatar/male-bind-pose.json")
+        # <consumer>/generated/packages, and under <output>/generated/packages otherwise; a consumer that still
+        # uses the retired folder name is read too (converters/content_names.py).
+        avatar_source = next((c for c in (root / "avatar/male-bind-pose.json", resolve_layer(root / "generated", PACKAGES) / "avatar/male-bind-pose.json") if c.is_file()), root / "avatar/male-bind-pose.json")
         if not avatar_source.is_file():
             raise ValueError("representative AvatarMale DTS conversion output is missing")
         avatar_dir = world_dir / "avatar"
@@ -562,7 +565,7 @@ def package_world(ir: dict[str, Any], output_dir: str | Path, source_path: str |
     chunk_payloads: list[dict[str, Any]] = []
     chunks_root.mkdir(parents=True, exist_ok=True)
     for key in sorted(chunk_records):
-        payload = _canonical_bytes({"schema": "sli005.chunk-payload.v1", "world": world_name, "chunk": key, "records": sorted(chunk_records[key], key=lambda item: item["id"])})
+        payload = _canonical_bytes({"schema": "ovu.chunk-payload.v2", "world": world_name, "chunk": key, "records": sorted(chunk_records[key], key=lambda item: item["id"])})
         chunk_stem = key.replace(":", "_")
         json_name = f"chunks/{chunk_stem}.json"
         zstd_name = f"chunks/{chunk_stem}.zst"
@@ -570,23 +573,22 @@ def package_world(ir: dict[str, Any], output_dir: str | Path, source_path: str |
         encoded = encode_zstd(payload)
         (world_dir / zstd_name).write_bytes(encoded)
         chunk_payloads.append({"chunk": key, "payload": json_name, "transport": zstd_name, "uncompressed_sha256": hashlib.sha256(payload).hexdigest(), "uncompressed_bytes": len(payload), "transport_sha256": hashlib.sha256(encoded).hexdigest()})
-    chunk_index = {"schema": "sli005.chunk-index.v2", "world": world_name, "source_hash": content_hash, "chunk_size": 256, "chunks": chunk_payloads}
+    chunk_index = {"schema": "ovu.chunk-index.v3", "world": world_name, "source_hash": content_hash, "chunk_size": 256, "chunks": chunk_payloads}
     chunk_index_path = world_dir / "chunk-index.json"
     chunk_index_path.write_bytes(_canonical_bytes(chunk_index))
     # Include the actual avatar package at a stable virtual resource path.
     pack_path, pack_entries = _run_pck_builder(world_name, root)
     pck_hash = hashlib.sha256(pack_path.read_bytes()).hexdigest()
     artifact_hashes = {path.relative_to(world_dir).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(world_dir.rglob("*")) if path.is_file() and path.name not in {"base.pck", "manifest.json", "world_manifest.json"}}
-    package_manifest = {"schema": "sli005.world-package.v2", "world": world_name, "source": ir["source"], "ir_sha256": content_hash, "base_hash": pck_hash, "base_pck": "base.pck", "record_count": len(ir["records"]), "chunk_index_sha256": hashlib.sha256(chunk_index_path.read_bytes()).hexdigest(), "chunks": chunk_payloads, "terrain_assets": terrain_assets, "resource_hashes": artifact_hashes, "mount_root": f"res://world_packages/{world_name}/", "pck_sha256": pck_hash, "pck_resources": [entry["path"] for entry in pack_entries], "capabilities": {"terrain_height": "source_unit_rf32", "terrain_material_control": "blocked_unresolved_mapping", "terrain_opaque_suffix": "preserved_opaque_bytes", "static_dts": "not_yet_compiled", "avatar": "converted_static_bind_pose", "package": "compiled_godot_pck"}, "transport": {"codec": "zstd", "networking": "disabled", "integrity": "uncompressed_size_and_sha256"}}
+    package_manifest = {"schema": "ovu.world-package.v3", "world": world_name, "source": ir["source"], "ir_sha256": content_hash, "base_hash": pck_hash, "base_pck": "base.pck", "record_count": len(ir["records"]), "chunk_index_sha256": hashlib.sha256(chunk_index_path.read_bytes()).hexdigest(), "chunks": chunk_payloads, "terrain_assets": terrain_assets, "resource_hashes": artifact_hashes, "mount_root": f"res://world_packages/{world_name}/", "pck_sha256": pck_hash, "pck_resources": [entry["path"] for entry in pack_entries], "capabilities": {"terrain_height": "source_unit_rf32", "terrain_material_control": "blocked_unresolved_mapping", "terrain_opaque_suffix": "preserved_opaque_bytes", "static_dts": "not_yet_compiled", "avatar": "converted_static_bind_pose", "package": "compiled_godot_pck"}, "transport": {"codec": "zstd", "networking": "disabled", "integrity": "uncompressed_size_and_sha256"}}
     manifest_path = world_dir / "manifest.json"
     manifest_path.write_bytes(_canonical_bytes(package_manifest))
     project_root = _godot_project_root(Path(output_dir))
-    # The "compiler.tool" string below is written into world_manifest.json; it keeps the pre-rename module name
-    # until UNB-209 step 4 changes the names inside converted content.
     converter_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    terrain_pin = project_root / "generated/sli005/dependency/terrain3d-pin.json"
-    dts_pin = project_root / "generated/sli005/dependency/dtslib-provenance.json"
-    world_manifest = {"schema": "sli005.world-manifest.v1", "world": world_name, "base_pck": "base.pck", "base_pck_sha256": pck_hash, "base_hash": pck_hash, "mount_root": f"res://world_packages/{world_name}/", "source": ir["source"], "compiler": {"tool": "converters/packages/sli005_world_packages.py", "sha256": converter_hash}, "dependencies": {"terrain3d_pin_sha256": hashlib.sha256(terrain_pin.read_bytes()).hexdigest() if terrain_pin.is_file() else None, "dtslib_pin_sha256": hashlib.sha256(dts_pin.read_bytes()).hexdigest() if dts_pin.is_file() else None}, "resource_hashes": artifact_hashes, "capabilities": package_manifest["capabilities"]}
+    pin_root = resolve_layer(project_root / "generated", PACKAGES) / "dependency"
+    terrain_pin = pin_root / "terrain3d-pin.json"
+    dts_pin = pin_root / "dtslib-provenance.json"
+    world_manifest = {"schema": "ovu.world-manifest.v2", "world": world_name, "base_pck": "base.pck", "base_pck_sha256": pck_hash, "base_hash": pck_hash, "mount_root": f"res://world_packages/{world_name}/", "source": ir["source"], "compiler": {"tool": "converters/packages/world_packages.py", "sha256": converter_hash}, "dependencies": {"terrain3d_pin_sha256": hashlib.sha256(terrain_pin.read_bytes()).hexdigest() if terrain_pin.is_file() else None, "dtslib_pin_sha256": hashlib.sha256(dts_pin.read_bytes()).hexdigest() if dts_pin.is_file() else None}, "resource_hashes": artifact_hashes, "capabilities": package_manifest["capabilities"]}
     world_manifest_path = world_dir / "world_manifest.json"
     world_manifest_path.write_bytes(_canonical_bytes(world_manifest))
     return {"world": world_name, "world_dir": str(world_dir), "manifest": str(manifest_path), "world_manifest": str(world_manifest_path), "base_pck": str(pack_path), "ir": str(ir_path), "chunk_index": str(chunk_index_path), "base_hash": pck_hash, "record_count": len(ir["records"]), "ir_sha256": content_hash}
@@ -600,7 +602,7 @@ def convert_world(source: str | Path, output_dir: str | Path) -> dict[str, Any]:
 
 def convert_worlds(sources: Iterable[str | Path], output_dir: str | Path) -> dict[str, Any]:
     results = [convert_world(source, output_dir) for source in sorted((Path(s) for s in sources), key=lambda p: p.name)]
-    index = {"schema": "sli005.world-index.v2", "packages": [{"world": result["world"], "base_hash": result["base_hash"], "record_count": result["record_count"], "manifest": f"{result['world']}/manifest.json", "world_manifest": f"{result['world']}/world_manifest.json", "base_pck": f"{result['world']}/base.pck", "ir": f"{result['world']}/world.ir.json", "chunk_index": f"{result['world']}/chunk-index.json"} for result in results]}
+    index = {"schema": "ovu.world-index.v3", "packages": [{"world": result["world"], "base_hash": result["base_hash"], "record_count": result["record_count"], "manifest": f"{result['world']}/manifest.json", "world_manifest": f"{result['world']}/world_manifest.json", "base_pck": f"{result['world']}/base.pck", "ir": f"{result['world']}/world.ir.json", "chunk_index": f"{result['world']}/chunk-index.json"} for result in results]}
     path = Path(output_dir) / "index.json"
     path.write_bytes(_canonical_bytes(index))
     return {"index": str(path), "packages": results}
@@ -651,7 +653,7 @@ def create_overlay(base: dict[str, Any], placements: Iterable[dict[str, Any]], a
     if any(not item for item in ids) or len(set(ids)) != len(ids):
         raise ValueError("overlay placement ids must be present and unique")
     records.sort(key=lambda item: item["id"])
-    return {"schema": "sli005.world-overlay.v1", "area": area, "area_bounds": bounds, "permission_basis": "manual_local_grant", "base_hash": base_hash, "placements": records}
+    return {"schema": "ovu.world-overlay.v2", "area": area, "area_bounds": bounds, "permission_basis": "manual_local_grant", "base_hash": base_hash, "placements": records}
 
 
 def apply_overlay(base: dict[str, Any], overlay: dict[str, Any], area_permission: bool | dict[str, bool] = True) -> dict[str, Any]:
@@ -689,16 +691,17 @@ def encode_zstd(payload: bytes | bytearray | str) -> bytes:
     if not zstd:
         raise RuntimeError("zstd executable is required for world package transport")
     proc = subprocess.run([zstd, "-q", "-c", "--no-check", "--no-dictID", "-T1", "-3"], input=data, stdout=subprocess.PIPE, check=True)
-    return b"SLI005ZSTD\0" + proc.stdout
+    return with_magic(proc.stdout)
 
 
 def decode_zstd(payload: bytes) -> bytes:
-    if payload.startswith(b"SLI005ZSTD\0"):
-        zstd = shutil.which("zstd")
-        if not zstd:
-            raise RuntimeError("zstd transport payload requires zstd executable")
-        return subprocess.run([zstd, "-q", "-d", "-c"], input=payload[len(b"SLI005ZSTD\0"):], stdout=subprocess.PIPE, check=True).stdout
-    raise ValueError("unknown world package transport header")
+    body = strip_magic(payload)
+    if body is None:
+        raise ValueError("unknown world package transport header")
+    zstd = shutil.which("zstd")
+    if not zstd:
+        raise RuntimeError("zstd transport payload requires zstd executable")
+    return subprocess.run([zstd, "-q", "-d", "-c"], input=body, stdout=subprocess.PIPE, check=True).stdout
 
 
 def encode_chunk(payload: bytes) -> dict[str, Any]:
@@ -716,7 +719,7 @@ def decode_chunk(chunk: dict[str, Any]) -> bytes:
 def _run_pck_builder(world_name: str, output_dir: Path) -> tuple[Path, list[dict[str, str]]]:
     project_root = _godot_project_root(output_dir)
     world_dir = output_dir.resolve() / world_name
-    stage_parent = project_root / "generated/sli005"
+    stage_parent = resolve_layer(project_root / "generated", PACKAGES)
     stage_parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".pck-stage-", dir=stage_parent) as stage_name:
         stage = Path(stage_name)

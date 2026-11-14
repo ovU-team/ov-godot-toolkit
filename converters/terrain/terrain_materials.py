@@ -25,9 +25,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from converters.content_names import TERRAIN, TERRAIN_RUNTIME_SCRIPTS  # noqa: E402
 from converters.packages.world_packages import decode_legacy_ter_heightmap as _decode_legacy_ter_heightmap, parse_builder_mis as _parse_builder_mis  # noqa: E402
 
-SCHEMA = "sli007.world-records.v1"
+SCHEMA = "ovu.world-records.v2"
 RECORD_SCHEMA = "onverse://schemas/world-object-record/v1"
 ALLOWED_DISPOSITIONS = {"converted", "converted_source_metadata", "converted_candidate", "unsupported", "blocked"}
 SOURCE_PATH_RE = re.compile(r"(?:^|/)data/live_assets/(.*)$")
@@ -227,7 +228,7 @@ def _write_texture_import_sidecar(destination: Path, terrain_dir: Path) -> Path:
     """Write stable Godot texture import settings with mipmaps enabled."""
     world_id = terrain_dir.parent.parent.name
     relative = destination.relative_to(terrain_dir).as_posix()
-    source_url = f"res://generated/sli007/{world_id}/terrain/{terrain_dir.name}/{relative}"
+    source_url = f"res://generated/{TERRAIN}/{world_id}/terrain/{terrain_dir.name}/{relative}"
     import_key = hashlib.md5(source_url.encode("utf-8")).hexdigest()
     imported_path = f"res://.godot/imported/{destination.name}-{import_key}.ctex"
     sidecar = destination.with_name(destination.name + ".import")
@@ -707,7 +708,7 @@ def _terrain_resource(record: dict[str, Any], ter_path: Path, archive_root: Path
         overlay_id = (value >> 22) & 0x1F
         control_stats["base_id_histogram"][str(base_id)] = control_stats["base_id_histogram"].get(str(base_id), 0) + 1
         control_stats["overlay_id_histogram"][str(overlay_id)] = control_stats["overlay_id_histogram"].get(str(overlay_id), 0) + 1
-    resource = {"schema": "sli007.terrain3d-resource.v1", "terrain_object_id": terrain_id, "source": {"mis_file": record["source_file"], "mis_source_hash": record["source_hash"], "ter_file": ter_path.name, "ter_source_hash": decoded["source_sha256"]}, "source_height_range": [decoded["min_height"], decoded["max_height"]], "source_dimensions": [decoded["size"], decoded["size"]], "height": record["terrain"]["height_resource"], "control_map": record["terrain"]["control_map"], "source_base_material_map": record["terrain"]["source_base_material_map"], "alpha_planes": record["terrain"]["alpha_map"], "materials": [{"index": index, "name": name, "texture": texture_refs[index] if index < len(texture_refs) else None} for index, name in enumerate(decoded["materials"])], "detail_texture": extra_texture_refs.get("detailTexture"), "bump_texture": extra_texture_refs.get("bumpTexture"), "source_material_settings": source_material_settings, "source_empty_squares": record["terrain"]["empty_squares"], "statistics": {"source_height_samples": len(decoded["samples"]), "source_height_min": decoded["min_height"], "source_height_max": decoded["max_height"], "source_base_material_histogram": source_base_histogram, **control_stats, "alpha_nonzero_bytes": sum(value > 0 for value in decoded["alpha_maps"]), "alpha_sums_over_255": control_encoding["alpha_sums_over_255"], "zero_alpha_pixels": control_encoding["zero_alpha_pixels"]}, "origin_adaptation": record["terrain"]["origin_adaptation"], "padding": record["terrain"]["padding"], "control_encoding": control_encoding, "diagnostics": [{"level": "warning", "code": "manual_alpha_blend_approximation", "source_span": record["source_span"], "message": "Top-two-alpha conversion targets Terrain3D's documented control layout but is not Torque material parity."}, {"level": "warning", "code": "unknown_ter_base_map_flag", "source_span": record["source_span"], "message": "Source base map high bit is preserved with unknown semantics."}, {"level": "info", "code": "opaque_ter_suffix_preserved", "source_span": record["source_span"], "bytes": decoded["opaque_suffix_bytes"]}], "status": "converted_candidate"}
+    resource = {"schema": "ovu.terrain3d-resource.v2", "terrain_object_id": terrain_id, "source": {"mis_file": record["source_file"], "mis_source_hash": record["source_hash"], "ter_file": ter_path.name, "ter_source_hash": decoded["source_sha256"]}, "source_height_range": [decoded["min_height"], decoded["max_height"]], "source_dimensions": [decoded["size"], decoded["size"]], "height": record["terrain"]["height_resource"], "control_map": record["terrain"]["control_map"], "source_base_material_map": record["terrain"]["source_base_material_map"], "alpha_planes": record["terrain"]["alpha_map"], "materials": [{"index": index, "name": name, "texture": texture_refs[index] if index < len(texture_refs) else None} for index, name in enumerate(decoded["materials"])], "detail_texture": extra_texture_refs.get("detailTexture"), "bump_texture": extra_texture_refs.get("bumpTexture"), "source_material_settings": source_material_settings, "source_empty_squares": record["terrain"]["empty_squares"], "statistics": {"source_height_samples": len(decoded["samples"]), "source_height_min": decoded["min_height"], "source_height_max": decoded["max_height"], "source_base_material_histogram": source_base_histogram, **control_stats, "alpha_nonzero_bytes": sum(value > 0 for value in decoded["alpha_maps"]), "alpha_sums_over_255": control_encoding["alpha_sums_over_255"], "zero_alpha_pixels": control_encoding["zero_alpha_pixels"]}, "origin_adaptation": record["terrain"]["origin_adaptation"], "padding": record["terrain"]["padding"], "control_encoding": control_encoding, "diagnostics": [{"level": "warning", "code": "manual_alpha_blend_approximation", "source_span": record["source_span"], "message": "Top-two-alpha conversion targets Terrain3D's documented control layout but is not Torque material parity."}, {"level": "warning", "code": "unknown_ter_base_map_flag", "source_span": record["source_span"], "message": "Source base map high bit is preserved with unknown semantics."}, {"level": "info", "code": "opaque_ter_suffix_preserved", "source_span": record["source_span"], "bytes": decoded["opaque_suffix_bytes"]}], "status": "converted_candidate"}
     resource_path = terrain_dir / "terrain3d-resource.json"
     resource_path.write_bytes(_canonical(resource))
     record["terrain"]["resource"] = str(resource_path.relative_to(output_dir))
@@ -756,22 +757,23 @@ def convert_world(source: str | Path, output_dir: str | Path, archive_root: str 
         (parent for parent in (resolved_output, *resolved_output.parents) if (parent / "project.godot").is_file()), None)
     if consumer_root is None or not (consumer_root / "project.godot").is_file():
         raise ValueError(f"terrain scene generation requires an explicit prepared Godot consumer project: {resolved_output}")
-    runtime_script = consumer_root / "scripts" / "sli007_terrain_runtime.gd"
-    if not runtime_script.is_file():
+    retired_script, current_script = TERRAIN_RUNTIME_SCRIPTS[0]
+    runtime_script = consumer_root / current_script.removeprefix("res://")
+    if not runtime_script.is_file() and not (consumer_root / retired_script.removeprefix("res://")).is_file():
         raise ValueError(f"prepared Godot consumer is missing the terrain runtime script: {runtime_script}")
     scene = (
         '[gd_scene load_steps=2 format=3]\n\n'
-        f'[ext_resource type="Script" path="res://{runtime_script.relative_to(consumer_root).as_posix()}" id="1_runtime"]\n\n'
+        f'[ext_resource type="Script" path="{current_script}" id="1_runtime"]\n\n'
         '[node name="TerrainWorld" type="OVTerrainRuntime"]\n'
         'script = ExtResource("1_runtime")\n'
         f'world_id = "{document["world_id"]}"\n'
-        f'terrain_resource_path = "res://generated/sli007/{document["world_id"]}/terrain/{document["terrain_assets"][0]["terrain_object_id"]}/terrain3d-resource.json"\n'
-        f'world_root_path = "res://generated/sli007/{document["world_id"]}"\n'
+        f'terrain_resource_path = "res://generated/{TERRAIN}/{document["world_id"]}/terrain/{document["terrain_assets"][0]["terrain_object_id"]}/terrain3d-resource.json"\n'
+        f'world_root_path = "res://generated/{TERRAIN}/{document["world_id"]}"\n'
     ) if terrain_assets else ""
     if scene:
         (world_root / "terrain-world.tscn").write_text(scene, encoding="utf-8")
     artifact_hashes = {path.relative_to(world_root).as_posix(): _sha(path) for path in sorted(world_root.rglob("*")) if path.is_file()}
-    manifest = {"schema": "sli007.artifact-set.v1", "world_id": document["world_id"], "source": document["source"], "record_count": len(document["records"]), "records": "world-records.json", "terrain_assets": terrain_assets, "artifact_hashes": artifact_hashes, "status": "partial" if any("unproven" in json.dumps(r.get("diagnostics", [])) or "unknown_ter_base_map_flag" in json.dumps(r.get("diagnostics", [])) or "manual_alpha_blend_approximation" in json.dumps(r.get("diagnostics", [])) for r in document["records"]) else "success", "capabilities": {"height": "converted_source_fixed_u16_div_32", "control_map": "terrain3d_uint32_bitcast_rf_readback", "terrain3d_material_parity": "manual_approximation_no_historical_parity", "opaque_ter_suffix": "preserved"}}
+    manifest = {"schema": "ovu.artifact-set.v2", "world_id": document["world_id"], "source": document["source"], "record_count": len(document["records"]), "records": "world-records.json", "terrain_assets": terrain_assets, "artifact_hashes": artifact_hashes, "status": "partial" if any("unproven" in json.dumps(r.get("diagnostics", [])) or "unknown_ter_base_map_flag" in json.dumps(r.get("diagnostics", [])) or "manual_alpha_blend_approximation" in json.dumps(r.get("diagnostics", [])) for r in document["records"]) else "success", "capabilities": {"height": "converted_source_fixed_u16_div_32", "control_map": "terrain3d_uint32_bitcast_rf_readback", "terrain3d_material_parity": "manual_approximation_no_historical_parity", "opaque_ter_suffix": "preserved"}}
     manifest_path = world_root / "manifest.json"
     manifest_path.write_bytes(_canonical(manifest))
     blockers = [diagnostic for record in document["records"] for diagnostic in record.get("diagnostics", []) if "unproven" in str(diagnostic.get("code", "")) or "blocked" in str(diagnostic.get("code", "")) or diagnostic.get("code") in {"unknown_ter_base_map_flag", "manual_alpha_blend_approximation"}]
@@ -792,7 +794,7 @@ def artifact_set_hash(root: str | Path) -> str:
 
 def convert_worlds(sources: Iterable[str | Path], output_dir: str | Path, archive_root: str | Path | None = None) -> dict[str, Any]:
     results = [convert_world(source, output_dir, archive_root=archive_root) for source in sorted((Path(item) for item in sources), key=lambda item: item.name)]
-    index = {"schema": "sli007.world-index.v1", "packages": [{"world_id": item["world_id"], "records": f"{item['world_id']}/world-records.json", "manifest": f"{item['world_id']}/manifest.json", "artifact_set_sha256": item["artifact_set_sha256"]} for item in results]}
+    index = {"schema": "ovu.terrain-index.v2", "packages": [{"world_id": item["world_id"], "records": f"{item['world_id']}/world-records.json", "manifest": f"{item['world_id']}/manifest.json", "artifact_set_sha256": item["artifact_set_sha256"]} for item in results]}
     index_path = Path(output_dir) / "index.json"
     index_path.parent.mkdir(parents=True, exist_ok=True)
     index_path.write_bytes(_canonical(index))

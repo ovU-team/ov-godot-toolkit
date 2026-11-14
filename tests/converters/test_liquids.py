@@ -115,7 +115,7 @@ class TestLiquids(unittest.TestCase):
                 self.assertNotEqual(r["liquid_renderable"]["transform"],r["liquid_renderable"]["raw_source_transform"])
                 self.assertEqual(r["liquid_renderable"]["transform"]["rotation"],[0.0,1.0,0.0,0.0])
             scene=Path(result["scene"]).read_text()
-            self.assertEqual(scene.count('groups=["sli008_placed_liquid"]'),12)
+            self.assertEqual(scene.count('groups=["placed_liquid"]'),12)
             self.assertIn("animation_frames = Array[Mesh]",scene)
             self.assertIn("size = Vector2(1, 1)",scene)
             self.assertIn("scale = Vector3(64, 1, 96)",scene)

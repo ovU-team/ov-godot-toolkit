@@ -78,7 +78,7 @@ def convert_avatar(source: str | Path, output: str | Path) -> dict:
     if not meshes:
         raise ValueError("highest-detail DTS objects have no mesh geometry")
     document = {
-        "schema": "sli005.static-avatar.v1",
+        "schema": "ovu.static-avatar.v2",
         "source": {"name": source_path.name, "sha256": hashlib.sha256(source_path.read_bytes()).hexdigest(), "dts_version": shape.source_version, "datablock_binding": "AvatarMale.shapeFile", "highest_detail": {"index": highest_lod, "size": float(detail.size), "object_count": int(detail.object_detail_num)}},
         "pose": "source_bind_pose_static",
         "deferred": ["animation", "runtime skeleton", "collision", "traversal", "clothing customization"],

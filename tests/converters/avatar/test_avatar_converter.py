@@ -39,7 +39,7 @@ class AvatarConverterTests(unittest.TestCase):
             two = (Path(second) / "avatar.json").read_bytes()
             self.assertEqual(hashlib.sha256(one).hexdigest(), hashlib.sha256(two).hexdigest())
             package = json.loads(one)
-            self.assertEqual(package["schema"], "sli010.avatar.v1")
+            self.assertEqual(package["schema"], "ovu.avatar.v2")
             self.assertEqual(sorted(package["animations"]), ACTIONS)
             self.assertEqual(package["animations"]["idle"]["source"]["alias_of"], "root")
             self.assertEqual(package["animations"]["walk"]["source"]["span"], [245, 245])

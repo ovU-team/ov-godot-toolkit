@@ -33,6 +33,12 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from converters.content_names import WORLD  # noqa: E402
+
 ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
 CHUNK = 1 << 20
@@ -189,16 +195,22 @@ def from_converter_output(directory: Path, world: str, *, content_addressed: boo
     if not pck.is_file() or file_sha256(pck) != recorded:
         raise SeedError(f"{pck} does not match the base_package_sha256 recorded by the converter")
     world_id = _check_id("world", world.lower())
+    provenance = manifest.get("import_provenance", {})
+    # The package holds the world scene beside its UID registry, so a package built before the layer folders were
+    # renamed names its scene under the folder the registry was recorded in; a package without a recorded
+    # registry path is read as the current layout.
+    registry_path = provenance.get("uid_registry_path")
+    world_root = (registry_path[: -len("/resource-uids.json")] if isinstance(registry_path, str) and registry_path.endswith(f"/{world}/resource-uids.json")
+                  else f"res://generated/{WORLD}/{world}")
     result: dict[str, Any] = {
         "world_id": world_id,
         "title": world.replace("_", " "),
-        "entry_scene": f"res://generated/sli008/{world}/{world}.tscn",
+        "entry_scene": f"{world_root}/{world}.tscn",
         "packages": [(recorded if content_addressed else f"{world_id}-base", pck)],
     }
-    provenance = manifest.get("import_provenance", {})
     registry_sha = provenance.get("uid_registry_sha256")
     if isinstance(registry_sha, str) and DIGEST.fullmatch(registry_sha):
-        result["uid_registry"] = {"path": f"res://generated/sli008/{world}/resource-uids.json", "sha256": registry_sha}
+        result["uid_registry"] = {"path": f"{world_root}/resource-uids.json", "sha256": registry_sha}
     return result
 
 

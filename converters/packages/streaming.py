@@ -35,6 +35,8 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
+from converters.content_names import STREAMING, TERRAIN, WORLD, receipt_prefixes  # noqa: E402
+
 
 def _world_names() -> tuple[str, ...]:
     from converters.worlds.world_poi_data import packageable_world_names
@@ -47,7 +49,7 @@ CHUNK_MAGIC = b"OVCH"
 TRANSPORT_MAGIC = b"OVZ1"
 CHUNK_VERSION = 1
 OVERLAY_SCHEMA = Path(__file__).resolve().parent / "schemas/overlay_mutation.schema.json"
-UID_REGISTRY_RECEIPT_PREFIX = "SLI009_UID_REGISTRY_RECEIPT "
+UID_REGISTRY_RECEIPT_PREFIXES = receipt_prefixes()
 UID_REGISTRY_SCHEMA = "ov.resource-uid-registry/v1"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -133,7 +135,7 @@ def _world_asset_meta(world: str, records: list[dict[str, Any]], placement: dict
         if not (isinstance(digest, str) and len(digest) == 64):
             raise ValueError(f"renderable record has no asset hash: {record.get('object_id')}")
         entry: dict[str, Any] = {"asset_id": str(asset_id), "source_path": str(asset_id), "source_sha256": digest,
-                                 "resource": f"generated/sli008/{world}/{renderable.get('mesh', {}).get('obj') or renderable.get('collision', {}).get('shape_resource', '')}", "bounds": None}
+                                 "resource": f"generated/{WORLD}/{world}/{renderable.get('mesh', {}).get('obj') or renderable.get('collision', {}).get('shape_resource', '')}", "bounds": None}
         bounds = renderable.get("bounds") or {}
         lo, hi = bounds.get("min"), bounds.get("max")
         if bounds.get("coordinate_space") == "godot_asset_local" and isinstance(lo, list) and isinstance(hi, list) and len(lo) == 3 and len(hi) == 3 and all(math.isfinite(float(v)) for v in (*lo, *hi)):
@@ -479,7 +481,7 @@ def _package_plan(world: str, root: Path, project_root: Path, manifest7: dict[st
     """
     entries: list[dict[str, str]] = []
     provenance: list[dict[str, Any]] = []
-    asset_dir = root / f"generated/sli008/{world}"
+    asset_dir = root / f"generated/{WORLD}/{world}"
     editor_md5 = _load_editor_import_md5(project_root)
     packaged: list[Path] = []
     for rel in PACKAGED_WORLD_ASSET_DIRS:
@@ -491,7 +493,7 @@ def _package_plan(world: str, root: Path, project_root: Path, manifest7: dict[st
                 packaged.append(source)
     for name in ("world_object_records.json", "placement_manifest.json"):
         packaged.append(asset_dir / name)
-    terrain_dir = root / f"generated/sli007/{world}"
+    terrain_dir = root / f"generated/{TERRAIN}/{world}"
     packaged.extend(terrain_dir / name for name in ("manifest.json", "world-records.json"))
     placement_doc = json.loads((asset_dir / "placement_manifest.json").read_text())
     world_scene = placement_doc.get("world_scene")
@@ -500,7 +502,7 @@ def _package_plan(world: str, root: Path, project_root: Path, manifest7: dict[st
     # Terrain artifacts: the runtime loads its textures through
     # ResourceLoader, so they get the same canonical remaps and products.
     for relative in sorted(manifest7.get("artifact_hashes", {})):
-        source = root / f"generated/sli007/{world}" / relative
+        source = root / f"generated/{TERRAIN}/{world}" / relative
         if (relative == "terrain-world.tscn" or relative.startswith("terrain/")) and source.is_file() and not source.name.endswith(GODOT_HOST_SIDECARS):
             packaged.append(source)
     # World scenes reference these generated compatibility behaviors directly.
@@ -534,7 +536,7 @@ def _package_plan(world: str, root: Path, project_root: Path, manifest7: dict[st
 
 def _package_sources(world: str, root: Path, manifest7: dict[str, Any]) -> list[Path]:
     """Select the source closure used by private conversion and final packing."""
-    asset_dir = root / f"generated/sli008/{world}"
+    asset_dir = root / f"generated/{WORLD}/{world}"
     packaged: list[Path] = []
     for relative in PACKAGED_WORLD_ASSET_DIRS:
         folder = asset_dir / relative
@@ -544,14 +546,14 @@ def _package_sources(world: str, root: Path, manifest7: dict[str, Any]) -> list[
                             and source.name != ".DS_Store")
     for name in ("world_object_records.json", "placement_manifest.json"):
         packaged.append(asset_dir / name)
-    terrain_dir = root / f"generated/sli007/{world}"
+    terrain_dir = root / f"generated/{TERRAIN}/{world}"
     packaged.extend(terrain_dir / name for name in ("manifest.json", "world-records.json"))
     placement = json.loads((asset_dir / "placement_manifest.json").read_text())
     scene = placement.get("world_scene")
     if isinstance(scene, str) and scene and (asset_dir / scene).is_file():
         packaged.append(asset_dir / scene)
     for relative in sorted(manifest7.get("artifact_hashes", {})):
-        source = root / f"generated/sli007/{world}" / relative
+        source = root / f"generated/{TERRAIN}/{world}" / relative
         if (relative == "terrain-world.tscn" or relative.startswith("terrain/")) and source.is_file() and not source.name.endswith(GODOT_HOST_SIDECARS):
             packaged.append(source)
     records = json.loads((asset_dir / "world_object_records.json").read_text()).get("records", [])
@@ -579,15 +581,15 @@ def _parse_uid_registry_receipt(output: str, world: str, entries: list[dict[str,
     the generated UID registry. Keep that provenance distinct from this
     compiler-reported final closure; the latter is authoritative for the PCK.
     """
-    lines = [line[len(UID_REGISTRY_RECEIPT_PREFIX):] for line in output.splitlines()
-             if line.startswith(UID_REGISTRY_RECEIPT_PREFIX)]
+    lines = [line[len(prefix):] for line in output.splitlines()
+             for prefix in UID_REGISTRY_RECEIPT_PREFIXES if line.startswith(prefix)]
     if len(lines) != 1:
         raise RuntimeError("Godot PCK compiler must emit exactly one UID registry receipt")
     try:
         receipt = json.loads(lines[0])
     except json.JSONDecodeError as error:
         raise RuntimeError("Godot PCK compiler emitted malformed UID registry receipt JSON") from error
-    expected_path = f"res://generated/sli008/{world}/resource-uids.json"
+    expected_path = f"res://generated/{WORLD}/{world}/resource-uids.json"
     if not isinstance(receipt, dict) or set(receipt) != {
         "schema", "world_id", "registry_path", "registry_sha256", "entry_count", "entry_sha256"
     }:
@@ -711,10 +713,10 @@ def compile_world(world: str, output_root: str | Path, input_root: str | Path | 
         raise ValueError(f"input_root must identify a prepared Godot consumer (missing project.godot): {root}")
     out = Path(output_root) / world
     out.mkdir(parents=True, exist_ok=True)
-    records7 = json.loads((root / f"generated/sli007/{world}/world-records.json").read_text())
-    manifest7 = json.loads((root / f"generated/sli007/{world}/manifest.json").read_text())
-    records8doc = json.loads((root / f"generated/sli008/{world}/world_object_records.json").read_text())
-    placement = json.loads((root / f"generated/sli008/{world}/placement_manifest.json").read_text())
+    records7 = json.loads((root / f"generated/{TERRAIN}/{world}/world-records.json").read_text())
+    manifest7 = json.loads((root / f"generated/{TERRAIN}/{world}/manifest.json").read_text())
+    records8doc = json.loads((root / f"generated/{WORLD}/{world}/world_object_records.json").read_text())
+    placement = json.loads((root / f"generated/{WORLD}/{world}/placement_manifest.json").read_text())
     if records7.get("world_id") != world or records8doc.get("world_id") != world or placement.get("world_id") != world:
         raise ValueError("terrain and world asset world identity mismatch")
     records = sorted(records8doc["records"], key=lambda r: str(r["object_id"]))
@@ -748,7 +750,7 @@ def compile_world(world: str, output_root: str | Path, input_root: str | Path | 
         (transport_dir / tfilename).write_bytes(transport)
         chunk_entries.append(entry)
         chunk_files[key] = {"chunk": f"chunks/{filename}", "transport": f"transport/{tfilename}", "binary_sha256": sha(binary), "record_count": len(groups[key])}
-    manifest = {"schema": "sli009.catalog-manifest.v1", "world_id": world, "base_hash": base_hash, "base_package": "base.pck", "base_package_sha256": base_hash, "chunk_size": GRID_SIZE, "source": records7["source"], "upstream": {"sli007_artifacts": manifest7["artifact_hashes"], "sli008_records_sha256": sha((root / f"generated/sli008/{world}/world_object_records.json").read_bytes())}, "record_count": len(records), "asset_count": len(asset_meta), "chunks": chunk_entries, "chunk_files": chunk_files, "runtime_dependencies": [], "sqlite_role": "compiler_authoring_index_only", "import_provenance": import_provenance, "excluded": ["live_networking", "authenticated_multiplayer", "server_arbitration", "owner_acceptance"]}
+    manifest = {"schema": "ovu.catalog-manifest.v2", "world_id": world, "base_hash": base_hash, "base_package": "base.pck", "base_package_sha256": base_hash, "chunk_size": GRID_SIZE, "source": records7["source"], "upstream": {"artifacts": manifest7["artifact_hashes"], "records_sha256": sha((root / f"generated/{WORLD}/{world}/world_object_records.json").read_bytes())}, "record_count": len(records), "asset_count": len(asset_meta), "chunks": chunk_entries, "chunk_files": chunk_files, "runtime_dependencies": [], "sqlite_role": "compiler_authoring_index_only", "import_provenance": import_provenance, "excluded": ["live_networking", "authenticated_multiplayer", "server_arbitration", "owner_acceptance"]}
     (out / "catalog-manifest.json").write_bytes(canonical(manifest))
     catalog_path = out / "world_catalog.sqlite"
     _catalog(catalog_path, world, records7["source"], records, groups, list(asset_meta.values()), records7.get("terrain_assets", []))
@@ -913,7 +915,7 @@ class OverlayStore:
 
 def compile_worlds(output_root: str | Path, input_root: str | Path | None = None, *, workers: int = 1) -> dict[str, Any]:
     results = [compile_world(world, output_root, input_root, workers=workers) for world in WORLD_NAMES]
-    index = {"schema": "sli009.world-index.v1", "worlds": [{"world_id": r["world"], "base_hash": r["base_hash"], "manifest": f"{r['world']}/catalog-manifest.json"} for r in results]}
+    index = {"schema": "ovu.streaming-index.v2", "worlds": [{"world_id": r["world"], "base_hash": r["base_hash"], "manifest": f"{r['world']}/catalog-manifest.json"} for r in results]}
     path = Path(output_root) / "index.json"
     path.write_bytes(canonical(index))
     return {"index": str(path), "worlds": results}
@@ -922,7 +924,7 @@ def compile_worlds(output_root: str | Path, input_root: str | Path | None = None
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("world", nargs="?", choices=WORLD_NAMES)
-    parser.add_argument("--output", type=Path, default=Path("generated/sli009"))
+    parser.add_argument("--output", type=Path, default=Path(f"generated/{STREAMING}"))
     parser.add_argument("--input-root", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=1, help="offline chunk conversion processes; default sequential")
     args = parser.parse_args()

@@ -128,7 +128,7 @@ def convert_water_block(record: dict[str, Any], archive_root: Path, world_dir: P
         "liquidType", "FlowAngle", "FlowRate",
     ]
     return {
-        "schema": "sli008.source-liquid.v1",
+        "schema": "ovu.source-liquid.v2",
         "source": {"source_file": record.get("source_file"), "source_hash": record.get("source_hash"), "source_span": record.get("source_span"), "object_id": record.get("object_id")},
         "source_class": "ClientEditWaterBlock",
         "source_properties": {key: props[key] for key in sorted(props)},

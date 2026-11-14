@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from converters.images.webp_codec import WebPEncodeError, _sha256_bytes, verify_webp_bytes
+from converters.content_names import AVATAR_FOLDER, TERRAIN, WORLD, layer_of_name
 
 CTEX_MAGIC = b"GST2"
 CTEX_VERSION = 1
@@ -167,11 +168,12 @@ def inspect_pck_webp_payloads(pck_path: str | Path, *, require_webp: bool = True
     imported_families: dict[str, str] = {}
 
     def family(name: str) -> str:
-        if "sli007/" in name:
+        layer = layer_of_name(name)
+        if layer == TERRAIN:
             return "terrain"
-        if "sli008/" in name:
+        if layer == WORLD:
             return "liquids" if "/liquids/" in name else "static"
-        if "sli010/avatar/" in name:
+        if f"{AVATAR_FOLDER}/" in name:
             return "avatar"
         if "/ui/" in name or "legacy_ui/" in name or "travel_directory/" in name or "product-assets/" in name:
             return "ui"

@@ -34,7 +34,7 @@ class AnimationBindingTests(unittest.TestCase):
                     binding.write_text("# prepared consumer\n\nextends " + base + "\n")
                     scene = root / "world.tscn"
                     count = _scene_for("Hub2012", [record("water", True), record("rock", False)],
-                                       scene, Path("generated/sli008/Hub2012"), _uv_animation_node_class(root))
+                                       scene, Path("generated/world/Hub2012"), _uv_animation_node_class(root))
                     text = scene.read_text()
                     self.assertEqual(count, 2)
                     self.assertIn(f'[node name="Static_water" type="{base}"', text)

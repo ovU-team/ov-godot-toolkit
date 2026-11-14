@@ -31,6 +31,7 @@ from typing import Any, Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from transpilers.tge_pipeline.manifest import canonical_source_root  # noqa: E402
+from converters import content_names as names  # noqa: E402
 
 GODOT_PORT = Path(__file__).resolve().parents[3]
 DEFAULT_SOURCE_ROOT = None
@@ -400,20 +401,20 @@ def collect_converter_records(generated_root: Path) -> list[dict[str, Any]]:
     def load(path: Path) -> Any:
         return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
     for world in ("Hub2012", "Volcano_Island"):
-        p = g / "sli005" / world / "manifest.json"; doc = load(p)
+        p = names.resolve_layer(g, names.PACKAGES) / world / "manifest.json"; doc = load(p)
         if doc:
             add("world-packages", p, doc.get("source", {}).get("path"), doc.get("source", {}).get("sha256"))
-        p = g / "sli007" / world / "world-records.json"; doc = load(p)
+        p = names.resolve_layer(g, names.TERRAIN) / world / "world-records.json"; doc = load(p)
         if doc:
             add("terrain", p, doc["source"].get("source_file"), doc["source"].get("source_hash"))
             for t in doc.get("terrain_assets", []):
                 add("terrain", p, t.get("source", {}).get("ter_file"), t.get("source", {}).get("ter_source_hash"))
-        p = g / "sli008" / world / "placement_manifest.json"; doc = load(p)
+        p = names.resolve_layer(g, names.WORLD) / world / "placement_manifest.json"; doc = load(p)
         if doc:
             add("world-assets", p, doc.get("source_file"), doc.get("source_hash"))
             for interior in doc.get("retained_interior_assets", []):
                 add("world-assets", p, interior.get("source_ref"), interior.get("source_hash"))
-        p = g / "sli008" / world / "world_object_records.json"; doc = load(p)
+        p = names.resolve_layer(g, names.WORLD) / world / "world_object_records.json"; doc = load(p)
         if doc:
             seen = set()
             for r in doc.get("records", []):
@@ -421,14 +422,14 @@ def collect_converter_records(generated_root: Path) -> list[dict[str, Any]]:
                 if isinstance(rend, dict) and (r.get("asset_id"), rend.get("asset_hash")) not in seen:
                     seen.add((r.get("asset_id"), rend.get("asset_hash")))
                     add("world-assets", p, r.get("asset_id"), rend.get("asset_hash"))
-        p = g / "sli009" / world / "catalog-manifest.json"; doc = load(p)
+        p = names.resolve_layer(g, names.STREAMING) / world / "catalog-manifest.json"; doc = load(p)
         if doc:
             add("streaming", p, doc.get("source", {}).get("source_file"), doc.get("source", {}).get("source_hash"))
-        p = g / "sli010" / "world_catalog" / f"{world}.json"; doc = load(p)
+        p = names.resolve_layer(g, names.CATALOG) / f"{world}.json"; doc = load(p)
         if doc:
             for asset in doc.get("assets", {}).values():
                 add("world-catalog", p, asset.get("source_path"), asset.get("source_sha256"))
-    p = g / "sli010" / "avatar" / "avatar.json"; doc = load(p)
+    p = g / names.AVATAR_FOLDER / "avatar.json"; doc = load(p)
     if doc:
         for key in ("dts", "player_binding", "animation_binding"):
             add("avatar", p, doc["source"].get(key, {}).get("path"), doc["source"].get(key, {}).get("sha256"))
@@ -445,7 +446,7 @@ def check_catalog_tree_hashes(manifest: dict[str, Any], generated_root: Path) ->
     tree = manifest["profiles"]["source_digests"]["tree_content_sha256"]
     rows = []
     for world in ("Hub2012", "Volcano_Island"):
-        p = Path(generated_root) / "sli010" / "world_catalog" / f"{world}.json"
+        p = names.resolve_layer(generated_root, names.CATALOG) / f"{world}.json"
         if p.is_file():
             recorded = json.loads(p.read_text(encoding="utf-8")).get("source_root_hash")
             rows.append({"artifact": p.relative_to(generated_root).as_posix(), "recorded": recorded, "status": "verified" if recorded == tree else "mismatch"})
