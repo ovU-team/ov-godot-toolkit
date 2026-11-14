@@ -1,5 +1,7 @@
 extends SceneTree
 
+const ContentNames := preload("res://tools/content_names.gd")
+
 # World names are validated by the Python converters against the mission list
 # (converters/worlds/world_poi_data.py); this only refuses names that are not plain
 # identifiers so a name can never reach a path.
@@ -41,7 +43,11 @@ func _compile() -> void:
 		var entry: Dictionary = raw_entry as Dictionary
 		var source_resource: String = str(entry.get("source", ""))
 		var logical_path: String = str(entry.get("path", ""))
-		if not source_resource.begins_with("res://generated/sli005/") or logical_path.is_empty() or logical_path.begins_with("/") or logical_path.contains("..") or logical_path == "manifest.json" or logical_path == "world_manifest.json":
+		var source_allowed := false
+		for prefix: String in ContentNames.source_prefixes("packages"):
+			if source_resource.begins_with(prefix):
+				source_allowed = true
+		if not source_allowed or logical_path.is_empty() or logical_path.begins_with("/") or logical_path.contains("..") or logical_path == "manifest.json" or logical_path == "world_manifest.json":
 			push_error("package entry path failed validation")
 			quit(1)
 			return

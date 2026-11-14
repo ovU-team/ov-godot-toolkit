@@ -1,5 +1,7 @@
 extends SceneTree
 
+const ContentNames := preload("res://tools/content_names.gd")
+
 # World names are validated by the Python converters against the mission list
 # (converters/worlds/world_poi_data.py); this only refuses names that are not plain
 # identifiers so a name can never reach a path.
@@ -9,7 +11,6 @@ func _valid_world_name(name: String) -> bool:
 	var pattern := RegEx.create_from_string(WORLD_NAME_PATTERN)
 	return pattern.search(name) != null
 const LIQUID_RUNTIME_PATHS: Array[String] = ["scripts/source_liquids/dts_uv_animation.gd", "scripts/source_liquids/water_block.gdshader"]
-const SOURCE_PREFIXES: Array[String] = ["res://generated/sli007/", "res://generated/sli008/", "res://.godot/imported/"]
 const UID_REGISTRY_SCHEMA := "ov.resource-uid-registry/v1"
 
 func _initialize() -> void:
@@ -53,7 +54,10 @@ func _compile() -> void:
 		push_error("UID registry generation failed: %s" % String(registry_result.get("error", "unknown")))
 		quit(1)
 		return
-	var registry_path := "generated/sli008/%s/resource-uids.json" % args[0]
+	var source_prefixes: Array[String] = ["res://.godot/imported/"]
+	source_prefixes.append_array(ContentNames.source_prefixes("terrain"))
+	source_prefixes.append_array(ContentNames.source_prefixes("world"))
+	var registry_path := "generated/world/%s/resource-uids.json" % args[0]
 	for raw_entry: Variant in entries:
 		if raw_entry is Dictionary and String(Dictionary(raw_entry).get("path", "")) == registry_path:
 			push_error("reserved UID registry path is already present in the package closure")
@@ -83,7 +87,7 @@ func _compile() -> void:
 			quit(1)
 			return
 		var source_allowed: bool = source.begins_with("res://") and LIQUID_RUNTIME_PATHS.has(source.trim_prefix("res://"))
-		for prefix in SOURCE_PREFIXES:
+		for prefix in source_prefixes:
 			if source.begins_with(prefix):
 				source_allowed = true
 		if not staging_root.is_empty() and source.begins_with(staging_root + "/") and not source.contains(".."):
@@ -104,8 +108,8 @@ func _compile() -> void:
 			quit(1)
 			return
 		digest_entries.append({"path": logical_path, "sha256": entry_hash})
-		var world_prefix7 := "generated/sli007/%s/" % args[0]
-		var world_prefix8 := "generated/sli008/%s/" % args[0]
+		var world_prefix7 := "generated/terrain/%s/" % args[0]
+		var world_prefix8 := "generated/world/%s/" % args[0]
 		if not logical_path.begins_with(world_prefix7) and not logical_path.begins_with(world_prefix8) and not logical_path.begins_with(".godot/imported/") and not LIQUID_RUNTIME_PATHS.has(logical_path):
 			push_error("package destination path failed validation: %s" % logical_path)
 			quit(1)
@@ -148,7 +152,7 @@ func _compile() -> void:
 		quit(1)
 		return
 	print("STREAM_PCK_OK world=%s files=%d uid_registry=%s path=%s" % [args[0], entries.size() + 1, registry_path, args[2]])
-	print("SLI009_UID_REGISTRY_RECEIPT " + JSON.stringify({"schema": UID_REGISTRY_SCHEMA, "world_id": args[0], "registry_path": "res://" + registry_path, "registry_sha256": registry_hash, "entry_count": entries.size() + 1, "entry_sha256": closure_digest}))
+	print(ContentNames.receipt_prefix() + JSON.stringify({"schema": UID_REGISTRY_SCHEMA, "world_id": args[0], "registry_path": "res://" + registry_path, "registry_sha256": registry_hash, "entry_count": entries.size() + 1, "entry_sha256": closure_digest}))
 	quit(0)
 
 func _build_uid_registry(entries: Array, world: String) -> Dictionary:

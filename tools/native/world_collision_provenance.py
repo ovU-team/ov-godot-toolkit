@@ -23,8 +23,8 @@ maintainer).
 
 Example:
   python3 tools/native/world_collision_provenance.py \\
-      --catalog generated/sli010/world_catalog/Hub2012.json \\
-      --world-root generated/sli008/Hub2012 --out out/
+      --catalog generated/catalog/Hub2012.json \\
+      --world-root generated/world/Hub2012 --out out/
 """
 from __future__ import annotations
 
@@ -186,7 +186,7 @@ def export(catalog: dict[str, Any], world_root: Path) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--catalog", required=True, type=Path, help="world catalog JSON")
-    parser.add_argument("--world-root", required=True, type=Path, help="generated sli008/<World> directory")
+    parser.add_argument("--world-root", required=True, type=Path, help="generated world/<World> directory")
     parser.add_argument("--out", required=True, type=Path, help="output directory")
     args = parser.parse_args()
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))

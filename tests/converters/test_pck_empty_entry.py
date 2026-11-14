@@ -29,6 +29,8 @@ class PckEmptyEntryTests(unittest.TestCase):
             project = Path(name)
             (project / "tools").mkdir()
             shutil.copy(ROOT / "tools/compile_streaming_package.gd", project / "tools/compile_streaming_package.gd")
+            # The compiler preloads its content-name table (UNB-209); without it the script fails to load and Godot hangs.
+            shutil.copy(ROOT / "tools/content_names.gd", project / "tools/content_names.gd")
             (project / "project.godot").write_text('config_version=5\n[application]\nconfig/name="pck-empty"\n', encoding="utf-8")
             (project / "check.gd").write_text(CHECK, encoding="utf-8")
             result = subprocess.run([godot, "--headless", "--path", str(project), "--script", "res://check.gd"],
