@@ -12,10 +12,11 @@
 namespace native_core {
 
 // Source map: movement preparation and the contact API mirror
-// the client's net/world_movement_step.gd
-// and net/player_contacts.gd; static component retry mirrors net/static_motion.gd.
-// The client GDScript has simultaneous_contacts.gd and float32 ULP-aware
-// tolerances, but the backend's server/player_contacts.gd
+// the client's session/prediction/world_movement_step.gd
+// and session/prediction/player_contacts.gd; static component retry mirrors
+// tests/reference/motion/static_motion.gd.
+// The client GDScript has simultaneous_contacts.gd (tests/reference/motion) and float32 ULP-aware
+// tolerances, but the backend's authority/player_contacts.gd
 // has only the older per-mover box sweep. The authoritative server also advances
 // actors in sorted session order and commits each before the next actor. Keep
 // this adapter sequential; do not reinterpret the newer group solver as server

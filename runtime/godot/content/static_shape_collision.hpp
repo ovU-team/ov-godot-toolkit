@@ -30,7 +30,7 @@ public:
     /** Collects one concave collision instance per "source" static object.
      *
      * For each object the asset record's resource.metadata (a path relative to
-     * world_root, the generated sli008/<World> directory) names the converter
+     * world_root, the generated world/<World> directory) names the converter
      * metadata; its collision record must have status "source" and a
      * shape_resource. With verify_hashes the metadata's source sha256 must
      * equal the catalog asset's source_sha256 and the shape file must match

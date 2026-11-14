@@ -54,7 +54,7 @@ public:
 
     /** Reads and verifies the blockers named by world_doc["blockers"].
      *
-     * The records file (relative to world_root, the generated sli008/<World>
+     * The records file (relative to world_root, the generated world/<World>
      * directory) must have schema ovu.source-blockers.v1 and, with
      * verify_hashes, the catalog's records_sha256. Every catalog object whose
      * collision_profile is "blocker" must have exactly one record and every
