@@ -30,6 +30,7 @@ from converters.images.texture_import_sidecar import write_mipmapped_texture_imp
 
 from converters.packages.semantic_records import build_semantics
 from converters.packages.source_blockers import emit_blockers, CLASSES as BLOCKER_CLASSES
+from converters.packages import optimisation_passes
 
 from converters.dtslib_loader import require_dtslib  # noqa: E402
 require_dtslib()
@@ -579,6 +580,48 @@ def _godot_material(path: Path, policy: str, texture_ref: str | None, *, unshade
     if texture_ref: lines.append('albedo_texture = ExtResource("1")')
     if not texture_repeat: lines.append("texture_repeat = false")
     path.write_text("\n".join(lines)+"\n",encoding="utf-8")
+
+
+def _obj_triangles_by_slot(obj_path: Path) -> dict[int, int]:
+    """Triangles per material slot of an exported mesh.obj (faces after each `usemtl material_<slot>`). O(lines)."""
+    counts: dict[int, int] = {}; slot = None
+    if not obj_path.is_file(): return counts
+    for line in obj_path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("usemtl material_"): slot = int(line[len("usemtl material_"):])
+        elif line.startswith("f ") and slot is not None: counts[slot] = counts.get(slot, 0) + 1
+    return counts
+
+
+def apply_material_passes(asset: dict[str, Any], out_world: Path, passes: tuple) -> list[dict[str, Any]]:
+    """Run the optimisation passes (UNB-222) over one exported DTS asset and return its change rows for the report.
+
+    The asset's material resources are rewritten from the policy in force after the passes, and its metadata file is
+    rewritten when the records changed. With no passes this restores an asset optimised by an earlier run in the same
+    output folder and otherwise writes nothing, so a conversion without passes stays byte-identical to one made before
+    passes existed. Each row carries the asset hash, the source reference and, before and after, the policy and the
+    surface, triangle and texel counts the change covers. O(materials); the mesh is read once only when a row exists.
+    """
+    materials = asset.get("materials") or []
+    if "error" in asset or not materials: return []
+    had = any("effective_policy" in m for m in materials)
+    if not passes and not had: return []
+    rows = optimisation_passes.optimise_materials(materials, passes)
+    changed_slots = {row["material_slot"] for row in rows}
+    asset_dir = out_world / "renderables" / asset["source"]["sha256"]
+    for material in materials:
+        if not material.get("godot_resource") or not (had or material["material_slot"] in changed_slots): continue
+        texture = material["texture"]; options = material.get("render_options") or {}
+        _godot_material(out_world / material["godot_resource"], material.get("effective_policy", material["declared_policy"]),
+                        (Path("../") / texture["export_path"]).as_posix(), unshaded=bool(options.get("unshaded")), texture_repeat=bool(options.get("texture_repeat", True)))
+    (out_world / "assets" / (asset["source"]["sha256"] + ".json")).write_bytes(canonical(asset))
+    triangles = _obj_triangles_by_slot(asset_dir / "mesh.obj") if rows else {}
+    for row in rows:
+        texture = next(m for m in materials if m["material_slot"] == row["material_slot"])["texture"]
+        counts = {"surfaces": 1, "triangles": triangles.get(row["material_slot"], 0),
+                  "texels": (texture.get("width") or 0) * (texture.get("height") or 0)}
+        row["before"].update(counts); row["after"].update(counts)
+        row["asset_sha256"] = asset["source"]["sha256"]; row["source_reference"] = asset["source"]["reference"]
+    return rows
 
 
 def _collision_asset_status(details: list[dict[str, Any]]) -> str:
@@ -1270,10 +1313,13 @@ def _interactive_shape_index(semantics: dict[str, Any]) -> dict[str, str]:
     return index
 
 
-def compile_world(source: str|Path, output: str|Path, records_document: dict[str,Any]|None=None, lightmap_cache: tuple[str|Path,str]|bool|None=None) -> dict[str,Any]:
+def compile_world(source: str|Path, output: str|Path, records_document: dict[str,Any]|None=None, lightmap_cache: tuple[str|Path,str]|bool|None=None, optimise: str="none") -> dict[str,Any]:
     """UNB-057 lighting cache: None finds the mission's terrain-id cache in the source root and falls back
     to the legacy interior scene when it does not bind; a (path, expected SHA-256) pair must bind or raises;
-    False turns lightmaps off."""
+    False turns lightmaps off.
+    UNB-222 optimise: the optimisation preset ("none", "classic" or "faithful", see optimisation_passes). "none" adds
+    nothing to any output file; the others also write optimisation_report.json and name it in the manifest."""
+    passes=optimisation_passes.select(optimise); optimisation_rows: list[dict[str,Any]]=[]
     source=Path(source); out=Path(output); archive=None
     resolved_output = out.resolve()
     consumer_root = next((parent for parent in (resolved_output, *resolved_output.parents)
@@ -1422,7 +1468,9 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
                 if src is None: raise FileNotFoundError("asset reference is missing, unsafe, or outside data/live_assets")
                 digest=sha(src)
                 if digest not in asset_cache:
-                    try: asset_cache[digest]=export_dts(src,str(ref),world_dir,texture_index)
+                    try:
+                        asset_cache[digest]=export_dts(src,str(ref),world_dir,texture_index)
+                        optimisation_rows.extend(apply_material_passes(asset_cache[digest],world_dir,passes))
                     except Exception as e:
                         asset_cache[digest]={"error":str(e),"sha256":digest}
                 asset=asset_cache[digest]
@@ -1481,12 +1529,24 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
     manifest={"schema":SCHEMA,"world_id":world,"source_file":source.name,"source_hash":full_hash,"chunk_key_frame":"floor(source_x/256):floor(source_y/256)=floor(godot_x/256):floor(-godot_z/256)","source_object_count":len(records),"metadata_accounted_count":len(records),"actually_placed_geometry_count":actual,"actually_placed_liquid_count":placed_liquids,"actually_placed_interior_count":placed_interiors,"interior_record_count":sum(r["class"] in INTERIOR_CLASSES for r in records),"renderable_asset_count":sum(1 for a in asset_cache.values() if "error" not in a and not a.get("conversion_blockers")),"interior_asset_count":sum(1 for a in dif_cache.values() if "error" not in a and not a.get("conversion_blockers")),"retained_interior_asset_count":len(interior_cache),"blocked_record_count":sum(r.get("disposition")=="blocked" for r in records),"unsupported_record_count":sum(r.get("disposition")=="unsupported" for r in records),"world_scene":scene.name,"world_scene_sha256":sha(scene),"records_file":records_path.name,"records_sha256":sha(records_path),"diagnostics":diagnostics,"interior_lightmaps":{"terrain_lightmap":("terrain_lightmap/terrain_lightmap.json" if lm_terrain is not None else None),"cache":lm_source,"applied_count":sum(1 for r in records if (r.get("interior_lightmaps") or {}).get("status")=="applied")},"deduplicated_assets":[{"sha256":k,"status":"blocked" if "error" in v or v.get("conversion_blockers") else "converted","error":v.get("error"),"conversion_blockers":v.get("conversion_blockers",[])} for k,v in sorted(asset_cache.items())],"deduplicated_interiors":[{"sha256":k,"status":"blocked" if "error" in v or v.get("conversion_blockers") else "converted","source_reference":v.get("source",{}).get("reference"),"error":v.get("error"),"conversion_blockers":v.get("conversion_blockers",[]),"skipped_features":v.get("reader",{}).get("skipped_features",[]),"orientation":v.get("mesh",{}).get("orientation"),"collision_shapes":v.get("collision",{}).get("shape_count")} for k,v in sorted(dif_cache.items())],"retained_interior_assets":[v for _,v in sorted(interior_cache.items())],"dif_reader_attribution":"converters/interiors/dif reader ported from HiGuyMB/dif (BSD-3-Clause); see tools/third_party/higuy_dif/NOTICE"}
     manifest["semantic_records"]={"file":"world_semantics.json","sha256":sha(semantics_path),"schema":semantics["schema"],"counts":semantics["counts"],"error_count":sum(d["level"]=="error" for d in semantics["diagnostics"])}
     manifest["blocker_colliders"]={"records_file":"blockers/blockers.json","records_sha256":sha(world_dir/"blockers/blockers.json"),"scene":blocker_doc["scene"],"scene_sha256":blocker_doc["scene_sha256"],"source_count":blocker_doc["source_count"],"converted_count":blocker_doc["converted_count"],"activation":blocker_doc["activation"]}
+    report_path=world_dir/optimisation_passes.REPORT_FILE
+    if passes:
+        placements: dict[str,int]={}
+        for r in records:
+            used=(r.get("renderable") or {}).get("asset_hash")
+            if used: placements[used]=placements.get(used,0)+1
+        for row in optimisation_rows: row["placements"]=placements.get(row["asset_sha256"],0)
+        report=optimisation_passes.build_report(world,optimise,passes,optimisation_rows)
+        report_path.write_bytes(canonical(report))
+        manifest["optimisation"]={"preset":optimise,"passes":report["passes"],"report":report_path.name,"report_sha256":sha(report_path),"changed_material_count":report["changed_material_count"]}
+    else:
+        report_path.unlink(missing_ok=True)
     manifest_path=world_dir/"placement_manifest.json"; manifest_path.write_bytes(canonical(manifest))
     return {"world":world,"manifest":str(manifest_path),"records":str(records_path),"scene":str(scene),"source_object_count":len(records),"actually_placed_geometry_count":actual,"actually_placed_interior_count":placed_interiors}
 
 
-def compile_worlds(sources: list[str|Path], output: str|Path, lightmap_cache: bool|None=None) -> dict[str,Any]:
-    out=Path(output); results=[compile_world(source,out,lightmap_cache=lightmap_cache) for source in sources]
+def compile_worlds(sources: list[str|Path], output: str|Path, lightmap_cache: bool|None=None, optimise: str="none") -> dict[str,Any]:
+    out=Path(output); results=[compile_world(source,out,lightmap_cache=lightmap_cache,optimise=optimise) for source in sources]
     index={"schema":SCHEMA,"worlds":[{"world":r["world"],"manifest":str(Path(r["manifest"]).relative_to(out)),"scene":str(Path(r["scene"]).relative_to(out))} for r in results]}
     (out/"index.json").write_bytes(canonical(index)); return {"worlds":results,"index":str(out/"index.json")}
 
@@ -1494,12 +1554,13 @@ def compile_worlds(sources: list[str|Path], output: str|Path, lightmap_cache: bo
 def main() -> None:
     p=argparse.ArgumentParser(); p.add_argument("missions",nargs="+",type=Path); p.add_argument("--output",required=True,type=Path)
     p.add_argument("--lightmap-cache",type=Path); p.add_argument("--lightmap-cache-sha256"); p.add_argument("--no-lightmap-cache",action="store_true")
+    p.add_argument("--optimise",choices=sorted(optimisation_passes.PRESETS),default="none",help="optimisation preset (UNB-222); none changes nothing")
     a=p.parse_args()
     if bool(a.lightmap_cache)!=bool(a.lightmap_cache_sha256): p.error("--lightmap-cache and --lightmap-cache-sha256 go together")
     if a.lightmap_cache:
         if len(a.missions)!=1: p.error("a lighting cache belongs to exactly one mission")
-        print(json.dumps(compile_world(a.missions[0],a.output,lightmap_cache=(a.lightmap_cache,a.lightmap_cache_sha256)),sort_keys=True,indent=2)); return
-    print(json.dumps(compile_worlds(a.missions,a.output,lightmap_cache=False if a.no_lightmap_cache else None),sort_keys=True,indent=2))
+        print(json.dumps(compile_world(a.missions[0],a.output,lightmap_cache=(a.lightmap_cache,a.lightmap_cache_sha256),optimise=a.optimise),sort_keys=True,indent=2)); return
+    print(json.dumps(compile_worlds(a.missions,a.output,lightmap_cache=False if a.no_lightmap_cache else None,optimise=a.optimise),sort_keys=True,indent=2))
 
 
 if __name__=="__main__": main()
