@@ -42,6 +42,12 @@ bool canonical_res_path(const String &path) {
     return path.simplify_path() == path;
 }
 
+/** True when `path` is in the mounted resource namespace: the file itself, or, for an imported source the package
+ * ships without (the engine loads such a source through its `.import` remap), its `.import` sidecar. O(1) lookups. */
+bool mounted(const String &path) {
+    return FileAccess::file_exists(path) || FileAccess::file_exists(path + String(".import"));
+}
+
 bool lowercase_sha256(const String &value) {
     if (value.length() != 64 || value.to_lower() != value) return false;
     for (int64_t i = 0; i < value.length(); ++i) {
@@ -106,7 +112,7 @@ Dictionary OVResourceUIDRegistry::validate_and_register(const Dictionary &regist
         if (!canonical_res_path(path) || (i > 0 && !(prior_path < path)) || allowed_paths[i] != path) {
             return result(false, "registry_closure_mismatch");
         }
-        if (!FileAccess::file_exists(path)) return result(false, "registry_path_missing");
+        if (!mounted(path)) return result(false, "registry_path_missing");
         allowed.insert(path.utf8().get_data());
         prior_path = path;
     }
@@ -167,7 +173,7 @@ Dictionary OVResourceUIDRegistry::validate_and_register(const Dictionary &regist
         if (!seen_text.insert(uid_text.utf8().get_data()).second || !seen_ids.emplace(id, path.utf8().get_data()).second) {
             return result(false, "registry_uid_duplicate");
         }
-        if (!FileAccess::file_exists(path)) return result(false, "registry_uid_target_missing");
+        if (!mounted(path)) return result(false, "registry_uid_target_missing");
         if (bool(uid_api->call("has_id", id))) {
             const Variant registered_path = uid_api->call("get_id_path", id);
             if (registered_path.get_type() != Variant::STRING || String(registered_path) != path) {

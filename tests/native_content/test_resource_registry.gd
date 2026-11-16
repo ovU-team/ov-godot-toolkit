@@ -19,6 +19,7 @@ func _run() -> void:
 		_finish()
 		return
 	_test_fail_closed_validation()
+	_test_imported_source_without_file()
 	_test_verified_world_package()
 	_finish()
 
@@ -65,6 +66,30 @@ func _test_fail_closed_validation() -> void:
 	_expect(ResourceUID.get_id_path(existing_id) == path_a, "rejected registry changed the preexisting UID mapping")
 	ResourceUID.remove_id(existing_id)
 	print("RESOURCE_UID_NEGATIVES_OK cases=7")
+
+## Protects: a package that ships an imported source's product and `.import` sidecar but not the source file validates,
+## as an entry path and as a UID target, while a path with neither file nor sidecar is still refused.
+## Truth: Godot loads an imported source through its `.import` remap without the source file (exported projects ship no
+## sources); the files are created here, so presence is known by construction.
+func _test_imported_source_without_file() -> void:
+	var source := "res://tests/native_content/registry_imported_only.png"
+	var absent := "res://tests/native_content/registry_absent.png"
+	var sidecar := FileAccess.open(source + ".import", FileAccess.WRITE)
+	if sidecar == null:
+		_fail("could not write the test sidecar")
+		return
+	sidecar.store_string("[remap]\nimporter=\"texture\"\n")
+	sidecar.close()
+	if FileAccess.file_exists(source):
+		_fail("the imported-only source must not exist as a file")
+	var allowed := PackedStringArray(["res://project.godot", source])
+	var doc := _document(allowed)
+	doc["uids"] = [_new_uid_mapping(source)]
+	_expect_ok(doc, allowed, "imported source present only as its sidecar")
+	ResourceUID.remove_id(ResourceUID.text_to_id(String(doc["uids"][0]["uid"])))
+	var missing := PackedStringArray(["res://project.godot", absent])
+	_expect_rejected(_document(missing), missing, "path with neither file nor sidecar")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(source + ".import"))
 
 func _test_verified_world_package() -> void:
 	var pck_path := OS.get_environment("OV_UID_REGISTRY_PCK").strip_edges()
