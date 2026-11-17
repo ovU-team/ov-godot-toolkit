@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Dump the terrain page of an original .lm cache as raw 512x512 B,G,R bytes, plus the mission's sun.
 
-Input for tests/native/terrain_relight_compare.cpp (UNB-207). Read-only on the source tree.
+Input for tests/native/terrain_relight_compare.cpp. Read-only on the source tree.
 Usage: dump_terrain_reference.py MISSION.mis CACHE.lm OUT_PAGE.bgr
 Prints the compare tool's sun arguments on one line.
 """

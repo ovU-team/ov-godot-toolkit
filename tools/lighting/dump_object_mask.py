@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Coarse 512x512 mask of lexels that placed objects or static lights can affect (UNB-207 report breakdown only).
+"""Coarse 512x512 mask of lexels that placed objects or static lights can affect (for the report breakdown only).
 
 Value 1: within CASTER_RADIUS metres of a placed shadow-casting object; 2: within LIGHT_RADIUS of an sgLightObject.
 The radii are reporting heuristics, not the original's bounds; the relight itself never reads this mask.

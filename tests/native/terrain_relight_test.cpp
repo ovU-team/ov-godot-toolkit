@@ -1,4 +1,4 @@
-// Terrain sun relight, synthetic terrains with hand-derived answers (UNB-207).
+// Terrain sun relight, synthetic terrains with hand-derived answers.
 //
 // Protects: the 5-bit lexel value (ambient + colour * N.L, g=1 averaging, clamp, trunc(x*31+0.5)), the cache
 //           byte order B,G,R, the horizon sweep's self-shadow (shadowed lexels hold the ambient only), and that the

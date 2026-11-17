@@ -1,7 +1,8 @@
-// Time and peak memory of the two consumers of the terrain relight (UNB-207).
+// Time and peak memory of the two consumers of the terrain relight.
 //
 // Protects: both outputs (the original-format page, the streamed runtime path) cost the figures recorded in the
-//           report; the streamed path holds no page and returns the same checksum as the page path.
+//           report; the streamed path holds no page. Its checksum is order-independent, so it differs from the
+//           page hash; terrain_relight_test checks that the streamed lines equal the page.
 // Truth:    wall-clock of this process (steady_clock, median of REPS runs) and peak resident size from
 //           `/usr/bin/time -l` (macOS, 16 KiB page granularity) and the exact peak of live heap bytes the
 //           relight itself allocates, counted by the replaced operator new below (the heights are excluded).

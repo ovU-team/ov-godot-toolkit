@@ -1,4 +1,4 @@
-// Compares terrain_relight against an original .lm terrain page (UNB-207).
+// Compares terrain_relight against an original .lm terrain page.
 //
 // Protects: the sun-only terrain relight reproduces the original cache page; prints the measured parity.
 // Truth: the page bytes of the ovNow cache (decoded by tools/lighting/dump_terrain_reference.py), the mission's
