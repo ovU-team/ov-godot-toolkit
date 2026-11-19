@@ -224,11 +224,17 @@ int main() {
         // z = 0 + (h11 - h01)(u - 1) + (h11 - h10)(v - 1) = -5 (u - 1); at (0.75, 0.75) z = 1.25.
         CHECK(surface.at(px + 0.25f * 8.0f, py + 0.25f * 8.0f, z, n) && std::fabs(z - 1.75f) < 1e-5f, "anti-diagonal lower triangle z %.5f, expected 1.75", z);
         CHECK(surface.at(px + 0.75f * 8.0f, py + 0.75f * 8.0f, z, n) && std::fabs(z - 1.25f) < 1e-5f, "anti-diagonal upper triangle z %.5f, expected 1.25", z);
-        // An empty square gives no hit; outside the block rejects when tile is false, and wraps mod 256 squares when tile is true.
+        // An empty square gives no hit. The straight-down query always wraps mod 256 squares, tile or not.
+        // Protects: TerrainSurface::at wraps outside the block even when tile is false (castRayI 0x602c40 calls getNormalAndHeight 0x603b80 with no bounds or tile check).
+        // Truth:    0x603b80 masks both square indices with & 0xff every time and never reads +0x3a8; the expected heights are the hand-derived 1.75 m above.
         empty[4 + 5 * 256] = 1;
         CHECK(!surface.at(px + 4.0f, py + 4.0f, z, n), "empty square must give no hit");
         surface.tile = false;
-        CHECK(!surface.at(-1024.5f, 0.0f, z, n) && !surface.at(0.0f, 1024.5f, z, n), "outside the block must give no hit when tile is false");
+        {
+            float uz = 0, un[3];
+            CHECK(surface.at(ox - 2048.0f + 0.75f * 8.0f, oy + 0.25f * 8.0f, uz, un) && std::fabs(uz - 1.75f) < 1e-5f, "untiled wrap west still wraps: z %.5f, expected 1.75", uz);
+            CHECK(surface.at(-1024.5f, 0.0f, uz, un) && surface.at(0.0f, 1024.5f, uz, un), "a point outside the block reads the wrapped square when tile is false");
+        }
         surface.tile = true;
         float wz = 0, wn[3] = {0.0f, 0.0f, 0.0f};
         const bool west_hit = surface.at(ox - 2048.0f + 0.75f * 8.0f, oy + 0.25f * 8.0f, wz, wn);

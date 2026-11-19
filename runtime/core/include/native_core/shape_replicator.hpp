@@ -147,7 +147,7 @@ struct WaterFootprint {
 };
 
 /// The terrain block's surface for a vertical segment, as TerrainBlock::castRay (0x603230 -> castRayI 0x602c40) answers one: for a segment whose
-/// x and y do not change it asks the height and normal of the point (0x603b80) and takes the hit when it lies on the segment.
+/// x and y do not change it asks the height and normal of the point (0x603b80, no bounds or tile check) and takes the hit when it lies on the segment.
 /// The heights are words of 1/32 metre, 256 x 256 vertices at `square_size` metres from `origin_x`, `origin_y`; each square is split into two triangles
 /// along its (x, y) - (x + 1, y + 1) diagonal when ((x ^ ~y) & 1) is set (the flag buildGridMap 0x604ed0 stores, as 0x65b550's sweep reads it),
 /// along (x + 1, y) - (x, y + 1) otherwise. An empty square gives no hit. The normal is the plane's, normalised.
@@ -157,11 +157,12 @@ struct TerrainSurface {
     const std::uint8_t *empty_squares{};
     float square_size{8.0f};
     float origin_x{-1024.0f}, origin_y{-1024.0f};
-    /// TerrainBlock::tile: castRayI (0x602c40) -> getNormalAndHeight (0x603b80) wraps indices with & 0xff when tiled,
-    /// and Container::castRay always hits an unbounded tiled terrain block.
+    /// TerrainBlock's tile flag (field +0x3a8, default true: the constructor stores 1 at 0x60685a; the mission's `tile` field). Only the sloped ray (`segment_hits`) reads it, as 0x601e50 does:
+    /// tiled, squares outside 0-255 wrap; not tiled, a ray outside the home block is refused. The straight-down query `at` never reads it.
     bool tile{true};
 
-    /// False outside [origin, origin + 256 * square_size) in either axis when `tile` is false, or in an (after wrapping) empty square.
+    /// The height and normal of the point, as getNormalAndHeight (0x603b80) answers the vertical branch of castRayI (0x602c40): both square indices are masked to 0-255 every time,
+    /// whatever `tile` says, so a point outside the block reads the wrapped square. False only in an (after wrapping) empty square or for a non-finite point.
     bool at(float x, float y, float &z, float normal[3]) const;
 
     /// True when the segment from `start` to `end` crosses the surface: TerrainBlock::castRay (0x603230, with its grid walk 0x602c40 / 0x601e50) for a segment that is

@@ -24,10 +24,8 @@ float ReplicatorRandom::rand_range(float minimum, float maximum) {
 
 bool TerrainSurface::at(float x, float y, float &z, float normal[3]) const {
     if (!heights) return false;
-    const double extent = 256.0 * square_size;
     const double fx = (static_cast<double>(x) - origin_x) / square_size, fy = (static_cast<double>(y) - origin_y) / square_size;
     if (!std::isfinite(fx) || !std::isfinite(fy)) return false;
-    if (!tile && !(fx >= 0.0 && fy >= 0.0 && (x - origin_x) < extent && (y - origin_y) < extent)) return false;
     const int sx_raw = static_cast<int>(std::floor(fx)), sy_raw = static_cast<int>(std::floor(fy));
     const int sx = sx_raw & 255, sy = sy_raw & 255;
     if (empty_squares && empty_squares[sx + sy * 256]) return false;
