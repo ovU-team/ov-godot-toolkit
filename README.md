@@ -200,6 +200,7 @@ c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/n
 c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/terrain_shadow_squares_test.cpp -o terrain_shadow_squares_test && ./terrain_shadow_squares_test
 c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/terrain_object_shadow_test.cpp -o terrain_object_shadow_test && ./terrain_object_shadow_test
 c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/terrain_interior_shadow_test.cpp -o terrain_interior_shadow_test && ./terrain_interior_shadow_test
+c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/terrain_point_light_test.cpp -o terrain_point_light_test && ./terrain_point_light_test
 ```
 
 `tests/native/terrain_relight_compare.cpp` measures the terrain sun relight against an original `.lm`

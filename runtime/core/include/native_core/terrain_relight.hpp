@@ -48,6 +48,9 @@ struct TerrainRelightInput {
     unsigned generate_level{1};
     /// Null means no object shadows (every lit fraction 1). Not owned.
     const TerrainObjectShadow *object_shadow{};
+    /// The finished point-light map (512 * 512 RGBA floats, index (row * 512 + column) * 4, see terrain_point_lights.hpp) that 0x657ab0 adds to the
+    /// clamped sun value of each lexel before clamping again and packing. Null means no point lights. Not owned.
+    const float *point_light_map{};
 };
 
 /// One finished line of lexels, delivered once and in sweep order.
