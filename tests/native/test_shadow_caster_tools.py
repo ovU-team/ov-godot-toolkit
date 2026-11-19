@@ -118,5 +118,55 @@ class TestCasterList(unittest.TestCase):
         self.assertEqual(data["excluded"], {"InteractiveObject": 1, "ClientEditInteractiveObject": 1})
 
 
+class TestExportTools(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "tools/lighting"))
+
+    def test_mission_rotation_matrix_follows_quatf_setmatrix(self):
+        """Protects: the rotation the exporters build from a mission's "rotation" (ConsoleType MatrixRotation setData 0x5ab090,
+        QuatF from AngAxisF 0x5b01f0, QuatF::setMatrix 0x5b0460).
+        Truth: the x87 code of 0x5ad460 (m_quatF_set_matF), traced by hand: m[0][1] = xy + wz, m[1][0] = xy - wz,
+        m[2][0] = xz + wy, m[0][2] = xz - wy, m[2][1] = yz - wx, m[1][2] = yz + wx, with products of the doubled axis terms.
+        For 90 degrees about +z, w = z = sin 45 = cos 45, so wz doubled is 1: row 0 is (0, 1, 0), row 1 is (-1, 0, 0), i.e. a point on
+        +x lands on -y, the opposite sense to the textbook rotation."""
+        import export_caster_matrices as e
+        rows = e.mission_rotation_rows([0, 0, 1, 90])
+        for got, want in zip(rows, [[0, 1, 0], [-1, 0, 0], [0, 0, 1]]):
+            for g, w in zip(got, want):
+                self.assertAlmostEqual(g, w, places=5)
+        # About +x by 90: x = w = .7071: m[1][2] = yz + wx = 1 (doubled), m[2][1] = yz - wx = -1.
+        rows = e.mission_rotation_rows([1, 0, 0, 90])
+        self.assertAlmostEqual(rows[1][2], 1.0, places=5)
+        self.assertAlmostEqual(rows[2][1], -1.0, places=5)
+
+    def test_no_shade_lightmap_statics_do_not_cast(self):
+        """Protects: a TSStatic with noShadeLightmap is not exported as a caster.
+        Truth: TerrainProxy::light (Windows 0x65b550) skips an object whose byte at +0x62 is set, and TSStatic::initPersistFields
+        (0x4bfd70) binds +0x62 to noShadeLightmap (receiveSunLight 0x5e, receiveLMLighting 0x5d, useAdaptiveSelfIllumination 0x5f,
+        useCustomAmbientLighting 0x60, customAmbientSelfIllumination 0x61, noShadeLightmap 0x62)."""
+        import export_caster_matrices as e
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "c.json"
+            base = {"file": "x", "position": [0, 0, 0], "rotation": [0, 0, 1, 0], "scale": [1, 1, 1], "box": [0] * 6}
+            path.write_text(json.dumps({"casters": [dict(base, kind="TSStatic", noShadeLightmap=False),
+                                                    dict(base, kind="TSStatic", noShadeLightmap=True),
+                                                    dict(base, kind="InteriorInstance", noShadeLightmap=None)]}))
+            self.assertEqual(len(e.static_casters(path)), 1)
+
+    def test_strip_triangles_alternate_like_tsmesh_buildpolylist(self):
+        """Protects: the strip walk of the collision mesh export (TSMesh::buildPolyList 0x61e970: the slot that receives the previous
+        index alternates, a triple with a repeated index is skipped).
+        Truth: the decompile of 0x61e970, worked by hand: indices 0 1 2 3 4 give (0,1,2) (2,1,3) (2,3,4); 0 1 1 2 gives nothing."""
+        try:
+            sys.path.insert(0, str(ROOT))
+            from converters.dtslib_loader import require_dtslib
+            require_dtslib()
+        except ImportError as error:
+            self.skipTest("dtslib is not available (missing input: %s)" % str(error)[:60])
+        import export_shadow_scene as s
+        self.assertEqual(list(s.strip_triangles([0, 1, 2, 3, 4])), [(0, 1, 2), (2, 1, 3), (2, 3, 4)])
+        self.assertEqual(list(s.strip_triangles([0, 1, 1, 2])), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Write the static casters of a mission with their collision meshes, for tests/native/terrain_object_shadow_compare.cpp.
+
+Read-only on the source tree. Usage: export_shadow_scene.py CASTERS.json DATA_ROOT OUT.txt
+Needs dtslib importable (converters/dtslib_loader.py).
+
+TSStatic::buildPolyList (Windows 0x4c0e70) hands the object's collision details to TSShapeInstance::buildPolyList (0x616e30)
+and TSMesh::buildPolyList (0x61e970): the details whose lowercase name contains "collision-" (TSStatic::onAdd 0x4c18d0),
+each object of the detail's sub shape with a mesh at the detail's object-detail number, frame 0, the vertices taken through the
+node's rest transform (default rotation and translation up the parent chain, QuatF::setMatrix as in
+export_caster_matrices.py) and then scaled and moved by the object. Triangle primitives give their triples; every other
+primitive type is walked as a strip that alternates the slot it overwrites, skipping triples with a repeated index.
+
+Output: "SHAPE id count" followed by count lines of nine numbers (three object-space corners, node transform applied),
+then "CASTER id" lines of 21 numbers (rows, scale, bounds) as export_caster_matrices.py writes them.
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from converters.dtslib_loader import require_dtslib  # noqa: E402
+from export_caster_matrices import caster_row, quat_matrix_rows, static_casters  # noqa: E402
+
+require_dtslib()
+from dtslib import read_shape_file  # noqa: E402
+
+
+def matmul(a, b):
+    """Rows of three plus translation: a * b for 3x4 affine matrices."""
+    return [[sum(a[r][k] * b[k][c] for k in range(3)) + (a[r][3] if c == 3 else 0.0) for c in range(4)] for r in range(3)]
+
+
+def node_world(shape):
+    world = []
+    for index, node in enumerate(shape.nodes):
+        q = shape.default_rotations[index].to_floats()
+        rows = quat_matrix_rows(*q)
+        t = shape.default_translations[index]
+        local = [rows[0] + [t[0]], rows[1] + [t[1]], rows[2] + [t[2]]]
+        world.append(matmul(world[node.parent_index], local) if node.parent_index >= 0 else local)
+    return world
+
+
+def strip_triangles(indices):
+    if len(indices) < 3:
+        return
+    a, b = indices[0], indices[1]
+    slot_is_b, previous = True, b
+    for current in indices[2:]:
+        if slot_is_b:
+            b = previous
+        else:
+            a = previous
+        slot_is_b = not slot_is_b
+        previous = current
+        if a != b and a != current and b != current:
+            yield a, b, current
+
+
+def collision_triangles(shape):
+    world = node_world(shape)
+    triangles = []
+    for detail in shape.details:
+        if "collision-" not in shape.name(detail.name_index).lower():
+            continue
+        first = shape.sub_shape_first_object[detail.sub_shape_num]
+        for obj in shape.objects[first:first + shape.sub_shape_num_objects[detail.sub_shape_num]]:
+            if detail.object_detail_num >= obj.num_meshes:
+                continue
+            mesh = shape.meshes[obj.start_mesh_index + detail.object_detail_num]
+            if mesh is None:
+                continue
+            m = world[obj.node_index] if obj.node_index >= 0 else [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]
+            verts = [tuple(sum(m[r][k] * v[k] for k in range(3)) + m[r][3] for r in range(3)) for v in mesh.verts[:mesh.verts_per_frame or len(mesh.verts)]]
+            for p in mesh.primitives:
+                idx = mesh.indices[p.start:p.start + p.num_elements]
+                if p.mat_index & 0xC0000000 == 0:
+                    tris = [tuple(idx[i:i + 3]) for i in range(0, len(idx) - 2, 3)]
+                else:
+                    tris = list(strip_triangles(idx))
+                for a, b, c in tris:
+                    triangles.append(verts[a] + verts[b] + verts[c])
+    return triangles
+
+
+def main(casters_json, root, out):
+    root = Path(root)
+    shapes, lines, missing = {}, [], 0
+    casters = static_casters(casters_json)
+    ids = []
+    for c in casters:
+        if c["file"] not in shapes:
+            try:
+                shapes[c["file"]] = (len(shapes), collision_triangles(read_shape_file(str(root / c["file"].removeprefix("~/")))))
+            except Exception:
+                shapes[c["file"]] = (len(shapes), [])
+                missing += 1
+        ids.append(shapes[c["file"]][0])
+    for sid, tris in sorted(shapes.values()):
+        lines.append("SHAPE %d %d" % (sid, len(tris)))
+        lines.extend(" ".join("%.9g" % v for v in t) for t in tris)
+    for sid, c in zip(ids, casters):
+        lines.append("CASTER %d " % sid + " ".join("%.9g" % v for v in caster_row(c)))
+    Path(out).write_text("\n".join(lines) + "\n")
+    print("shapes", len(shapes), "without collision triangles or unreadable", sum(1 for _, t in shapes.values() if not t), "(unreadable %d)" % missing,
+          "triangles", sum(len(t) for _, t in shapes.values()), "casters", len(casters))
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:4])

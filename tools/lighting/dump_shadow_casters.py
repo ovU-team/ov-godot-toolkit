@@ -11,6 +11,8 @@ TSStatic, the detail-0 interior bounding box for an InteriorInstance. Casters ar
 InteractiveObject is neither: the 2015 executable's RTTI (class hierarchy descriptors) gives it the bases ShapeBase,
 GameBase, SceneObject, NetObject, SimObject, ConsoleObject and no TSStatic or StaticShape, so the test fails for it and
 it never casts onto the terrain. Such objects are not listed in "casters"; they are counted under "excluded".
+A TSStatic with noShadeLightmap = "1" is skipped by TerrainProxy::light (0x65b550 tests the byte at +0x62, which
+TSStatic::initPersistFields 0x4bfd70 binds to noShadeLightmap) and is listed with noShadeLightmap true.
 Prints the count by kind. dtslib must be importable (converters/dtslib_loader.py).
 """
 import json
@@ -71,7 +73,8 @@ def main(mission: Path, root: Path, out: Path) -> None:
         if box is None:
             unresolved.append({"kind": kind, "reason": "no bounds for " + str(file), "position": position})
             continue
-        casters.append({"kind": kind, "file": file, "position": position, "rotation": rotation, "scale": scale, "box": box})
+        casters.append({"kind": kind, "file": file, "position": position, "rotation": rotation, "scale": scale, "box": box,
+                        "noShadeLightmap": field("noShadeLightmap") == "1" if kind in SHAPE_KINDS else None})
     out.write_text(json.dumps({"mission": mission.name, "casters": casters, "unresolved": unresolved, "excluded": dict(excluded)}, indent=1))
     print("casters", len(casters), dict(Counter(c["kind"] for c in casters)))
     print("excluded (not StaticShape or TSStatic by RTTI)", dict(excluded))
