@@ -230,6 +230,25 @@ int main() {
         CHECK(!surface.at(-1024.5f, 0.0f, z, n) && !surface.at(0.0f, 1024.5f, z, n), "outside the block must give no hit");
     }
 
+    // A water block from (10, 20, 100) of size (30, 40, 5): its surface is z = 100 + 5 = 105 (object-space z = 1, 0x612110). A vertical segment at (15, 30) from z = 2000 to -2000 crosses it
+    // at t = (2000 - 105) / 4000 = 0.47375; from 200 to 50 at t = (200 - 105) / 150 = 0.633333; one wholly below the plane (100 to 50) or wholly above (200 to 150) has no hit;
+    // one outside the rectangle (x = 41) has none.
+    {
+        WaterBlockSurface water;
+        water.position[0] = 10; water.position[1] = 20; water.position[2] = 100;
+        water.scale[0] = 30; water.scale[1] = 40; water.scale[2] = 5;
+        double t = 0;
+        float z = 0;
+        const float a[3] = {15, 30, 2000}, b[3] = {15, 30, -2000};
+        CHECK(water.cross(a, b, t, z) && std::fabs(t - 0.47375) < 1e-9 && z == 105.0f, "water crossing t %.6f z %.3f", t, z);
+        const float c[3] = {15, 30, 200}, d[3] = {15, 30, 50};
+        CHECK(water.cross(c, d, t, z) && std::fabs(t - 95.0 / 150.0) < 1e-9, "second crossing t %.6f", t);
+        const float e[3] = {15, 30, 100}, f[3] = {15, 30, 50}, g[3] = {15, 30, 200}, h[3] = {15, 30, 150}, k[3] = {41, 30, 2000}, l[3] = {41, 30, -2000};
+        CHECK(!water.cross(e, f, t, z), "a segment wholly below the surface must miss");
+        CHECK(!water.cross(g, h, t, z), "a segment wholly above the surface must miss");
+        CHECK(!water.cross(k, l, t, z), "a segment outside the block's rectangle must miss");
+    }
+
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("shape_replicator_test: ok\n");
     return 0;

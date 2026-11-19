@@ -102,6 +102,22 @@ using ReplicatorRayCast = std::function<bool(const float start[3], const float e
 std::vector<ReplicatedShape> create_replicated_shapes(const ReplicatorSettings &settings, const ReplicatorRayCast &cast,
                                                       const std::function<void(const ReplicatedShape &)> &placed = {});
 
+/// A WaterBlock's surface as WaterBlock::castRay (Windows 0x612110) answers a segment: the block is the box from `position` to `position + scale` (object space is the unit
+/// box, no rotation), and its surface is the plane of object-space z = 1, that is world z = position.z + scale.z. A segment that has one end at or above the
+/// plane and the other at or below it (the original rejects one wholly below, and one wholly above falls through to no hit) crosses it at
+/// t = (z0 - surface) / (z0 - z1); the hit's normal is up and its type is water (0x10).
+///
+/// Known difference: the original then asks 0x5fa230 whether the crossing's (x, y) lies in the water's footprint (the position plus scale times the object-space
+/// x, y, and an integer at +0x5cc added to both); that function is not read, so every (x, y) inside the block's rectangle counts as water here.
+/// Cost: O(1) per query.
+struct WaterBlockSurface {
+    float position[3]{};
+    float scale[3]{1, 1, 1};
+
+    /// On a hit returns true with the fraction `t` along start -> end and the surface height.
+    bool cross(const float start[3], const float end[3], double &t, float &surface_z) const;
+};
+
 /// The terrain block's surface for a vertical segment, as TerrainBlock::castRay (0x603230 -> castRayI 0x602c40) answers one: for a segment whose
 /// x and y do not change it asks the height and normal of the point (0x603b80) and takes the hit when it lies on the segment.
 /// The heights are words of 1/32 metre, 256 x 256 vertices at `square_size` metres from `origin_x`, `origin_y`; each square is split into two triangles

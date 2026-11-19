@@ -51,6 +51,18 @@ bool TerrainSurface::at(float x, float y, float &z, float normal[3]) const {
     return true;
 }
 
+bool WaterBlockSurface::cross(const float start[3], const float end[3], double &t, float &surface_z) const {
+    if (start[0] < position[0] || start[0] > position[0] + scale[0] || start[1] < position[1] || start[1] > position[1] + scale[1]) return false;
+    const double surface = static_cast<double>(position[2]) + scale[2];
+    const double a = static_cast<double>(start[2]) - surface, b = static_cast<double>(end[2]) - surface;
+    if (a < 0.0 && b < 0.0) return false;  // both ends below the plane (0x612110: both < 1)
+    if (a > 0.0 && b > 0.0) return false;  // both above: no crossing
+    if (a == b) return false;
+    t = a / (a - b);
+    surface_z = static_cast<float>(surface);
+    return t >= 0.0 && t <= 1.0;
+}
+
 namespace {
 
 constexpr double kPi = 3.1415927410125732;       // the double at 0x755ad8 (the float pi)
