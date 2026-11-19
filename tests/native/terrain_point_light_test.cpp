@@ -50,6 +50,17 @@ int main() {
     CHECK(!point_light_diffuse(light, {0, 0, -11}, up, colour, direction) && colour[0] == 7.0f, "21 m below is outside the radius 20");
     CHECK(point_light_diffuse(light, {0, 0, -10}, up, colour, direction), "exactly 20 m is inside (0x6441a0 returns only when radius^2 < d^2)");
 
+    // Zone restriction (head of 0x648ea0): outside means the light's zone or its other zone is 0.
+    {
+        const auto r = [](bool d, bool a, int z, int o) { return point_light_zone_rule(d, a, z, o); };
+        CHECK(r(true, true, 0, -1).diffuse && r(true, true, 0, -1).ambient && r(true, true, 0, -1).applies(), "a light in zone 0 is never restricted");
+        CHECK(!r(true, true, 3, -1).applies(), "restricted both ways, in zone 3, no other zone: skipped");
+        CHECK(r(true, true, 3, 0).diffuse && r(true, true, 3, 0).ambient, "restricted, in zone 3 but its object also reaches zone 0: applies");
+        CHECK(!r(true, false, 3, -1).diffuse && r(true, false, 3, -1).ambient && r(true, false, 3, -1).applies(), "diffuse restricted only: ambient still goes through, diffuse does not");
+        CHECK(r(false, true, 3, 5).diffuse && !r(false, true, 3, 5).ambient, "ambient restricted only");
+        CHECK(r(false, false, 3, 5).diffuse && r(false, false, 3, 5).ambient, "unrestricted lights always apply");
+    }
+
     // The lexel loop on flat ground at height 0, 8 m squares, block corner at -1024: lexel (column 100, row 100) has its corner at (-624, -624).
     const std::vector<std::uint16_t> flat(65536, 0);
     TerrainPointLight over;

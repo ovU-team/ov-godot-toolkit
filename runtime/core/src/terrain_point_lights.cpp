@@ -58,6 +58,11 @@ bool height_and_normal(const std::uint16_t *heights, const std::uint8_t *empty, 
 
 } // namespace
 
+PointLightZoneRule point_light_zone_rule(bool restrict_diffuse, bool restrict_ambient, int light_zone, int other_zone) {
+    const bool outside = light_zone == 0 || other_zone == 0;
+    return {!restrict_diffuse || outside, !restrict_ambient || outside};
+}
+
 bool point_light_diffuse(const TerrainPointLight &light, const ShadowPoint &position, const float normal[3], float out_colour[4], float out_direction[3]) {
     float to_light[3] = {light.position.x - position.x, light.position.y - position.y, light.position.z - position.z};
     const float distance_squared = to_light[2] * to_light[2] + to_light[0] * to_light[0] + to_light[1] * to_light[1];

@@ -24,6 +24,17 @@ struct TerrainPointLight {
     bool casts_shadows{false};
 };
 
+/// What the light's zone restriction lets through, from the head of sgTerrainLightMap::sgCalculateLighting (Windows 0x648ea0).
+/// `light_zone` and `other_zone` are LightInfo +0x4c and +0x50: the zone the light sits in (0 outside every interior zone) and the first other
+/// zone its object overlaps (-1 for none, 0 when its box also reaches the outside). bVar3 = either is 0; the diffuse term is added when
+/// DiffuseRestrictZone is clear or bVar3, the ambient term likewise with AmbientRestrictZone; the light is skipped when neither is.
+struct PointLightZoneRule {
+    bool diffuse;
+    bool ambient;
+    bool applies() const { return diffuse || ambient; }
+};
+PointLightZoneRule point_light_zone_rule(bool restrict_diffuse, bool restrict_ambient, int light_zone, int other_zone);
+
 /// A 512 x 512 map of RGBA floats, index (row * 512 + column) * 4; column is the x lexel and row the y lexel.
 using TerrainLightMap = std::vector<float>;
 
