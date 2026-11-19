@@ -72,8 +72,8 @@ class TestRotation(unittest.TestCase):
 
 class TestCasterList(unittest.TestCase):
     def test_unresolved_objects_are_listed_not_guessed(self):
-        """Protects: an object whose shape file or datablock cannot be resolved is counted as unresolved with its reason.
-        Truth: the synthetic mission below names a missing file and a missing datablock."""
+        """Protects: an object whose shape file cannot be resolved is counted as unresolved with its reason.
+        Truth: the synthetic mission below names a missing file."""
         try:
             sys.path.insert(0, str(ROOT))
             from converters.dtslib_loader import require_dtslib
@@ -82,14 +82,40 @@ class TestCasterList(unittest.TestCase):
             self.skipTest("dtslib is not available (missing input: %s)" % str(error)[:60])
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            (tmp / "m.mis").write_text('new TSStatic() {\n position = "1 2 3";\n shapeName = "~/nope.dts";\n};\n'
-                                       'new InteractiveObject() {\n position = "4 5 6";\n dataBlock = "DB_0";\n};\n')
+            (tmp / "m.mis").write_text('new TSStatic() {\n position = "1 2 3";\n shapeName = "~/nope.dts";\n};\n')
             result = subprocess.run([sys.executable, str(DUMP), str(tmp / "m.mis"), str(tmp), str(tmp / "o.json")],
                                     capture_output=True, text=True, env=None)
             self.assertEqual(result.returncode, 0, result.stderr[-200:])
             data = json.loads((tmp / "o.json").read_text())
         self.assertEqual(data["casters"], [])
-        self.assertEqual([u["kind"] for u in data["unresolved"]], ["TSStatic", "InteractiveObject"])
+        self.assertEqual([u["kind"] for u in data["unresolved"]], ["TSStatic"])
+
+    def test_interactive_objects_never_cast(self):
+        """Protects: InteractiveObject (and its ClientEdit form) is left out of the casters, counted under "excluded", and
+        not asked for a shape: sgIsCorrectStaticObjectType (Windows 0x652550) accepts only TSStatic and StaticShape by RTTI.
+        Truth: the class hierarchy descriptor of InteractiveObject in the 2015 executable (sha256 0cc6d997...): bases
+        ShapeBase, GameBase, SceneObject, NetObject, SimObject, ConsoleObject; TSStatic and StaticShape are not among them.
+        The synthetic mission has one of each form and a datablock file whose shape exists nowhere."""
+        try:
+            sys.path.insert(0, str(ROOT))
+            from converters.dtslib_loader import require_dtslib
+            require_dtslib()
+        except ImportError as error:
+            self.skipTest("dtslib is not available (missing input: %s)" % str(error)[:60])
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "server/datablocks").mkdir(parents=True)
+            (tmp / "server/datablocks/interactiveObjects.builder.cs").write_text(
+                'datablock InteractiveObjectData(DB_0) {\n shapeFile = "~/missing.dts";\n};\n')
+            (tmp / "m.mis").write_text('new InteractiveObject() {\n position = "4 5 6";\n dataBlock = "DB_0";\n};\n'
+                                       'new ClientEditInteractiveObject() {\n position = "7 8 9";\n dataBlock = "DB_0";\n};\n')
+            result = subprocess.run([sys.executable, str(DUMP), str(tmp / "m.mis"), str(tmp), str(tmp / "o.json")],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr[-200:])
+            data = json.loads((tmp / "o.json").read_text())
+        self.assertEqual(data["casters"], [])
+        self.assertEqual(data["unresolved"], [])
+        self.assertEqual(data["excluded"], {"InteractiveObject": 1, "ClientEditInteractiveObject": 1})
 
 
 if __name__ == "__main__":
