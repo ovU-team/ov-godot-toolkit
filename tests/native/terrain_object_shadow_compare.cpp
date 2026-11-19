@@ -11,7 +11,7 @@
 //   An interior marks squares with 0x65a9f0 over the lists its InteriorProxy holds; nothing read fills them, so they are empty and
 //   every square is marked (see mark_interior_proxy_squares). OV_INTERIOR=off leaves interiors out.
 // Replicators: a REPL line of the scene (tools/lighting/export_shadow_scene.py) is one fxShapeReplicator; fxShapeReplicator::CreateShapes (0x4d1c60, create_replicated_shapes)
-//   places its shapes with the terrain and the statics (mission TSStatics and shapes placed before) as the surfaces a segment can hit, and each becomes a caster like a mission's TSStatic. OV_REPL = off (none),
+//   places its shapes with the terrain, water blocks (rectangle stand-in), interiors (their first detail level's tree) and, with OV_REPL_STATICS set, the statics (mission TSStatics and shapes placed before) as the surfaces a segment can hit, and each becomes a caster like a mission's TSStatic. OV_REPL = off (none),
 //   interactive (only replicators with Interactions = 1), client (only those with 0) or all (default).
 // Environment: OV_LEVEL (default 1), OV_EMPTY (empty-square mask), OV_SPLITS = $pref::sceneLighting::terrainAllowLexelSplits (0 or 1),
 //   OV_DUMP = file for our page. MASK.bin: 512*512 bytes, 1 = lexel within reach of an interior (report only).
@@ -240,9 +240,17 @@ int main(int argc, char **argv) {
                     return r;
                 };
                 const ShadowPoint ls = local(start), le = local(end);
+                // TSShapeInstance::castRay (0x617260) and TSStatic::castRay (0x4c0d90) copy each hit that passes a fixed limit (1.0 and 1e8) and never lower that limit, so the
+                // LAST mesh that is hit wins within an object, not the nearest; the container then keeps the nearest object (0x5ed340).
+                bool got = false;
+                LosHullHit h;
+                const LosHull *last = nullptr;
                 for (const LosHull &hull : lit->second) {
-                    LosHullHit h;
-                    if (!los_hull_cast(hull, ls, le, h) || !(h.t < best_t)) continue;
+                    LosHullHit one;
+                    if (los_hull_cast(hull, ls, le, one) && one.t <= 1.0) { h = one; got = true; last = &hull; }
+                }
+                if (got && h.t < best_t) {
+                    const LosHull &hull = *last;
                     best_t = h.t;
                     found = true;
                     if (std::getenv("OV_REPL_DEBUG")) std::printf("static hit: caster %zu shape %d at (%.2f %.2f %.2f) scale %.2f, segment x %.2f y %.2f, t %.5f z %.2f, hull planes %zu\n", ci, casters[ci].shape, v[3], v[7], v[11], v[12], start[0], start[1], h.t, 2000.0 - 4000.0 * h.t, hull.normals.size());
@@ -360,6 +368,8 @@ int main(int argc, char **argv) {
         }
         std::printf("replicators %zu (%s): %ld shapes placed, %ld not placed; %ld casts, %ld ended on a static\n", replicators.size(), repl_mode.c_str(), replicated, replicator_failed, casts, static_nearest);
         (void)interior_nearest;
+        if (!water_blocks.empty() && water_mode != "off")
+            std::printf("water: %zu blocks; the footprint of each is its whole rectangle, a stand-in until fluid::IsFluidAtXY (0x5fa230) is ported\n", water_blocks.size());
     }
 
     float light[3];
