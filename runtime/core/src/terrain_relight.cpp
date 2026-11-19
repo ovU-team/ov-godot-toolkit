@@ -153,20 +153,26 @@ bool relight_terrain(const TerrainRelightInput &in, const TerrainLexelSink &sink
                                   static_cast<double>(drop));
     };
     // Terrain height of the sample at cross index cx (inside its square) and sweep index sy.
-    const auto height_at = [&](const Rows &r, bool even, int c, int cx, int sy, bool quirk) {
+    // `sweep` and `across` receive the slopes the original keeps in pfStack_35b8 (towards the next row) and fStack_35c0
+    // (along the row) for the object-shadow quad of 0x657c80.
+    const auto height_at = [&](const Rows &r, bool even, int c, int cx, int sy, bool quirk, float *sweep = nullptr, float *across = nullptr) {
         const int c1 = (c + 1) & 255;
-        float z0, slope;
+        float z0, slope, toward_next;
         if (even) {
-            if (cx < sy) { z0 = static_cast<float>(static_cast<double>(sy) * r.slope_cross[c] + r.cur[c]); slope = r.slope_next[c]; }
-            else { z0 = static_cast<float>(static_cast<double>(sy) * r.slope_cross[c1] + r.cur[c]); slope = r.slope_cur[c]; }
+            if (cx < sy) { toward_next = r.slope_cross[c]; z0 = static_cast<float>(static_cast<double>(sy) * toward_next + r.cur[c]); slope = r.slope_next[c]; }
+            else { toward_next = r.slope_cross[c1]; z0 = static_cast<float>(static_cast<double>(sy) * toward_next + r.cur[c]); slope = r.slope_cur[c]; }
         } else if (cx < per_square - sy) {
-            z0 = static_cast<float>(static_cast<double>(sy) * r.slope_cross[c] + r.cur[c]);
+            toward_next = r.slope_cross[c];
+            z0 = static_cast<float>(static_cast<double>(sy) * toward_next + r.cur[c]);
             slope = r.slope_cur[c];
         } else {
+            toward_next = -r.slope_cross[c1];
             z0 = quirk ? static_cast<float>(r.next[c] - static_cast<double>(r.slope_cross[c1]) * sy)
                        : static_cast<float>(static_cast<double>(per_square - sy) * -static_cast<double>(r.slope_cross[c1]) + r.next[c]);
             slope = r.slope_next[c];
         }
+        if (sweep) *sweep = toward_next;
+        if (across) *across = slope;
         return static_cast<float>(static_cast<double>(cx) * slope + z0);
     };
     const auto square_even = [&](int row, int c) {
@@ -224,6 +230,9 @@ bool relight_terrain(const TerrainRelightInput &in, const TerrainLexelSink &sink
     };
     load_normals(x_start, y_start, normals_cur);
 
+    const TerrainObjectShadow *shadow = in.object_shadow && in.object_shadow->marked_squares && in.object_shadow->volumes ? in.object_shadow : nullptr;
+    const float lexel_size = static_cast<float>(static_cast<double>(static_cast<float>(square_int)) * 256.0 * 0.001953125);
+    std::vector<float> fraction(terrain_page_size, 1.0f);
     const float scale = 1.0f / (static_cast<float>(per_lexel) * static_cast<float>(per_lexel));
     std::vector<float> sum(terrain_page_size * 3, 0.0f);
     std::vector<std::uint8_t> shadowed(terrain_page_size, 0), bgr(terrain_page_size * 3);
@@ -242,11 +251,46 @@ bool relight_terrain(const TerrainRelightInput &in, const TerrainLexelSink &sink
             }
             rows.slopes(inverse);
         }
+        if ((s & (per_lexel - 1)) == 0) std::fill(fraction.begin(), fraction.end(), 1.0f);
         for (int i = 0; i < samples; ++i) {
             const int cx = i & (per_square - 1), c = i >> (g + 1), c1 = (c + 1) & 255;
-            const float z = height_at(rows, square_even(row, c), c, cx, sy, false);
+            float sweep_slope = 0.0f, across_slope = 0.0f;
+            const float z = height_at(rows, square_even(row, c), c, cx, sy, false, &sweep_slope, &across_slope);
             const float h = next_horizon(horizon, i);
             const int lexel = i >> g;
+            if (shadow && (s & (per_lexel - 1)) == 0 && (i & (per_lexel - 1)) == 0) {
+                // 0x657c80: the first sample of a lexel in a square that the casters marked asks the shadow volumes for
+                // the lit fraction of the lexel's quad (read only when the sample is lit and faces the sun).
+                const int lx = x_step * lexel + x_dir * (s >> g) + x_flip, ly = y_step * lexel + y_dir * (s >> g) + y_flip;
+                const unsigned square_index = static_cast<unsigned>((ly >> 1) * 256 + (lx >> 1));
+                if ((shadow->marked_squares[square_index >> 3] >> (square_index & 7)) & 1) {
+                    const float *w = &weights[((static_cast<std::size_t>(cx + per_lexel / 2) << (g + 1)) + static_cast<std::size_t>(sy + per_lexel / 2)) * 4];
+                    const Vec3 &n0 = normals_cur[c], &n1 = normals_cur[c1], &n2 = normals_next[c1], &n3 = normals_next[c];
+                    const auto blend = [&](float a, float b, float cc, float d) {
+                        return static_cast<float>(((static_cast<double>(w[3]) * d + static_cast<double>(w[2]) * cc) + static_cast<double>(w[1]) * b) + static_cast<double>(w[0]) * a);
+                    };
+                    const Vec3 n = normalise({blend(n0.x, n1.x, n2.x, n3.x), blend(n0.y, n1.y, n2.y, n3.y), blend(n0.z, n1.z, n2.z, n3.z)});
+                    const double centre_facing = -((static_cast<double>(n.z) * light.z + static_cast<double>(n.x) * light.x) + static_cast<double>(n.y) * light.y);
+                    if (0.0 < static_cast<float>(centre_facing)) {
+                        if (!shadow->allow_lexel_splits) {
+                            const float x0 = shadow->origin_x + lexel_size * static_cast<float>(lx), y0 = lexel_size * static_cast<float>(ly) + shadow->origin_y;
+                            const float count = static_cast<float>(per_lexel);
+                            const float z1 = static_cast<float>(static_cast<double>(count) * sweep_slope + z);
+                            const float z2 = static_cast<float>(static_cast<double>(count) * across_slope + z1);
+                            const float z3 = static_cast<float>(static_cast<double>(count) * across_slope + z);
+                            ShadowPoly quad;
+                            quad.vertices = {{x0, y0, z}, {lexel_size + x0, y0, z1}, {lexel_size + x0, y0 + lexel_size, z2}, {x0, y0 + lexel_size, z3}};
+                            quad.plane = plane_from_points(quad.vertices[0], quad.vertices[1], quad.vertices[2]);
+                            const float area = ShadowVolumeBsp::polygon_area(quad);
+                            const float lit_part = shadow->volumes->lit_area(quad);
+                            const float ratio = static_cast<float>(static_cast<double>(lit_part) / static_cast<double>(area));
+                            fraction[static_cast<std::size_t>(lexel)] = ratio <= 1.0f ? (0.0f < ratio ? ratio : 0.0f) : 1.0f;
+                        }
+                    } else {
+                        fraction[static_cast<std::size_t>(lexel)] = 0.0f;
+                    }
+                }
+            }
             float *accumulator = &sum[static_cast<std::size_t>(lexel) * 3];
             bool lit = !(h > z);
             fresh[i] = lit ? z : h;
@@ -264,7 +308,8 @@ bool relight_terrain(const TerrainRelightInput &in, const TerrainLexelSink &sink
             }
             if (lit && ndl > 0.0f) {
                 for (int k = 0; k < 3; ++k) {
-                    const float term = static_cast<float>(static_cast<double>(color[k]) * ndl);
+                    const float colour_term = static_cast<float>(static_cast<double>(color[k]) * ndl);
+                    const float term = static_cast<float>(static_cast<double>(fraction[static_cast<std::size_t>(lexel)]) * colour_term);
                     const float lit_value = static_cast<float>(static_cast<double>(term) + ambient[k]);
                     accumulator[k] = static_cast<float>(static_cast<double>(lit_value) + accumulator[k]);
                 }

@@ -6,11 +6,21 @@
 
 namespace native_core {
 
+/// A point or direction in world space, metres.
+struct ShadowPoint {
+    float x{}, y{}, z{};
+};
+
 /// A plane n . p + d = 0 whose positive side is the inside of the region it bounds (the sense testSquare 0x65a650 uses).
 struct ShadowPlane {
     float normal[3]{};
     float distance{};
 };
+
+/// PlaneF::set(a, b, c) (Windows 0x402150): normal (a - b) x (c - b) normalised by Point3F::normalize (0x5ad2a0; a zero
+/// length leaves (0, 0, 1)), distance -(b . n). A triangle's plane points to the side from which its corners a, b, c run
+/// clockwise.
+ShadowPlane plane_from_points(const ShadowPoint &a, const ShadowPoint &b, const ShadowPoint &c);
 
 /// The height range of every quadtree node of one 256 x 256 terrain block.
 ///

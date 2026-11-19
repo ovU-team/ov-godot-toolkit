@@ -18,28 +18,7 @@ constexpr float duplicate_distance = 0.001f;  // 0x7f62dc
 constexpr double volume_reach = 10.0;      // 0x755748, buildPolyVolume
 constexpr double height_scale = 0.03125;   // 0x7546f0
 
-struct V3 {
-    float x, y, z;
-};
-
-/// PlaneF::set(a, b, c) 0x402150: normal (a - b) x (c - b), normalised, distance -(b . n).
-ShadowPlane plane_through(const V3 &a, const V3 &b, const V3 &c) {
-    const float nx = (a.y - b.y) * (c.z - b.z) - (a.z - b.z) * (c.y - b.y);
-    const float ny = (c.x - b.x) * (a.z - b.z) - (a.x - b.x) * (c.z - b.z);
-    const float nz = (c.y - b.y) * (a.x - b.x) - (a.y - b.y) * (c.x - b.x);
-    const float squared = static_cast<float>((static_cast<double>(nx) * nx + static_cast<double>(ny) * ny) + static_cast<double>(nz) * nz);
-    ShadowPlane p;
-    if (squared == 0.0f) {
-        p.normal[0] = 0.0f; p.normal[1] = 0.0f; p.normal[2] = 1.0f;  // Point3F::normalize 0x5ad2a0 leaves (0, 0, 1)
-    } else {
-        const float inverse = static_cast<float>(1.0 / static_cast<double>(static_cast<float>(std::sqrt(static_cast<double>(squared)))));
-        p.normal[0] = static_cast<float>(static_cast<double>(nx) * inverse);
-        p.normal[1] = static_cast<float>(static_cast<double>(ny) * inverse);
-        p.normal[2] = static_cast<float>(static_cast<double>(nz) * inverse);
-    }
-    p.distance = static_cast<float>(-(static_cast<double>(b.z) * p.normal[2] + static_cast<double>(b.y) * p.normal[1] + static_cast<double>(b.x) * p.normal[0]));
-    return p;
-}
+using V3 = ShadowPoint;
 
 /// testSquare 0x65a650. Returns 0xffff when the box is wholly outside a plane of the mask, otherwise the mask of the
 /// planes the box still straddles.
@@ -65,6 +44,24 @@ unsigned test_square(const float lo[3], const float hi[3], unsigned mask, const 
 }
 
 } // namespace
+
+ShadowPlane plane_from_points(const ShadowPoint &a, const ShadowPoint &b, const ShadowPoint &c) {
+    const float nx = (a.y - b.y) * (c.z - b.z) - (a.z - b.z) * (c.y - b.y);
+    const float ny = (c.x - b.x) * (a.z - b.z) - (a.x - b.x) * (c.z - b.z);
+    const float nz = (c.y - b.y) * (a.x - b.x) - (a.y - b.y) * (c.x - b.x);
+    const float squared = static_cast<float>((static_cast<double>(nx) * nx + static_cast<double>(ny) * ny) + static_cast<double>(nz) * nz);
+    ShadowPlane p;
+    if (squared == 0.0f) {
+        p.normal[0] = 0.0f; p.normal[1] = 0.0f; p.normal[2] = 1.0f;  // Point3F::normalize 0x5ad2a0 leaves (0, 0, 1)
+    } else {
+        const float inverse = static_cast<float>(1.0 / static_cast<double>(static_cast<float>(std::sqrt(static_cast<double>(squared)))));
+        p.normal[0] = static_cast<float>(static_cast<double>(nx) * inverse);
+        p.normal[1] = static_cast<float>(static_cast<double>(ny) * inverse);
+        p.normal[2] = static_cast<float>(static_cast<double>(nz) * inverse);
+    }
+    p.distance = static_cast<float>(-(static_cast<double>(b.z) * p.normal[2] + static_cast<double>(b.y) * p.normal[1] + static_cast<double>(b.x) * p.normal[0]));
+    return p;
+}
 
 bool TerrainHeightBounds::build(const std::uint16_t *heights) {
     if (!heights) return false;
@@ -143,7 +140,7 @@ bool static_shadow_planes(const StaticShadowCaster &c, const float light[3], std
             if (from.x == to.x && from.y == to.y && from.z == to.z) continue;
             const V3 reach{static_cast<float>(to.x + static_cast<double>(light[0]) * volume_reach), static_cast<float>(to.y + static_cast<double>(light[1]) * volume_reach),
                            static_cast<float>(to.z + static_cast<double>(light[2]) * volume_reach)};
-            if ((shared & 1u) == 0) store.push_back(plane_through(from, to, reach));
+            if ((shared & 1u) == 0) store.push_back(plane_from_points(from, to, reach));
             shared >>= 1;
         }
     }
