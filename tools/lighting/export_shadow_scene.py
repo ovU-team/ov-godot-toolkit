@@ -136,13 +136,15 @@ def los_meshes(shape):
 
 
 def obb_side(interior, plane_word, center, axes, half):
-    """Which side of a BSP plane an oriented box lies on: 1 in front, -1 behind, 0 straddling. Assumed to be what 0x4c7e50 returns for
-    Interior::scanZones' recursion (0x588b40 negates the answer when the stored plane index has the 0x8000 flip bit, which here is applied to
-    the plane instead); that function is not decompiled."""
-    normal, d = interior.plane(plane_word & 0x7FFF, bool(plane_word & 0x8000))
+    """Which side of a BSP plane an oriented box lies on: 1 in front, -1 behind, 0 straddling (Windows 0x4c7e50): with dist = n . centre + d and
+    radius the sum over the three half-extent vectors of |n . v|, 1 when radius < dist, -1 when dist <= -radius, else 0. Interior::scanZones'
+    recursion (0x588b40) negates the answer when the stored plane index has the 0x8000 flip bit; the plane itself is not flipped.
+    `axes` are unit directions and `half` the common half extent, so each half-extent vector is half * axis."""
+    normal, d = interior.plane(plane_word & 0x7FFF, False)
     dist = sum(normal[i] * center[i] for i in range(3)) + d
-    radius = sum(half * abs(sum(normal[i] * axis[i] for i in range(3))) for axis in axes)
-    return 1 if dist - radius > 0 else -1 if dist + radius < 0 else 0
+    radius = sum(abs(half * sum(normal[i] * axis[i] for i in range(3))) for axis in axes)
+    side = 1 if radius < dist else -1 if dist <= -radius else 0
+    return -side if plane_word & 0x8000 else side
 
 
 def scan_zones(interior, center, axes, half):

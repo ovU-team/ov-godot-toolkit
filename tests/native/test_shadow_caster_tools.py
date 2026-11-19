@@ -340,6 +340,13 @@ class TestOtherZone(unittest.TestCase):
         self.assertEqual(s.light_zones((0, 0, 2), placed), ((0, 2), -1))
         self.assertEqual(s.light_zones((0, 0, 0.25), placed), ((0, 2), 0))
         self.assertEqual(s.light_zones((0, 0, -2), placed), (0, -1))
+        # Boundaries of 0x4c7e50: dist == radius is not "in front" (straddles), dist == -radius is "behind". Centre z = 0.5 touches the plane from
+        # the front side: both leaves (zones {2} and the outside); centre z = -0.5 touches from behind: the back leaf only.
+        self.assertEqual(s.scan_zones(interior, [0, 0, 0.5], axes, 0.5), (True, [2]))
+        self.assertEqual(s.scan_zones(interior, [0, 0, -0.5], axes, 0.5), (True, []))
+        # The flip bit of the stored plane index negates the answer: with the same plane z = 0 and a flipped index, the box at z = 2 (in front) goes to the back child.
+        flipped = types.SimpleNamespace(version=0, bsp_nodes=[(0x8000, leaf | 2, leaf | 3)], zones=[(0, 0, 0, 0)] * 4, plane=lambda index, flipped: ((0.0, 0.0, 1.0), 0.0))
+        self.assertEqual(s.scan_zones(flipped, [0, 0, 2], axes, 0.5), (False, [3]))
         # A box only in a solid leaf finds no zone at all: that counts as reaching the outside. Two overlapping interiors both straddling the box:
         # the list is walked from the last interior to the first, then the root; registerLights reads it reversed, so the root zone 0 comes first.
         solid = types.SimpleNamespace(version=0, bsp_nodes=[(0, leaf | 2, leaf | 0x4000)], zones=[(0, 0, 0, 0)] * 3, plane=lambda index, flipped: ((0.0, 0.0, 1.0), 0.0))
