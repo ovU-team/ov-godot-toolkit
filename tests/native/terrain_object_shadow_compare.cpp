@@ -492,7 +492,7 @@ int main(int argc, char **argv) {
     const Totals b = compare(before, ref), a = compare(after, ref);
     // Point lights (0x648ea0 over every light, 0x6481f0 filter once, added at 0x657ab0). The registered colour is Colour * Brightness (rgb) and the
     // radius is Radius (fxLight::AnimateLight 0x4ce200 with no animation). A light restricted to its zone for diffuse light adds nothing to the
-    // terrain when it lies in an inside zone of an interior and its object does not also overlap the outside (0x648ea0 head, using Interior::scanZones 0x588b40);
+    // terrain when it lies in an inside zone of an interior and its object does not also overlap the outside (0x648ea0 head, using Interior::scanZones 0x588b40, which is not ported: the zone check is assumed, see the call below);
     // castsShadows rays test statics' LOS hulls (0x4c0d90 / 0x6202b0), terrain (0x603230), and interiors (0x588a10).
     std::vector<std::uint8_t> with_lights(512 * 512 * 3);
     Totals lit;
