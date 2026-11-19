@@ -160,6 +160,10 @@ class Interior:
     zone_count: int = 0
     # Interior::Zone start and count of each zone's run in zone_surfaces (portalStart, portalCount, surfaceStart,
     # surfaceCount), and the surface indices of those runs; the shadow pass walks them (Windows 0x657380).
+    # BSP nodes as stored: (plane index with the 0x8000 flip bit, front child, back child). A child with the leaf bit
+    # (0x8000 below version 14, 0x80000 from 14) is a leaf; bit 0x4000 / 0x40000 marks a solid leaf; the low 14 / 16
+    # bits of an empty leaf are its zone (0xfff meaning none). Interior::getZoneForPoint (Windows 0x582320) walks them.
+    bsp_nodes: list[tuple[int, int, int]] = field(default_factory=list)
     zones: list[tuple[int, int, int, int]] = field(default_factory=list)
     zone_surfaces: list[int] = field(default_factory=list)
     portal_count: int = 0
@@ -279,7 +283,8 @@ def read_interior(r: _Reader, skipped: set[str]) -> Interior:
     it.points = r.vec3s()
     r.vec("B")  # pointVisibility
     it.texgens = r.records(_texgen)
-    it.bsp_node_count = len(r.records(_bsp_node(version)))
+    it.bsp_nodes = r.records(_bsp_node(version))
+    it.bsp_node_count = len(it.bsp_nodes)
     it.solid_leaf_count = len(r.records(lambda q: (q.u32(), q.u16())))
     it.material_list_version = r.u8()
     it.material_names = [r.string() for _ in range(r.count())]
