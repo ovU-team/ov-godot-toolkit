@@ -158,6 +158,10 @@ class Interior:
     surfaces: list[Surface] = field(default_factory=list)
     null_surface_count: int = 0
     zone_count: int = 0
+    # Interior::Zone start and count of each zone's run in zone_surfaces (portalStart, portalCount, surfaceStart,
+    # surfaceCount), and the surface indices of those runs; the shadow pass walks them (Windows 0x657380).
+    zones: list[tuple[int, int, int, int]] = field(default_factory=list)
+    zone_surfaces: list[int] = field(default_factory=list)
     portal_count: int = 0
     bsp_node_count: int = 0
     solid_leaf_count: int = 0
@@ -284,11 +288,13 @@ def read_interior(r: _Reader, skipped: set[str]) -> Interior:
     if version >= 12:
         r.records(lambda q: q._take("<4i"))
     def zone(q: _Reader):
-        q.u16(); q.u16(); q.u32(); q.u32()
+        portal_start, portal_count, surface_start, surface_count = q.u16(), q.u16(), q.u32(), q.u32()
         if version >= 12:
             q.u32(); q.u32()
-    it.zone_count = len(r.records(zone))
-    r.read_as("H", "H", lambda s, p: False)  # zoneSurface
+        return (portal_start, portal_count, surface_start, surface_count)
+    it.zones = r.records(zone)
+    it.zone_count = len(it.zones)
+    it.zone_surfaces = r.read_as("H", "H", lambda s, p: False)  # zoneSurface
     if version >= 12:
         r.vec("I")
     r.read_as("H", "H", lambda s, p: False)  # zonePortalList
