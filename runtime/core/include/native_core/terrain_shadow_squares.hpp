@@ -85,6 +85,15 @@ bool static_shadow_planes(const StaticShadowCaster &caster, const float light[3]
 bool mark_shadowed_squares(const TerrainHeightBounds &bounds, float origin_x, float origin_y, int square_size,
                            const std::vector<ShadowPlane> &planes, std::uint8_t *bitmap);
 
+/// SceneLighting::TerrainProxy::light's marking for an interior proxy (Windows 0x65a9f0): the planes are the proxy's own plane vector
+/// (+0x28 / +0x30) followed by the plane of every polygon in its polygon vector (+0x10 / +0x18, the plane at +0x304 of each),
+/// then getShadowedSquares marks the squares. The lists are inputs because their builder is not known: no code in the 2015 client
+/// that was read or searched (every 16-byte vector growth in 0x640000..0x670000, the InteriorProxy constructor 0x656af0, its
+/// virtual slots, onAdd 0x592a70) appends to them, so a proxy hands over empty lists. With no plane getShadowedSquares keeps every
+/// node (0x65a650 returns 0 with no plane to test) and marks all 65536 squares. Returns true when a square was marked.
+bool mark_interior_proxy_squares(const TerrainHeightBounds &bounds, float origin_x, float origin_y, int square_size,
+                                 const std::vector<ShadowPlane> &proxy_planes, const std::vector<ShadowPlane> &proxy_polygon_planes, std::uint8_t *bitmap);
+
 constexpr std::size_t shadow_square_bitmap_bytes = 65536 / 8;
 
 } // namespace native_core

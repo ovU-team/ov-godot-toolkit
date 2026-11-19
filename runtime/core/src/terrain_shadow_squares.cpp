@@ -210,4 +210,11 @@ bool mark_shadowed_squares(const TerrainHeightBounds &bounds, float origin_x, fl
     return any;
 }
 
+bool mark_interior_proxy_squares(const TerrainHeightBounds &bounds, float origin_x, float origin_y, int square_size,
+                                 const std::vector<ShadowPlane> &proxy_planes, const std::vector<ShadowPlane> &proxy_polygon_planes, std::uint8_t *bitmap) {
+    std::vector<ShadowPlane> planes(proxy_planes);
+    planes.insert(planes.end(), proxy_polygon_planes.begin(), proxy_polygon_planes.end());
+    return mark_shadowed_squares(bounds, origin_x, origin_y, square_size, planes, bitmap);
+}
+
 } // namespace native_core

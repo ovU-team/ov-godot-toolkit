@@ -113,6 +113,15 @@ CHECK(ramp_bounds.minimum[0][255 * 256] == 0 && ramp_bounds.maximum[0][255 * 256
     eight[7] = {{0, 0, -1}, -1000};
     CHECK(!mark_shadowed_squares(flat_bounds, -1024.0f, -1024.0f, 8, eight, map.data()) && count_bits(map) == 0, "an eighth plane that excludes everything must prune");
 
+    // An interior proxy (0x65a9f0): the proxy's planes, then its polygons' planes. With neither, nothing can prune: all squares are marked
+    // (0x65a650 with a count of zero returns 0, so every node is kept down to level 0). With x > 0 from the first list and y > 0 from the second,
+    // squares 128..255 in both axes: 128 * 128.
+    std::fill(map.begin(), map.end(), 0);
+    CHECK(mark_interior_proxy_squares(flat_bounds, -1024.0f, -1024.0f, 8, {}, {}, map.data()) && count_bits(map) == 65536, "empty interior lists: %ld squares, expected 65536", count_bits(map));
+    std::fill(map.begin(), map.end(), 0);
+    mark_interior_proxy_squares(flat_bounds, -1024.0f, -1024.0f, 8, {ShadowPlane{{1, 0, 0}, 0}}, {ShadowPlane{{0, 1, 0}, 0}}, map.data());
+    CHECK(count_bits(map) == 128 * 128 && bit(map, 128, 128) && !bit(map, 127, 200) && !bit(map, 200, 127), "both lists prune: %ld squares, expected %d", count_bits(map), 128 * 128);
+
     // Box prism: unit-ish box, sun from +x +y above (light travels towards -x -y down). Faces +x, +y, +z face the sun:
     // 3 faces x 2 unshared edges + 3 face planes = 9 planes.
     StaticShadowCaster box;
