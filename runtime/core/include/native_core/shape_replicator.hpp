@@ -160,6 +160,13 @@ struct TerrainSurface {
 
     /// False outside [origin, origin + 256 * square_size) in either axis or in an empty square.
     bool at(float x, float y, float &z, float normal[3]) const;
+
+    /// True when the segment from `start` to `end` crosses the surface: TerrainBlock::castRay (0x603230, with its grid walk 0x602c40 / 0x601e50) for a segment that is
+    /// not vertical, as the point-light shadow ray (mask 0x40000000, which the terrain's constructor sets at 0x60681f) asks it. The squares the segment passes over
+    /// are visited in order and each square's two triangles (split as `at` describes) are tested against the segment; an empty square is skipped. A segment that lies wholly above the
+    /// surface, or wholly outside the block, does not hit; one that starts below it and ends above, or the reverse, does. A segment wholly underground reports no hit (not read in the original).
+    /// Cost: O(L / square_size) squares for a segment of length L, constant work each.
+    bool segment_hits(const float start[3], const float end[3]) const;
 };
 
 }  // namespace native_core

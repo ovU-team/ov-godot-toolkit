@@ -309,6 +309,34 @@ int main() {
         CHECK(!water.cross(c, d, t, z), "the segment through the dry block (0,1) meets no water");
     }
 
+    // A segment against the terrain (the point-light shadow ray). Heights rise one metre per square in x: word = 32 * x_square, so the surface is z = x_square (metres) with
+    // the square at 8 m: x_world = -1024 + 8 * x_square. The surface is planar, so the split of each square does not matter.
+    {
+        std::vector<std::uint16_t> heights(65536);
+        for (int y = 0; y < 256; ++y) for (int x = 0; x < 256; ++x) heights[x + y * 256] = static_cast<std::uint16_t>(32 * (x < 255 ? x : 255));
+        TerrainSurface surface;
+        surface.heights = heights.data();
+        const float y0 = -1024.0f + 20.0f;  // inside square row 2 (2.5 squares from the edge)
+        const auto xw = [](double sq) { return static_cast<float>(-1024.0 + 8.0 * sq); };
+        const float a[3] = {xw(2.0), y0, 5.0f}, b[3] = {xw(6.0), y0, 5.0f};  // surface is 2 m under A and 6 m (above the segment's z = 5) at B: crosses at x_sq = 5
+        CHECK(surface.segment_hits(a, b), "a segment that ends below the surface must hit");
+        const float c[3] = {xw(4.0), y0, 5.0f};  // surface 4 under C, segment at 5: wholly above
+        CHECK(!surface.segment_hits(a, c), "a segment wholly above the surface must not hit");
+        const float d[3] = {xw(2.0), y0, 1.0f};  // starts under the surface (2 m there)
+        CHECK(surface.segment_hits(d, c), "a segment that starts below the surface hits");
+        // A steep drop onto the slope: from (x_sq 3, z 20) down to (x_sq 3.5, z 3.4): the surface at 3.5 is 3.5 > 3.4, so it crosses between.
+        const float e[3] = {xw(3.0), y0, 20.0f}, f[3] = {xw(3.5), y0, 3.4f};
+        CHECK(surface.segment_hits(e, f), "a steep segment that ends just below the surface must hit");
+        const float g[3] = {xw(3.0), y0, 20.0f}, h2[3] = {xw(3.5), y0, 3.6f};
+        CHECK(!surface.segment_hits(g, h2), "and one that ends just above it must not");
+        const float outside_a[3] = {-2000.0f, 0.0f, 5.0f}, outside_b[3] = {-1500.0f, 0.0f, -5.0f};
+        CHECK(!surface.segment_hits(outside_a, outside_b), "a segment wholly outside the block must not hit");
+        std::vector<std::uint8_t> empty(65536, 0);
+        for (int x = 0; x < 256; ++x) empty[x + 2 * 256] = 1;  // the whole row of squares y = 2 is empty
+        surface.empty_squares = empty.data();
+        CHECK(!surface.segment_hits(a, b), "an empty square gives no hit");
+    }
+
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("shape_replicator_test: ok\n");
     return 0;

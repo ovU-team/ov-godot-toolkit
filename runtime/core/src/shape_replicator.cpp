@@ -117,6 +117,63 @@ bool WaterFootprint::at(float x, float y, float square_size) const {
     return water[static_cast<std::size_t>(by) * blocks_x + bx] != 0;
 }
 
+bool TerrainSurface::segment_hits(const float start[3], const float end[3]) const {
+    if (!heights) return false;
+    const double sq = square_size, extent = 256.0 * sq;
+    const double ax = (static_cast<double>(start[0]) - origin_x) / sq, ay = (static_cast<double>(start[1]) - origin_y) / sq;
+    const double bx = (static_cast<double>(end[0]) - origin_x) / sq, by = (static_cast<double>(end[1]) - origin_y) / sq;
+    (void)extent;
+    const auto h = [&](int ix, int iy) { return static_cast<double>(heights[(ix & 255) + ((iy & 255) << 8)]) * 0.03125; };
+    // The squares whose footprint the segment touches: a walk over t with a step of a quarter square is enough to list them all (each is tested once).
+    const double dx = bx - ax, dy = by - ay;
+    const int steps = std::max(1, static_cast<int>(std::ceil(std::max(std::fabs(dx), std::fabs(dy)) * 4.0)));
+    int last_x = -1000000, last_y = -1000000;
+    const auto test_square = [&](int sx, int sy) {
+        if (sx < 0 || sy < 0 || sx > 255 || sy > 255) return false;
+        if (empty_squares && empty_squares[sx + sy * 256]) return false;
+        const double h00 = h(sx, sy), h10 = h(sx + 1, sy), h01 = h(sx, sy + 1), h11 = h(sx + 1, sy + 1);
+        // The segment in the square's unit coordinates: p(t) = a + t d, with z in metres divided by nothing (heights are metres).
+        const double px0 = ax - sx, py0 = ay - sy, pz0 = start[2], pz1 = end[2];
+        const bool split = ((sx ^ ~sy) & 1) != 0;
+        // Two triangles as planes z = c + gu * u + gv * v over their half of the square.
+        struct Tri { double c, gu, gv; bool (*inside)(double, double); };
+        const auto in_lower_right = [](double u, double v) { return u >= v; };
+        const auto in_upper_left = [](double u, double v) { return u < v; };
+        const auto in_lower_left = [](double u, double v) { return u + v < 1.0; };
+        const auto in_upper_right = [](double u, double v) { return u + v >= 1.0; };
+        Tri tris[2];
+        if (split) {
+            tris[0] = {h00, h10 - h00, h11 - h10, +in_lower_right};
+            tris[1] = {h00, h11 - h01, h01 - h00, +in_upper_left};
+        } else {
+            tris[0] = {h00, h10 - h00, h01 - h00, +in_lower_left};
+            tris[1] = {h11 - (h11 - h01) - (h11 - h10), h11 - h01, h11 - h10, +in_upper_right};  // h11 + gu (u - 1) + gv (v - 1)
+        }
+        for (const Tri &t : tris) {
+            // Segment above/below the plane: f(t) = z(t) - (c + gu u(t) + gv v(t)); a root with the point inside the triangle's half and t in [0, 1] is a crossing.
+            const double f0 = pz0 - (t.c + t.gu * px0 + t.gv * py0);
+            const double f1 = pz1 - (t.c + t.gu * (px0 + dx) + t.gv * (py0 + dy));
+            if (f0 > 0.0 && f1 > 0.0) continue;
+            if (f0 < 0.0 && f1 < 0.0) continue;  // wholly below this plane: no crossing (what the original does for a segment wholly underground is not read)
+            const double s = f0 == f1 ? 0.0 : f0 / (f0 - f1);
+            const double u = px0 + s * dx, v = py0 + s * dy;
+            if (u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0 && t.inside(u, v)) return true;
+        }
+        return false;
+    };
+    for (int k = 0; k <= steps; ++k) {
+        const double t = static_cast<double>(k) / steps;
+        const int sx = static_cast<int>(std::floor(ax + t * dx)), sy = static_cast<int>(std::floor(ay + t * dy));
+        if (sx == last_x && sy == last_y) continue;
+        // also test the squares beside the sample so a segment that clips a corner is not missed
+        for (int oy = -1; oy <= 1; ++oy)
+            for (int ox = -1; ox <= 1; ++ox)
+                if (test_square(sx + ox, sy + oy)) return true;
+        last_x = sx; last_y = sy;
+    }
+    return false;
+}
+
 namespace {
 
 constexpr double kPi = 3.1415927410125732;       // the double at 0x755ad8 (the float pi)
