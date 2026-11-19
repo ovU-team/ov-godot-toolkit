@@ -21,8 +21,9 @@ struct TerrainRelightInput {
     const std::uint16_t *heights{};
     /// Optional 256 x 256 bytes, index x + y * 256, non-zero for an empty square (the mission's
     /// emptySquares run list as unpacked by 0x6058b0). getNormal (0x603980) writes no normal for a
-    /// vertex that lies in an empty square; the sweep then reuses the stale slot, which starts at zero here
-    /// (the original's is uninitialised stack). Null means no empty squares.
+    /// vertex that lies in an empty square; the sweep then reuses the stale slot. Known difference from the
+    /// original: the slot starts at zero here, while the original's is uninitialised stack (0x657c80). Null means no
+    /// empty squares.
     const std::uint8_t *empty_squares{};
     /// Whole metres per square (the sweep scales its drop by the integer, 0x657c80); at least 1.
     double square_size{8.0};
