@@ -22,6 +22,11 @@ struct ShadowPlane {
 /// clockwise.
 ShadowPlane plane_from_points(const ShadowPoint &a, const ShadowPoint &b, const ShadowPoint &c);
 
+/// The plane of an object-space plane (normal, distance) in world space, as 0x5ae4d0 builds it from the object's transform rows
+/// and scale: the normal through the inverse transpose of rotation * scale, normalised, and the distance from a point on the plane
+/// (-d * n, scaled and moved). Computed in double precision and rounded once; the original works in x87 order.
+ShadowPlane transform_plane_to_world(const float transform[3][4], const float scale[3], const float normal[3], float distance);
+
 /// The height range of every quadtree node of one 256 x 256 terrain block.
 ///
 /// Port of the minimum/maximum half of TerrainBlock::buildGridMap (Windows 0x604ed0): level L (0..8) holds

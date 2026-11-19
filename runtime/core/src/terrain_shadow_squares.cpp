@@ -63,6 +63,22 @@ ShadowPlane plane_from_points(const ShadowPoint &a, const ShadowPoint &b, const 
     return p;
 }
 
+ShadowPlane transform_plane_to_world(const float transform[3][4], const float scale[3], const float normal[3], float distance) {
+    double n[3];
+    for (int r = 0; r < 3; ++r) {
+        n[r] = 0.0;
+        for (int k = 0; k < 3; ++k) n[r] += transform[r][k] * (static_cast<double>(normal[k]) / scale[k]);
+    }
+    const double length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    for (double &v : n) v /= length;
+    double p_object[3];
+    for (int k = 0; k < 3; ++k) p_object[k] = -static_cast<double>(distance) * normal[k] * scale[k];
+    double pw[3];
+    for (int r = 0; r < 3; ++r) pw[r] = transform[r][0] * p_object[0] + transform[r][1] * p_object[1] + transform[r][2] * p_object[2] + transform[r][3];
+    const double d_world = -(n[0] * pw[0] + n[1] * pw[1] + n[2] * pw[2]);
+    return {{static_cast<float>(n[0]), static_cast<float>(n[1]), static_cast<float>(n[2])}, static_cast<float>(d_world)};
+}
+
 bool TerrainHeightBounds::build(const std::uint16_t *heights) {
     if (!heights) return false;
     for (int level = 0; level <= 8; ++level) {
@@ -105,20 +121,10 @@ bool static_shadow_planes(const StaticShadowCaster &c, const float light[3], std
     int count = 0;
     for (int f = 0; f < 6 && count < 3; ++f) {
         const int axis = f >> 1;
-        const double d_object = (f & 1) == 0 ? -static_cast<double>(c.box_maximum[axis]) : static_cast<double>(c.box_minimum[axis]);
-        double n[3];
-        for (int r = 0; r < 3; ++r) {
-            n[r] = 0.0;
-            for (int k = 0; k < 3; ++k) n[r] += c.transform[r][k] * (static_cast<double>(face_normal[f][k]) / c.scale[k]);
-        }
-        const double length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-        for (double &v : n) v /= length;
-        // A point of the face plane in world space: object point -d * n_object, scaled, transformed.
-        double p_object[3];
-        for (int k = 0; k < 3; ++k) p_object[k] = -d_object * face_normal[f][k] * c.scale[k];
-        double pw[3];
-        for (int r = 0; r < 3; ++r) pw[r] = c.transform[r][0] * p_object[0] + c.transform[r][1] * p_object[1] + c.transform[r][2] * p_object[2] + c.transform[r][3];
-        const double d_world = -(n[0] * pw[0] + n[1] * pw[1] + n[2] * pw[2]);
+        const float d_object = (f & 1) == 0 ? -c.box_maximum[axis] : c.box_minimum[axis];
+        const ShadowPlane world = transform_plane_to_world(c.transform, c.scale, face_normal[f], d_object);
+        const double n[3] = {world.normal[0], world.normal[1], world.normal[2]};
+        const double d_world = world.distance;
         const float facing = static_cast<float>(static_cast<double>(light[2]) * static_cast<float>(n[2]) + static_cast<double>(light[0]) * static_cast<float>(n[0]) +
                                                 static_cast<double>(light[1]) * static_cast<float>(n[1]));
         if (facing < facing_threshold) {
