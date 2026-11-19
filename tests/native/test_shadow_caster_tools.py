@@ -448,3 +448,18 @@ class TestReplicators(unittest.TestCase):
         self.assertAlmostEqual(rows[4], -1.0, places=5)  # m[1][0]
         self.assertEqual([rows[3], rows[7], rows[11]], [10.0, 20.0, 30.0])
         self.assertEqual(values[45:], [-1, -2, -3, 1, 2, 3])
+
+    def test_water_blocks_are_listed_and_a_rotated_one_is_unresolved(self):
+        """Protects: the WATER data of the compare: position and scale of each WaterBlock (the box WaterBlock::castRay 0x612110 crosses, object space the unit box), and
+        no guess for a rotated block.
+        Truth: the mission text below: the first block is at (1, 2, 3) with scale (4, 5, 6), listed as is; the second turns 30 degrees about z, and 0x612110 works in the
+        block's object space with the scale only, so a rotation is unsupported and must be reported."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "m.mis").write_text('new ClientEditWaterBlock() {\n position = "1 2 3";\n rotation = "1 0 0 0";\n scale = "4 5 6";\n};\n'
+                                       'new WaterBlock() {\n position = "0 0 0";\n rotation = "0 0 1 30";\n scale = "1 1 1";\n};\n')
+            result = subprocess.run([sys.executable, str(DUMP), str(tmp / "m.mis"), str(tmp), str(tmp / "o.json")], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr[-200:])
+            data = json.loads((tmp / "o.json").read_text())
+        self.assertEqual(data["water"], [{"kind": "ClientEditWaterBlock", "position": [1.0, 2.0, 3.0], "scale": [4.0, 5.0, 6.0]}])
+        self.assertEqual([u["kind"] for u in data["unresolved"]], ["WaterBlock"])

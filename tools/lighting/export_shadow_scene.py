@@ -20,6 +20,7 @@ For each: the number of winding points, the points in winding order (object spac
 Output: "SHAPE id count" followed by count lines of nine numbers (three object-space corners, node transform applied),
 then "CASTER id" lines of 21 numbers (rows, scale, bounds) as export_caster_matrices.py writes them; "IFILE id count" followed by
 count surface lines "n x y z ... fan nx ny nz d", then "ICASTER id" lines of 21 numbers for the instances.
+Water blocks: "WATER x y z sx sy sz" per WaterBlock (position and scale, no rotation).
 Replicators: "REPL shapeId" and the numbers replicator_line documents, one per fxShapeReplicator / ClientEditShapeReplicator of the casters file;
 the replicator's shape file gets a SHAPE and LSHAPE entry like a caster's.
 Lights: "LIGHT x y z r g b a brightness radius localAmbient useNormals doubleSidedAmbient castsShadows diffuseRestrictZone ambientRestrictZone lightZoneNonZero otherZone(-1 none, 0 root, 1 other)" for each enabled
@@ -294,6 +295,11 @@ def interior_surfaces(interior):
     return lines
 
 
+def water_list(path):
+    import json
+    return json.load(open(path)).get("water", [])
+
+
 def replicator_list(path):
     import json
     return json.load(open(path)).get("replicators", [])
@@ -359,6 +365,8 @@ def main(casters_json, root, out, mission=None):
         lines.append("CASTER %d " % sid + " ".join("%.9g" % v for v in caster_row(c)))
     for sid, r in zip(replicator_ids, replicators):
         lines.append(replicator_line(sid, r))
+    for w in water_list(casters_json):
+        lines.append("WATER " + " ".join("%.9g" % v for v in w["position"] + w["scale"]))
     interiors, interior_ids, unreadable = {}, [], 0
     for c in interior_casters(casters_json):
         if c["file"] not in interiors:

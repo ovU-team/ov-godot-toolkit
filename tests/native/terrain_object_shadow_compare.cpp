@@ -11,7 +11,7 @@
 //   An interior marks squares with 0x65a9f0 over the lists its InteriorProxy holds; nothing read fills them, so they are empty and
 //   every square is marked (see mark_interior_proxy_squares). OV_INTERIOR=off leaves interiors out.
 // Replicators: a REPL line of the scene (tools/lighting/export_shadow_scene.py) is one fxShapeReplicator; fxShapeReplicator::CreateShapes (0x4d1c60, create_replicated_shapes)
-//   places its shapes with the terrain as the only surface a segment can hit, and each becomes a caster like a mission's TSStatic. OV_REPL = off (none),
+//   places its shapes with the terrain and the statics (mission TSStatics and shapes placed before) as the surfaces a segment can hit, and each becomes a caster like a mission's TSStatic. OV_REPL = off (none),
 //   interactive (only replicators with Interactions = 1), client (only those with 0) or all (default).
 // Environment: OV_LEVEL (default 1), OV_EMPTY (empty-square mask), OV_SPLITS = $pref::sceneLighting::terrainAllowLexelSplits (0 or 1),
 //   OV_DUMP = file for our page. MASK.bin: 512*512 bytes, 1 = lexel within reach of an interior (report only).
@@ -25,6 +25,7 @@
 #include "native_core/terrain_shadow_squares.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -86,6 +87,7 @@ int main(int argc, char **argv) {
     std::map<int, std::vector<float>> shapes;
     std::vector<Caster> casters, interior_casters;
     struct SceneLight { float v[17] = {}; };
+    std::vector<WaterBlockSurface> water_blocks;
     struct Replicator { int shape; std::vector<float> v; };  // 33 settings numbers, 12 rows, 6 bounds (see replicator_line in export_shadow_scene.py)
     std::vector<Replicator> replicators;
     std::map<int, std::vector<LosHull>> los_shapes;
@@ -148,6 +150,10 @@ int main(int argc, char **argv) {
                 is >> c.shape;
                 for (float &v : c.v) is >> v;
                 interior_casters.push_back(c);
+            } else if (word == "WATER") {
+                WaterBlockSurface w;
+                is >> w.position[0] >> w.position[1] >> w.position[2] >> w.scale[0] >> w.scale[1] >> w.scale[2];
+                water_blocks.push_back(w);
             } else if (word == "REPL") {
                 Replicator r;
                 is >> r.shape;
@@ -163,7 +169,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    // Replicated shapes: the terrain is the only object a segment can hit here (see ReplicatorRayCast for what the original also tests).
+    // Replicated shapes: a segment can hit the terrain and the statics here; interiors and water are not yet tested (see ReplicatorRayCast).
     long replicated = 0, replicator_failed = 0;
     {
         const char *mode = std::getenv("OV_REPL");
@@ -173,17 +179,100 @@ int main(int argc, char **argv) {
         terrain.empty_squares = in.empty_squares;
         terrain.square_size = static_cast<float>(in.square_size);
         terrain.origin_x = terrain.origin_y = -128.0f * static_cast<float>(static_cast<int>(in.square_size));
-        const ReplicatorRayCast cast = [&](const float start[3], const float end[3], std::uint32_t mask, ReplicatorRayHit &hit) {
-            if (!(mask & replicator_hit_terrain)) return false;
-            float z, n[3];
-            if (!terrain.at(start[0], start[1], z, n)) return false;
-            if (!(z <= start[2] && z >= end[2])) return false;
-            hit.type_mask = replicator_hit_terrain;
-            hit.point[0] = start[0]; hit.point[1] = start[1]; hit.point[2] = z;
-            for (int k = 0; k < 3; ++k) hit.normal[k] = n[k];
-            return true;
+        // Statics: Container::castRay (0x5ed340, type mask 0x1d reaches every TSStatic through the static bit) takes the segment into each object's space (inverse
+        // transform, divided by the scale) and asks TSStatic::castRay (0x4c0d90), the nearest line-of-sight hull entry (TSMesh::castRay 0x6202b0); the nearest object wins.
+        struct Aabb { float lo[3], hi[3]; };
+        const auto box_of = [](const Caster &c) {
+            Aabb b;
+            for (int k = 0; k < 3; ++k) { b.lo[k] = 1e30f; b.hi[k] = -1e30f; }
+            for (int corner = 0; corner < 8; ++corner) {
+                float o[3];
+                for (int k = 0; k < 3; ++k) o[k] = ((corner >> k) & 1 ? c.v[18 + k] : c.v[15 + k]) * c.v[12 + k];
+                for (int r = 0; r < 3; ++r) {
+                    const float w = c.v[r * 4] * o[0] + c.v[r * 4 + 1] * o[1] + c.v[r * 4 + 2] * o[2] + c.v[r * 4 + 3];
+                    b.lo[r] = std::min(b.lo[r], w);
+                    b.hi[r] = std::max(b.hi[r], w);
+                }
+            }
+            return b;
         };
+        std::vector<Aabb> ray_boxes;
+        for (const Caster &c : casters) ray_boxes.push_back(box_of(c));
+        const auto cast_statics = [&](const float start[3], const float end[3], double &best_t, ReplicatorRayHit &hit) {
+            bool found = false;
+            for (std::size_t ci = 0; ci < casters.size(); ++ci) {
+                const Aabb &b = ray_boxes[ci];
+                if (start[0] < b.lo[0] - 0.01f || start[0] > b.hi[0] + 0.01f || start[1] < b.lo[1] - 0.01f || start[1] > b.hi[1] + 0.01f) continue;
+                const auto lit = los_shapes.find(casters[ci].shape);
+                if (lit == los_shapes.end() || lit->second.empty()) continue;
+                const float *v = casters[ci].v;
+                const auto local = [&](const float p[3]) {
+                    const float q[3] = {p[0] - v[3], p[1] - v[7], p[2] - v[11]};
+                    ShadowPoint r;
+                    r.x = (v[0] * q[0] + v[4] * q[1] + v[8] * q[2]) / v[12];
+                    r.y = (v[1] * q[0] + v[5] * q[1] + v[9] * q[2]) / v[13];
+                    r.z = (v[2] * q[0] + v[6] * q[1] + v[10] * q[2]) / v[14];
+                    return r;
+                };
+                const ShadowPoint ls = local(start), le = local(end);
+                for (const LosHull &hull : lit->second) {
+                    LosHullHit h;
+                    if (!los_hull_cast(hull, ls, le, h) || !(h.t < best_t)) continue;
+                    best_t = h.t;
+                    found = true;
+                    if (std::getenv("OV_REPL_DEBUG")) std::printf("static hit: caster %zu shape %d at (%.2f %.2f %.2f) scale %.2f, segment x %.2f y %.2f, t %.5f z %.2f, hull planes %zu\n", ci, casters[ci].shape, v[3], v[7], v[11], v[12], start[0], start[1], h.t, 2000.0 - 4000.0 * h.t, hull.normals.size());
+                    // The normal into world space as 0x5ae4d0 does it: the rotation applied to the normal divided by the scale, then normalised.
+                    const double n[3] = {h.normal.x / v[12], h.normal.y / v[13], h.normal.z / v[14]};
+                    double w[3];
+                    for (int r = 0; r < 3; ++r) w[r] = v[r * 4] * n[0] + v[r * 4 + 1] * n[1] + v[r * 4 + 2] * n[2];
+                    const double length = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+                    for (int r = 0; r < 3; ++r) hit.normal[r] = static_cast<float>(length > 0.0 ? w[r] / length : 0.0);
+                    hit.type_mask = replicator_hit_static_shape | 0x1;
+                }
+            }
+            return found;
+        };
+        // Water: each WATER line of the scene is a WaterBlock; WaterBlockSurface is its WaterBlock::castRay without the footprint test of 0x5fa230 (unread).
+        // OV_WATER = off leaves water out (to see its effect).
+        const std::string water_mode = std::getenv("OV_WATER") ? std::getenv("OV_WATER") : "on";
+        long casts = 0, static_nearest = 0;
+        const ReplicatorRayCast cast = [&](const float start[3], const float end[3], std::uint32_t mask, ReplicatorRayHit &hit) {
+            double best_t = 2.0;
+            bool found = false;
+            ++casts;
+            float z, n[3];
+            if ((mask & replicator_hit_terrain) && terrain.at(start[0], start[1], z, n) && z <= start[2] && z >= end[2]) {
+                best_t = (static_cast<double>(start[2]) - z) / (static_cast<double>(start[2]) - end[2]);
+                hit.type_mask = replicator_hit_terrain;
+                hit.point[0] = start[0]; hit.point[1] = start[1]; hit.point[2] = z;
+                for (int k = 0; k < 3; ++k) hit.normal[k] = n[k];
+                found = true;
+            }
+            if ((mask & replicator_hit_water) && water_mode != "off") {
+                for (const WaterBlockSurface &w : water_blocks) {
+                    double t;
+                    float surface;
+                    if (!w.cross(start, end, t, surface) || !(t < best_t)) continue;
+                    best_t = t;
+                    hit.type_mask = replicator_hit_water;
+                    hit.point[0] = start[0]; hit.point[1] = start[1]; hit.point[2] = surface;
+                    hit.normal[0] = hit.normal[1] = 0.0f; hit.normal[2] = 1.0f;
+                    found = true;
+                }
+            }
+            if ((mask & 0x1) && std::getenv("OV_REPL_STATICS") && cast_statics(start, end, best_t, hit)) {  // OV_REPL_STATICS: unverified, see above
+                hit.point[0] = start[0]; hit.point[1] = start[1];
+                hit.point[2] = static_cast<float>(start[2] + best_t * (static_cast<double>(end[2]) - start[2]));
+                found = true;
+                ++static_nearest;
+            }
+            return found;
+        };
+        const char *only_env = std::getenv("OV_REPL_ONLY");  // a diagnostic: only the replicator with this index (0 based, in the scene's order)
+        int repl_index = -1;
         for (const Replicator &r : replicators) {
+            ++repl_index;
+            if (only_env && std::atoi(only_env) != repl_index) continue;
             if (repl_mode == "off") break;
             const bool interactive = r.v[32] != 0.0f;
             if ((repl_mode == "interactive" && !interactive) || (repl_mode == "client" && interactive)) continue;
@@ -199,18 +288,19 @@ int main(int argc, char **argv) {
             }
             s.fix_shape_aspect = v[17] != 0; s.offset_z = static_cast<std::int32_t>(v[30]); s.hide_replications = v[31] != 0;
             for (int row = 0; row < 3; ++row) for (int k = 0; k < 4; ++k) s.transform[row][k] = v[33 + row * 4 + k];
-            const auto made = create_replicated_shapes(s, cast);
-            replicator_failed += static_cast<long>(s.shape_count) - static_cast<long>(made.size());
-            for (const ReplicatedShape &shape : made) {
+            // Each shape is in the container (0x68ab90) once created, so the next cast can hit it.
+            const auto made = create_replicated_shapes(s, cast, [&](const ReplicatedShape &shape) {
                 Caster c;
                 c.shape = r.shape;
                 for (int row = 0; row < 3; ++row) for (int k = 0; k < 4; ++k) c.v[row * 4 + k] = shape.transform[row][k];
                 for (int k = 0; k < 3; ++k) { c.v[12 + k] = shape.scale[k]; c.v[15 + k] = v[45 + k]; c.v[18 + k] = v[48 + k]; }
                 casters.push_back(c);
+                ray_boxes.push_back(std::getenv("OV_REPL_SELF") ? Aabb{{1e30f, 1e30f, 1e30f}, {-1e30f, -1e30f, -1e30f}} : box_of(c));  // OV_REPL_SELF set: placed shapes are not hit (a diagnostic)
                 ++replicated;
-            }
+            });
+            replicator_failed += static_cast<long>(s.shape_count) - static_cast<long>(made.size());
         }
-        std::printf("replicators %zu (%s): %ld shapes placed, %ld not placed\n", replicators.size(), repl_mode.c_str(), replicated, replicator_failed);
+        std::printf("replicators %zu (%s): %ld shapes placed, %ld not placed; %ld casts, %ld ended on a static\n", replicators.size(), repl_mode.c_str(), replicated, replicator_failed, casts, static_nearest);
     }
 
     float light[3];

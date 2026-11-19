@@ -15,6 +15,8 @@ A TSStatic with noShadeLightmap = "1" is skipped by TerrainProxy::light (0x65b55
 TSStatic::initPersistFields 0x4bfd70 binds to noShadeLightmap) and is listed with noShadeLightmap true.
 Replicators (fxShapeReplicator, ClientEditShapeReplicator) are listed under "replicators" with every field CreateShapes
 (0x4d1c60) reads; one without a field or bounds goes to "unresolved", never guessed.
+Water blocks (WaterBlock, ClientEditWaterBlock) are listed under "water" with position and scale, the box a segment is cast against
+(WaterBlock::castRay 0x612110); a rotated one is unresolved.
 Prints the count by kind. dtslib must be importable (converters/dtslib_loader.py).
 """
 import json
@@ -33,6 +35,7 @@ from converters.interiors.dif.reader import read_dif  # noqa: E402
 SHAPE_KINDS = ("TSStatic", "ClientEditTSStatic", "StaticShape")
 INTERIOR_KINDS = ("InteriorInstance", "ClientEditInteriorInstance")
 REPLICATOR_KINDS = ("fxShapeReplicator", "ClientEditShapeReplicator")
+WATER_KINDS = ("WaterBlock", "ClientEditWaterBlock")
 # Every field fxShapeReplicator::CreateShapes (Windows 0x4d1c60) reads, as the mission names it (initPersistFields 0x4d0d60).
 REPLICATOR_FIELDS = ("HideReplications", "shapeFile", "Seed", "ShapeCount", "ShapeRetries", "InnerRadiusX", "InnerRadiusY", "OuterRadiusX",
                      "OuterRadiusY", "AllowOnTerrain", "AllowOnInteriors", "AllowOnStatics", "AllowOnWater", "AllowWaterSurface",
@@ -65,10 +68,18 @@ def main(mission: Path, root: Path, out: Path) -> None:
                 bounds[key + ":error"] = str(error)[:120]
         return bounds[key]
 
-    casters, unresolved, excluded, replicators = [], [], Counter(), []
+    casters, unresolved, excluded, replicators, water = [], [], Counter(), [], []
     for index, (start, kind) in enumerate(starts):
         end = starts[index + 1][0] if index + 1 < len(starts) else len(text)
         span = text[start:end]
+        if kind in WATER_KINDS:
+            field = lambda name: (re.search(r'\b' + name + r'\s*=\s*"([^"]*)"', span) or [None, None])[1]
+            angle = numbers(field("rotation"), 4, 0.0)[3]
+            if angle != 0.0 or field("position") is None or field("scale") is None:
+                unresolved.append({"kind": kind, "reason": "water block with a rotation or without position and scale", "position": numbers(field("position"), 3, 0.0)})
+                continue
+            water.append({"kind": kind, "position": numbers(field("position"), 3, 0.0), "scale": numbers(field("scale"), 3, 1.0)})
+            continue
         if kind in REPLICATOR_KINDS:
             field = lambda name: (re.search(r'\b' + name + r'\s*=\s*"([^"]*)"', span, re.I) or [None, None])[1]
             missing = [name for name in REPLICATOR_FIELDS if field(name) is None]
@@ -95,8 +106,9 @@ def main(mission: Path, root: Path, out: Path) -> None:
             continue
         casters.append({"kind": kind, "file": file, "position": position, "rotation": rotation, "scale": scale, "box": box,
                         "noShadeLightmap": field("noShadeLightmap") == "1" if kind in SHAPE_KINDS else None})
-    out.write_text(json.dumps({"mission": mission.name, "casters": casters, "replicators": replicators, "unresolved": unresolved, "excluded": dict(excluded)}, indent=1))
+    out.write_text(json.dumps({"mission": mission.name, "casters": casters, "replicators": replicators, "water": water, "unresolved": unresolved, "excluded": dict(excluded)}, indent=1))
     print("casters", len(casters), dict(Counter(c["kind"] for c in casters)))
+    print("water blocks", len(water))
     print("replicators", len(replicators), "with ShapeCount total", sum(int(r["fields"]["ShapeCount"]) for r in replicators))
     print("excluded (not StaticShape or TSStatic by RTTI)", dict(excluded))
     print("unresolved", len(unresolved), dict(Counter(u["kind"] + " (" + u["reason"].split(" ")[0] + ")" for u in unresolved)))
