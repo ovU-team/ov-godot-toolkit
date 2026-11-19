@@ -16,6 +16,7 @@
 // Environment: OV_LEVEL (default 1), OV_EMPTY (empty-square mask), OV_SPLITS = $pref::sceneLighting::terrainAllowLexelSplits (0 or 1),
 //   OV_DUMP = file for our page. MASK.bin: 512*512 bytes, 1 = lexel within reach of an interior (report only).
 //   OV_LIGHT_MASK = file from tools/lighting/dump_light_mask.py (bit 0 = within the radius of a static point light), report only.
+#include "native_core/interior_ray.hpp"
 #include "native_core/shadow_volume_bsp.hpp"
 #include "native_core/shape_replicator.hpp"
 #include "native_core/terrain_interior_shadow.hpp"
@@ -93,6 +94,7 @@ int main(int argc, char **argv) {
     std::map<int, std::vector<LosHull>> los_shapes;
     std::vector<SceneLight> scene_lights;
     std::map<int, std::vector<InteriorShadowSurface>> interior_files;
+    std::map<int, InteriorBsp> interior_bsps;
     {
         std::ifstream f(argv[2]);
         std::string line;
@@ -150,6 +152,28 @@ int main(int argc, char **argv) {
                 is >> c.shape;
                 for (float &v : c.v) is >> v;
                 interior_casters.push_back(c);
+            } else if (word == "IBSPFILE") {
+                int id;
+                is >> id;
+                InteriorBsp &bsp = interior_bsps[id];
+                std::string header;
+                if (std::getline(f, header)) {
+                    std::istringstream hs(header);
+                    std::string tag;
+                    std::size_t nodes = 0, planes = 0;
+                    hs >> tag >> bsp.version >> nodes >> planes;
+                    for (std::size_t i = 0; i < nodes && std::getline(f, line); ++i) {
+                        std::istringstream ns(line);
+                        std::uint32_t w, fr, bk;
+                        ns >> w >> fr >> bk;
+                        bsp.plane_word.push_back(w); bsp.front.push_back(fr); bsp.back.push_back(bk);
+                    }
+                    for (std::size_t i = 0; i < planes && std::getline(f, line); ++i) {
+                        std::istringstream ps(line);
+                        float v;
+                        for (int k = 0; k < 4 && (ps >> v); ++k) bsp.planes.push_back(v);
+                    }
+                }
             } else if (word == "WATER") {
                 WaterBlockSurface w;
                 is >> w.position[0] >> w.position[1] >> w.position[2] >> w.scale[0] >> w.scale[1] >> w.scale[2];
@@ -196,8 +220,9 @@ int main(int argc, char **argv) {
             }
             return b;
         };
-        std::vector<Aabb> ray_boxes;
+        std::vector<Aabb> ray_boxes, interior_boxes;
         for (const Caster &c : casters) ray_boxes.push_back(box_of(c));
+        for (const Caster &c : interior_casters) interior_boxes.push_back(box_of(c));
         const auto cast_statics = [&](const float start[3], const float end[3], double &best_t, ReplicatorRayHit &hit) {
             bool found = false;
             for (std::size_t ci = 0; ci < casters.size(); ++ci) {
@@ -235,7 +260,8 @@ int main(int argc, char **argv) {
         // Water: each WATER line of the scene is a WaterBlock; WaterBlockSurface is its WaterBlock::castRay without the footprint test of 0x5fa230 (unread).
         // OV_WATER = off leaves water out (to see its effect).
         const std::string water_mode = std::getenv("OV_WATER") ? std::getenv("OV_WATER") : "on";
-        long casts = 0, static_nearest = 0;
+        const std::string interior_mode = std::getenv("OV_REPL_INTERIOR") ? std::getenv("OV_REPL_INTERIOR") : "on";  // on, off, or noflip (a diagnostic of the plane-flip reading)
+        long casts = 0, static_nearest = 0, interior_nearest = 0;
         const ReplicatorRayCast cast = [&](const float start[3], const float end[3], std::uint32_t mask, ReplicatorRayHit &hit) {
             double best_t = 2.0;
             bool found = false;
@@ -258,6 +284,38 @@ int main(int argc, char **argv) {
                     hit.point[0] = start[0]; hit.point[1] = start[1]; hit.point[2] = surface;
                     hit.normal[0] = hit.normal[1] = 0.0f; hit.normal[2] = 1.0f;
                     found = true;
+                }
+            }
+            // Interiors (type 0x8): InteriorInstance::castRay (0x58f4d0) takes the segment into the instance's space and walks the first detail level's tree.
+            if ((mask & 0x8) && interior_mode != "off") {
+                for (std::size_t ii = 0; ii < interior_casters.size(); ++ii) {
+                    const Aabb &b = interior_boxes[ii];
+                    if (start[0] < b.lo[0] - 0.01f || start[0] > b.hi[0] + 0.01f || start[1] < b.lo[1] - 0.01f || start[1] > b.hi[1] + 0.01f) continue;
+                    const auto bit = interior_bsps.find(interior_casters[ii].shape);
+                    if (bit == interior_bsps.end()) continue;
+                    const float *v = interior_casters[ii].v;
+                    const auto local = [&](const float p[3], float out[3]) {
+                        const float q[3] = {p[0] - v[3], p[1] - v[7], p[2] - v[11]};
+                        out[0] = (v[0] * q[0] + v[4] * q[1] + v[8] * q[2]) / v[12];
+                        out[1] = (v[1] * q[0] + v[5] * q[1] + v[9] * q[2]) / v[13];
+                        out[2] = (v[2] * q[0] + v[6] * q[1] + v[10] * q[2]) / v[14];
+                    };
+                    float ls[3], le[3];
+                    local(start, ls);
+                    local(end, le);
+                    InteriorRayHit h;
+                    if (!interior_cast(bit->second, ls, le, h, interior_mode != "noflip") || !(h.t < best_t)) continue;
+                    best_t = h.t;
+                    const double n[3] = {h.normal[0] / v[12], h.normal[1] / v[13], h.normal[2] / v[14]};
+                    double w[3];
+                    for (int r = 0; r < 3; ++r) w[r] = v[r * 4] * n[0] + v[r * 4 + 1] * n[1] + v[r * 4 + 2] * n[2];
+                    const double length = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+                    for (int r = 0; r < 3; ++r) hit.normal[r] = static_cast<float>(length > 0.0 ? w[r] / length : 0.0);
+                    hit.type_mask = replicator_hit_interior;
+                    hit.point[0] = start[0]; hit.point[1] = start[1];
+                    hit.point[2] = static_cast<float>(start[2] + h.t * (static_cast<double>(end[2]) - start[2]));
+                    found = true;
+                    if (std::getenv("OV_REPL_DEBUG")) std::printf("interior hit: instance %zu at z %.2f (box z %.1f..%.1f) t %.5f normal (%.2f %.2f %.2f)\n", ii, hit.point[2], b.lo[2], b.hi[2], h.t, hit.normal[0], hit.normal[1], hit.normal[2]);
                 }
             }
             if ((mask & 0x1) && std::getenv("OV_REPL_STATICS") && cast_statics(start, end, best_t, hit)) {  // OV_REPL_STATICS: unverified, see above
@@ -301,6 +359,7 @@ int main(int argc, char **argv) {
             replicator_failed += static_cast<long>(s.shape_count) - static_cast<long>(made.size());
         }
         std::printf("replicators %zu (%s): %ld shapes placed, %ld not placed; %ld casts, %ld ended on a static\n", replicators.size(), repl_mode.c_str(), replicated, replicator_failed, casts, static_nearest);
+        (void)interior_nearest;
     }
 
     float light[3];

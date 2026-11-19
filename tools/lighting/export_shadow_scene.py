@@ -20,6 +20,7 @@ For each: the number of winding points, the points in winding order (object spac
 Output: "SHAPE id count" followed by count lines of nine numbers (three object-space corners, node transform applied),
 then "CASTER id" lines of 21 numbers (rows, scale, bounds) as export_caster_matrices.py writes them; "IFILE id count" followed by
 count surface lines "n x y z ... fan nx ny nz d", then "ICASTER id" lines of 21 numbers for the instances.
+Interior BSPs: "IBSPFILE id" followed by the "IBSP" block of interior_bsp_lines (detail level 0).
 Water blocks: "WATER x y z sx sy sz" per WaterBlock (position and scale, no rotation).
 Replicators: "REPL shapeId" and the numbers replicator_line documents, one per fxShapeReplicator / ClientEditShapeReplicator of the casters file;
 the replicator's shape file gets a SHAPE and LSHAPE entry like a caster's.
@@ -321,6 +322,17 @@ def replicator_line(shape_id, r):
     return "REPL %d " % shape_id + " ".join("%.9g" % v for v in values + row[:12] + row[15:21])
 
 
+def interior_bsp_lines(interior):
+    """"IBSP version nodes planes" then one "planeWord front back" line per BSP node and one "nx ny nz d" line per plane index, for Interior::castRay_r
+    (Windows 0x588400): detail level 0 (InteriorInstance::castRay 0x58f4d0 asks the first detail level)."""
+    lines = ["IBSP %d %d %d" % (interior.version, len(interior.bsp_nodes), len(interior.planes))]
+    lines.extend("%d %d %d" % node for node in interior.bsp_nodes)
+    for normal_index, d in interior.planes:
+        n = interior.normals[normal_index]
+        lines.append(" ".join("%.9g" % v for v in (n[0], n[1], n[2], d)))
+    return lines
+
+
 def interior_casters(path):
     import json
     return [c for c in json.load(open(path))["casters"] if "Interior" in c["kind"]]
@@ -379,6 +391,13 @@ def main(casters_json, root, out, mission=None):
     for iid, surfaces in sorted(interiors.values()):
         lines.append("IFILE %d %d" % (iid, len(surfaces)))
         lines.extend(surfaces)
+    for path, (iid, _) in sorted(interiors.items(), key=lambda kv: kv[1][0]):
+        try:
+            bsp = interior_bsp_lines(read_dif(root / path.removeprefix("~/")).detail_levels[0])
+        except Exception:
+            bsp = ["IBSP 0 0 0"]
+        lines.append("IBSPFILE %d" % iid)
+        lines.extend(bsp)
     for iid, c in interior_ids:
         lines.append("ICASTER %d " % iid + " ".join("%.9g" % v for v in caster_row(c)))
     if mission:

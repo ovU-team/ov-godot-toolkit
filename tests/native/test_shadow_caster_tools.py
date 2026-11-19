@@ -463,3 +463,18 @@ class TestReplicators(unittest.TestCase):
             data = json.loads((tmp / "o.json").read_text())
         self.assertEqual(data["water"], [{"kind": "ClientEditWaterBlock", "position": [1.0, 2.0, 3.0], "scale": [4.0, 5.0, 6.0]}])
         self.assertEqual([u["kind"] for u in data["unresolved"]], ["WaterBlock"])
+
+    def test_interior_bsp_lines(self):
+        """Protects: the IBSP block that Interior::castRay_r's port reads: version, node and plane counts, a node as (plane word with the 0x8000 flip bit, front, back), a plane as
+        its normal and d with the normal looked up through the plane's normal index.
+        Truth: hand layout. Two normals (0, 0, 1) and (1, 0, 0); planes (normal 1, d -2.5) and (normal 0, d 4); one node with plane word 0x8001 (index 1, flipped), front 0x8000, back 0."""
+        sys.path.insert(0, str(ROOT / "tools/lighting"))
+        import export_shadow_scene
+
+        class Fake:
+            version = 13
+            bsp_nodes = [(0x8001, 0x8000, 0)]
+            normals = [(0.0, 0.0, 1.0), (1.0, 0.0, 0.0)]
+            planes = [(1, -2.5), (0, 4.0)]
+
+        self.assertEqual(export_shadow_scene.interior_bsp_lines(Fake()), ["IBSP 13 1 2", "32769 32768 0", "1 0 0 -2.5", "0 0 1 4"])
