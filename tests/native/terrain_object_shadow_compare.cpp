@@ -205,7 +205,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    // Replicated shapes: vertical segments hit terrain (0x4), water blocks (0x10), interiors (0x8), and statics + earlier replicated shapes (0x1) per CreateShapes (0x4d1c60, mask 0x1d).
+    // Replicated shapes: vertical segments hit terrain (0x4), water blocks (0x10), interiors (0x8), and statics + earlier replicated shapes (0x1) per CreateShapes (0x4d1c60). CreateShapes passes mask 0x1d (0xd on retry) to 0x5ed340; the meaning of its bits as terrain, water, interior and static is not confirmed.
     long replicated = 0, replicator_failed = 0;
     {
         const char *mode = std::getenv("OV_REPL");
@@ -277,7 +277,7 @@ int main(int argc, char **argv) {
             }
             return found;
         };
-        // Water: each WATER line of the scene is a WaterBlock; WaterBlockSurface is its WaterBlock::castRay without the footprint test of 0x5fa230 (unread).
+        // Water: each WATER line of the scene is a WaterBlock; WaterBlockSurface is its WaterBlock::castRay and the footprint test of 0x5fa230 is used: the default OV_WATER mode (footprint) builds water_footprints below, and only rect and ceil change or skip it.
         // OV_WATER = off leaves water out (to see its effect).
         const std::string water_mode = std::getenv("OV_WATER") ? std::getenv("OV_WATER") : "footprint";  // footprint, rect (the whole rectangle), ceil, off
         water_footprints.resize(water_blocks.size());
@@ -361,8 +361,8 @@ int main(int argc, char **argv) {
         };
         const char *only_env = std::getenv("OV_REPL_ONLY");  // a diagnostic: only the replicator with this index (0 based, in the scene's order)
         int repl_index = 0;
-        // Creation order: StartClientReplication (0x4d2550) walks fxReplicatorSet from last to first (reverse), and RenewShapes (0x4d2420) runs on all client replicators
-        // regardless of Interactions while server-side shapes clear ScopeAlways. OV_REPL_ORDER = reverse (default), forward, or server_first (Interactions 1 in order, then the rest reversed).
+        // Creation order: StartClientReplication (0x4d2550) walks fxReplicatorSet from first to last (machine code: iterator 0x689370 pushes the first member, 0x688870 advances by 4, loop 0x4d25b0; the default "reverse" below is kept as chosen, not as what the walk does), and RenewShapes (0x4d2420) runs on all client replicators
+        // regardless of Interactions (unconfirmed: that server-side shapes clear ScopeAlways). OV_REPL_ORDER = reverse (default), forward, or server_first (Interactions 1 in order, then the rest reversed).
         std::vector<int> order;
         for (std::size_t i = 0; i < replicators.size(); ++i) order.push_back(static_cast<int>(i));
         const std::string order_mode = std::getenv("OV_REPL_ORDER") ? std::getenv("OV_REPL_ORDER") : "reverse";
