@@ -16,6 +16,7 @@
 // Environment: OV_LEVEL (default 1), OV_EMPTY (empty-square mask), OV_SPLITS = $pref::sceneLighting::terrainAllowLexelSplits (0 or 1),
 //   OV_DUMP = file for our page. MASK.bin: 512*512 bytes, 1 = lexel within reach of an interior (report only).
 //   OV_LIGHT_MASK = file from tools/lighting/dump_light_mask.py (bit 0 = within the radius of a static point light), report only.
+#include "replicator_order.hpp"
 #include "replicator_seed.hpp"
 #include "native_core/interior_ray.hpp"
 #include "native_core/shadow_volume_bsp.hpp"
@@ -361,17 +362,11 @@ int main(int argc, char **argv) {
         };
         const char *only_env = std::getenv("OV_REPL_ONLY");  // a diagnostic: only the replicator with this index (0 based, in the scene's order)
         int repl_index = 0;
-        // Creation order: StartClientReplication (0x4d2550) walks fxReplicatorSet from first to last (machine code: iterator 0x689370 pushes the first member, 0x688870 advances by 4, loop 0x4d25b0; the default "reverse" below is kept as chosen, not as what the walk does), and RenewShapes (0x4d2420) runs on all client replicators
-        // regardless of Interactions (unconfirmed: that server-side shapes clear ScopeAlways). OV_REPL_ORDER = reverse (default), forward, or server_first (Interactions 1 in order, then the rest reversed).
-        std::vector<int> order;
-        for (std::size_t i = 0; i < replicators.size(); ++i) order.push_back(static_cast<int>(i));
-        const std::string order_mode = std::getenv("OV_REPL_ORDER") ? std::getenv("OV_REPL_ORDER") : "reverse";
-        if (order_mode == "reverse") std::reverse(order.begin(), order.end());
-        else if (order_mode == "server_first") {
-            std::stable_partition(order.begin(), order.end(), [&](int i) { return replicators[i].v[32] != 0.0f; });
-            const auto first_client = std::find_if(order.begin(), order.end(), [&](int i) { return replicators[i].v[32] == 0.0f; });
-            std::reverse(first_client, order.end());
-        }
+        // Creation order: StartClientReplication (0x4d2550) walks fxReplicatorSet from first to last (machine code: iterator 0x689370 pushes the first member, 0x688870 advances by 4, loop 0x4d25b0), and RenewShapes (0x4d2420) runs on all client replicators
+        // regardless of Interactions (unconfirmed: that server-side shapes clear ScopeAlways). OV_REPL_ORDER = forward (default, the original's), reverse or server_first (Interactions 1 in order, then the rest reversed); the last two are diagnostics with no basis in the original.
+        std::vector<bool> server_side;
+        for (const Replicator &r : replicators) server_side.push_back(r.v[32] != 0.0f);
+        const std::vector<int> order = replication_order(replicators.size(), std::getenv("OV_REPL_ORDER"), server_side);
         for (const int oi : order) {
             const Replicator &r = replicators[oi];
             repl_index = oi;
