@@ -243,7 +243,7 @@ class TestLightExport(unittest.TestCase):
             (tmp / "d.cs").write_text(block("OK") + block("OFF", LightOn="0") + block("DYN", StaticLight="0") + block("SPOT", SpotLight="1"))
             (tmp / "m.mis").write_text(light("OK") + light("OK", enable="0") + light("OFF") + light("DYN") + light("SPOT") + light("MISSING"))
             lines = s.static_point_lights(tmp / "m.mis", tmp / "d.cs")
-        self.assertEqual(lines, ["LIGHT 1 2 3 0.25 0.5 1 1 1.5 10 0.2 1 0 1 1 0 0"])  # ends: DiffuseRestrictZone 1, AmbientRestrictZone 0, in no interior zone
+        self.assertEqual(lines, ["LIGHT 1 2 3 0.25 0.5 1 1 1.5 10 0.2 1 0 1 1 0 0 -1"])  # ends: DiffuseRestrictZone 1, AmbientRestrictZone 0, in no interior zone
         placed = [([[1, 0, 0], [0, 1, 0], [0, 0, 1]], (0, 0, 0), (1, 1, 1),
                    types.SimpleNamespace(version=0, bsp_nodes=[(0, 0x8000 | 2, 0x8000 | 2)], zones=[(0, 0, 0, 0)], plane=lambda i, f: ((0.0, 0.0, 1.0), 0.0)))]
         with tempfile.TemporaryDirectory() as tmp:
@@ -251,7 +251,7 @@ class TestLightExport(unittest.TestCase):
             (tmp / "d.cs").write_text(block("OK"))
             (tmp / "m.mis").write_text(light("OK"))
             inside = s.static_point_lights(tmp / "m.mis", tmp / "d.cs", placed)
-        self.assertEqual(inside, ["LIGHT 1 2 3 0.25 0.5 1 1 1.5 10 0.2 1 0 1 1 0 1"])
+        self.assertEqual(inside, ["LIGHT 1 2 3 0.25 0.5 1 1 1.5 10 0.2 1 0 1 1 0 1 -1"])
 
 
 class TestInteriorZones(unittest.TestCase):
@@ -309,6 +309,75 @@ class TestInteriorZones(unittest.TestCase):
         cut = self.interior(0, [(0, leaf | 2, leaf | 0)], d=-4.0)
         self.assertFalse(s.point_in_interior_zone(rows, (10, 0, 0), (2, 2, 2), cut, (10, 0, 6)))
         self.assertTrue(s.point_in_interior_zone(rows, (10, 0, 0), (1, 1, 1), cut, (10, 0, 6)))
+
+
+class TestOtherZone(unittest.TestCase):
+    def test_scan_zones_and_the_other_zone_of_a_light(self):
+        """Protects: Interior::scanZones (Windows 0x588c60 / 0x588b40) as the exporter ports it and the zone list of SceneGraph::rezoneObject
+        (0x5d3290) read by sgLightObject::registerLights (0x64f4d0).
+        Truth: by hand on one BSP node with the plane z = 0 (+z normal), front leaf zone 2, back leaf zone 0, an axis-aligned box of half extent 0.5:
+        centre z = 2 is wholly in front (zone 2 only, no outside); centre z = 0.25 straddles (zones {2} and the outside); centre z = -2 is wholly
+        behind (outside only). The loop stops at the first interior that does not reach the outside, so a light box in front of the plane has
+        the interior's zone as its only zone (other zone none), and a box straddling it also gets the root zone 0 (other zone 0)."""
+        try:
+            sys.path.insert(0, str(ROOT))
+            from converters.dtslib_loader import require_dtslib
+            require_dtslib()
+        except ImportError as error:
+            self.skipTest("dtslib is not available (missing input: %s)" % str(error)[:60])
+        sys.path.insert(0, str(ROOT / "tools/lighting"))
+        import types
+        import export_shadow_scene as s
+        leaf = 0x8000
+        interior = types.SimpleNamespace(version=0, bsp_nodes=[(0, leaf | 2, leaf | 0)], zones=[(0, 0, 0, 0)] * 3,
+                                         plane=lambda index, flipped: ((0.0, 0.0, 1.0), 0.0))
+        axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+        self.assertEqual(s.scan_zones(interior, [0, 0, 2], axes, 0.5), (False, [2]))
+        self.assertEqual(s.scan_zones(interior, [0, 0, 0.25], axes, 0.5), (True, [2]))
+        self.assertEqual(s.scan_zones(interior, [0, 0, -2], axes, 0.5), (True, []))
+        rows = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+        placed = [(rows, (0, 0, 0), (1, 1, 1), interior)]
+        self.assertEqual(s.light_zones((0, 0, 2), placed), ((0, 2), -1))
+        self.assertEqual(s.light_zones((0, 0, 0.25), placed), ((0, 2), 0))
+        self.assertEqual(s.light_zones((0, 0, -2), placed), (0, -1))
+        # A box only in a solid leaf finds no zone at all: that counts as reaching the outside. Two overlapping interiors both straddling the box:
+        # the list is walked from the last interior to the first, then the root; registerLights reads it reversed, so the root zone 0 comes first.
+        solid = types.SimpleNamespace(version=0, bsp_nodes=[(0, leaf | 2, leaf | 0x4000)], zones=[(0, 0, 0, 0)] * 3, plane=lambda index, flipped: ((0.0, 0.0, 1.0), 0.0))
+        self.assertEqual(s.scan_zones(solid, [0, 0, -2], axes, 0.5), (True, []))
+        both = [(rows, (0, 0, 0), (1, 1, 1), interior), (rows, (0, 0, 0), (1, 1, 1), interior)]
+        self.assertEqual(s.light_zones((0, 0, 0.25), both), ((0, 2), 0))
+        # A tilted box: an axis turned 45 degrees about y reaches further along z (radius 0.5 * (|n.a_x| + |n.a_z|) = 0.707): centre z = 0.6 straddles.
+        tilted = [[0.70710678, 0, 0.70710678], [0, 1, 0], [-0.70710678, 0, 0.70710678]]
+        self.assertEqual(s.scan_zones(interior, [0, 0, 0.6], tilted, 0.5), (True, [2]))
+        self.assertEqual(s.scan_zones(interior, [0, 0, 0.6], axes, 0.5), (False, [2]))
+
+
+class TestLosMeshes(unittest.TestCase):
+    def test_los_detail_selection(self):
+        """Protects: which details TSStatic::onAdd (Windows 0x4c18d0) puts in its line-of-sight list: for each "collision-" detail at index k the
+        detail "LOS-<k + 9>" when present, otherwise the collision detail; then any other "los-" detail.
+        Truth: the decompile worked by hand on a synthetic shape: details [collision-1, other, collision-2, LOS-11, los-extra]: collision-1 (k = 0)
+        has no LOS-9 and stays; collision-2 (k = 2) finds LOS-11 (index 3); los-extra (index 4) is appended."""
+        try:
+            sys.path.insert(0, str(ROOT))
+            from converters.dtslib_loader import require_dtslib
+            require_dtslib()
+        except ImportError as error:
+            self.skipTest("dtslib is not available (missing input: %s)" % str(error)[:60])
+        sys.path.insert(0, str(ROOT / "tools/lighting"))
+        import types
+        import export_shadow_scene as s
+        names = ["Collision-1", "detail2", "Collision-2", "LOS-11", "los-extra"]
+        mesh = lambda x: types.SimpleNamespace(verts=[(x, 0, 0), (x, 1, 0), (x, 0, 1)], verts_per_frame=3, primitives=[types.SimpleNamespace(start=0, num_elements=3, mat_index=0)], indices=[0, 1, 2])
+        shape = types.SimpleNamespace(
+            details=[types.SimpleNamespace(name_index=i, sub_shape_num=0, object_detail_num=i) for i in range(5)],
+            name=lambda i: names[i], nodes=[types.SimpleNamespace(parent_index=-1)],
+            default_rotations=[types.SimpleNamespace(to_floats=lambda: (0, 0, 0, 1))], default_translations=[(0, 0, 0)],
+            sub_shape_first_object=[0], sub_shape_num_objects=[1],
+            objects=[types.SimpleNamespace(num_meshes=5, start_mesh_index=0, node_index=0)],
+            meshes=[mesh(10 * i) for i in range(5)])
+        got = [tri[0][0] if False else tri[0] for tri in (m[0] for m in s.los_meshes(shape))]
+        self.assertEqual(got, [0, 30, 40])  # x of the first vertex: details 0, 3, 4
 
 
 if __name__ == "__main__":

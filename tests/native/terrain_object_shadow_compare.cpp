@@ -15,10 +15,12 @@
 //   OV_LIGHT_MASK = file from tools/lighting/dump_light_mask.py (bit 0 = within the radius of a static point light), report only.
 #include "native_core/shadow_volume_bsp.hpp"
 #include "native_core/terrain_interior_shadow.hpp"
+#include "native_core/terrain_los_hull.hpp"
 #include "native_core/terrain_point_lights.hpp"
 #include "native_core/terrain_relight.hpp"
 #include "native_core/terrain_shadow_squares.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -79,7 +81,8 @@ int main(int argc, char **argv) {
     // Scene: shapes (object-space collision triangles) and casters.
     std::map<int, std::vector<float>> shapes;
     std::vector<Caster> casters, interior_casters;
-    struct SceneLight { float v[16] = {}; };
+    struct SceneLight { float v[17] = {}; };
+    std::map<int, std::vector<LosHull>> los_shapes;
     std::vector<SceneLight> scene_lights;
     std::map<int, std::vector<InteriorShadowSurface>> interior_files;
     {
@@ -112,6 +115,23 @@ int main(int argc, char **argv) {
                     for (ShadowPoint &p : s.winding) ss >> p.x >> p.y >> p.z;
                     ss >> s.fan_mask >> s.outward.normal[0] >> s.outward.normal[1] >> s.outward.normal[2] >> s.outward.distance;
                     surfaces.push_back(std::move(s));
+                }
+            } else if (word == "LSHAPE") {
+                int id, meshes;
+                is >> id >> meshes;
+                auto &list = los_shapes[id];
+                for (int m = 0; m < meshes && std::getline(f, line); ++m) {
+                    std::istringstream ms(line);
+                    std::string tag;
+                    int count;
+                    ms >> tag >> count;
+                    std::vector<float> tri;
+                    for (int i = 0; i < count && std::getline(f, line); ++i) {
+                        std::istringstream ts(line);
+                        float v;
+                        while (ts >> v) tri.push_back(v);
+                    }
+                    list.push_back(build_los_hull(tri));
                 }
             } else if (word == "LIGHT") {
                 SceneLight l;
@@ -216,13 +236,56 @@ int main(int argc, char **argv) {
     Totals lit;
     double light_seconds = 0.0;
     int casting = 0, skipped_by_zone = 0;
+    long ray_calls = 0, ray_hits = 0;
     for (const SceneLight &l : scene_lights) casting += l.v[12] != 0.0f;
     if (!scene_lights.empty() && !(std::getenv("OV_LIGHTS") && std::string(std::getenv("OV_LIGHTS")) == "off")) {
         const auto t2 = std::chrono::steady_clock::now();
+        // Container::castRay (0x5ed340) with type mask 0x40000000 (assumed to be the statics): each caster takes the segment into object space
+        // (inverse transform, divided by the scale) and asks TSStatic::castRay (0x4c0d90) -> every line-of-sight mesh hull (0x6202b0).
+        struct Box { float lo[3], hi[3]; };
+        std::vector<Box> world_box(casters.size());
+        for (std::size_t ci = 0; ci < casters.size(); ++ci) {
+            const Caster &c = casters[ci];
+            Box &b = world_box[ci];
+            for (int k = 0; k < 3; ++k) { b.lo[k] = 1e30f; b.hi[k] = -1e30f; }
+            for (int corner = 0; corner < 8; ++corner) {
+                float o[3];
+                for (int k = 0; k < 3; ++k) o[k] = ((corner >> k) & 1 ? c.v[18 + k] : c.v[15 + k]) * c.v[12 + k];
+                for (int r = 0; r < 3; ++r) {
+                    const float w = c.v[r * 4] * o[0] + c.v[r * 4 + 1] * o[1] + c.v[r * 4 + 2] * o[2] + c.v[r * 4 + 3];
+                    b.lo[r] = std::min(b.lo[r], w);
+                    b.hi[r] = std::max(b.hi[r], w);
+                }
+            }
+        }
+        const ShadowRayTest ray_test = [&](const ShadowPoint &s, const ShadowPoint &e) {
+            const float lo[3] = {std::min(s.x, e.x) - 0.01f, std::min(s.y, e.y) - 0.01f, std::min(s.z, e.z) - 0.01f};
+            const float hi[3] = {std::max(s.x, e.x) + 0.01f, std::max(s.y, e.y) + 0.01f, std::max(s.z, e.z) + 0.01f};
+            for (std::size_t ci = 0; ci < casters.size(); ++ci) {
+                const Box &b = world_box[ci];
+                if (b.hi[0] < lo[0] || b.lo[0] > hi[0] || b.hi[1] < lo[1] || b.lo[1] > hi[1] || b.hi[2] < lo[2] || b.lo[2] > hi[2]) continue;
+                const auto found = los_shapes.find(casters[ci].shape);
+                if (found == los_shapes.end() || found->second.empty()) continue;
+                const float *v = casters[ci].v;
+                const auto local = [&](const ShadowPoint &p) {
+                    const float q[3] = {p.x - v[3], p.y - v[7], p.z - v[11]};
+                    ShadowPoint r;
+                    r.x = (v[0] * q[0] + v[4] * q[1] + v[8] * q[2]) / v[12];
+                    r.y = (v[1] * q[0] + v[5] * q[1] + v[9] * q[2]) / v[13];
+                    r.z = (v[2] * q[0] + v[6] * q[1] + v[10] * q[2]) / v[14];
+                    return r;
+                };
+                const ShadowPoint ls = local(s), le = local(e);
+                for (const LosHull &hull : found->second)
+                    if (los_hull_ray(hull, ls, le)) return true;
+            }
+            return false;
+        };
+        const ShadowRayTest counted = [&](const ShadowPoint &s, const ShadowPoint &e) { ++ray_calls; const bool hit = ray_test(s, e); ray_hits += hit; return hit; };
         TerrainLightMap map(512 * 512 * 4, 0.0f);
         for (const SceneLight &l : scene_lights) {
             // light zone: 0 outside, 1 when inside an interior zone; other zone: -1 (assumed, see above).
-            const PointLightZoneRule rule = point_light_zone_rule(l.v[13] != 0.0f, l.v[14] != 0.0f, l.v[15] != 0.0f ? 1 : 0, -1);
+            const PointLightZoneRule rule = point_light_zone_rule(l.v[13] != 0.0f, l.v[14] != 0.0f, l.v[15] != 0.0f ? 1 : 0, l.v[16] == 0.0f ? 0 : -1);
             if (!rule.diffuse) { ++skipped_by_zone; continue; }
             TerrainPointLight light;
             light.position = {l.v[0], l.v[1], l.v[2]};
@@ -233,7 +296,7 @@ int main(int argc, char **argv) {
             light.use_normals = l.v[10] != 0.0f;
             light.double_sided_ambient = l.v[11] != 0.0f;
             light.casts_shadows = l.v[12] != 0.0f;
-            accumulate_point_light(light, heights.data(), in.empty_squares, square, origin, origin, {}, map);
+            accumulate_point_light(light, heights.data(), in.empty_squares, square, origin, origin, counted, map);
         }
         filter_point_light_map(map);
         in.point_light_map = map.data();
@@ -242,8 +305,8 @@ int main(int argc, char **argv) {
         light_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t2).count();
         lit = compare(with_lights, ref);
         if (const char *dump = std::getenv("OV_LIGHT_DUMP")) std::ofstream(dump, std::ios::binary).write(reinterpret_cast<const char *>(with_lights.data()), static_cast<std::streamsize>(with_lights.size()));
-        std::printf("point lights %zu (%d skipped by zone, %d cast shadows and are unshadowed here): values exact + lights %.6f; lexels exact %ld; %.3f s\n",
-                    scene_lights.size(), skipped_by_zone, casting, lit.values / 786432.0, lit.lexels, light_seconds);
+        std::printf("point lights %zu (%d skipped by zone, %d cast shadows): rays %ld, blocked %ld; values exact + lights %.6f; lexels exact %ld; %.3f s\n",
+                    scene_lights.size(), skipped_by_zone, casting, ray_calls, ray_hits, lit.values / 786432.0, lit.lexels, light_seconds);
     }
     std::printf("casters %zu, marking squares %ld, volumes %zu (%ld triangles facing the sun), tree nodes %zu; splits %d\n", casters.size(), marking, bsp.volume_count(), polys, bsp.node_count(), splits ? 1 : 0);
     std::printf("interiors %zu instances, %ld marking, %ld surface polygons facing the sun\n", interior_casters.size(), interior_marking, interior_polys);

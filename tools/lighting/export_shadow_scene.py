@@ -20,7 +20,7 @@ For each: the number of winding points, the points in winding order (object spac
 Output: "SHAPE id count" followed by count lines of nine numbers (three object-space corners, node transform applied),
 then "CASTER id" lines of 21 numbers (rows, scale, bounds) as export_caster_matrices.py writes them; "IFILE id count" followed by
 count surface lines "n x y z ... fan nx ny nz d", then "ICASTER id" lines of 21 numbers for the instances.
-Lights: "LIGHT x y z r g b a brightness radius localAmbient useNormals doubleSidedAmbient castsShadows diffuseRestrictZone ambientRestrictZone inInteriorZone" for each enabled
+Lights: "LIGHT x y z r g b a brightness radius localAmbient useNormals doubleSidedAmbient castsShadows diffuseRestrictZone ambientRestrictZone lightZoneNonZero otherZone(-1 none, 0 root, 1 other)" for each enabled
 sgLightObject / ClientEditLightObject whose datablock has LightOn = 1, StaticLight = 1 and SpotLight = 0 (the lights
 sgLightObject::registerLights, Windows 0x64f4d0, hands to the terrain as type 4 in the relight pass); the mission's Enable must be 1.
 The datablocks come from server/datablocks/light_objects.cs under DATA_ROOT.
@@ -96,6 +96,124 @@ def collision_triangles(shape):
     return triangles
 
 
+def los_meshes(shape):
+    """The meshes TSStatic::castRay (Windows 0x4c0d90) tests, as lists of triangles (shape space, node rest transform applied).
+
+    TSStatic::onAdd (0x4c18d0) builds the list: for each detail whose lower-case name contains "collision-" at detail index k, the detail
+    named "LOS-<k + 9>" when the shape has one, else the collision detail itself; then every detail whose name contains "los-" that is not
+    listed yet. TSShapeInstance::castRay (0x617260) hands each object's mesh of the detail to TSMesh::castRay (0x6202b0)."""
+    world = node_world(shape)
+    names = [shape.name(d.name_index).lower() for d in shape.details]
+    chosen = []
+    for k, name in enumerate(names):
+        if "collision-" in name:
+            chosen.append(names.index("los-%d" % (k + 9)) if ("los-%d" % (k + 9)) in names else k)
+    for k, name in enumerate(names):
+        if "los-" in name and k not in chosen:
+            chosen.append(k)
+    meshes = []
+    for k in chosen:
+        detail = shape.details[k]
+        first = shape.sub_shape_first_object[detail.sub_shape_num]
+        for obj in shape.objects[first:first + shape.sub_shape_num_objects[detail.sub_shape_num]]:
+            if detail.object_detail_num >= obj.num_meshes:
+                continue
+            mesh = shape.meshes[obj.start_mesh_index + detail.object_detail_num]
+            if mesh is None:
+                continue
+            m = world[obj.node_index] if obj.node_index >= 0 else [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]
+            verts = [tuple(sum(m[r][c] * v[c] for c in range(3)) + m[r][3] for r in range(3)) for v in mesh.verts[:mesh.verts_per_frame or len(mesh.verts)]]
+            tris = []
+            for p in mesh.primitives:
+                idx = mesh.indices[p.start:p.start + p.num_elements]
+                if p.mat_index & 0xC0000000 == 0:
+                    ts = [tuple(idx[i:i + 3]) for i in range(0, len(idx) - 2, 3)]
+                else:
+                    ts = list(strip_triangles(idx))
+                tris.extend(verts[a] + verts[b] + verts[c] for a, b, c in ts)
+            meshes.append(tris)
+    return meshes
+
+
+def obb_side(interior, plane_word, center, axes, half):
+    """Which side of a BSP plane an oriented box lies on: 1 in front, -1 behind, 0 straddling. Assumed to be what 0x4c7e50 returns for
+    Interior::scanZones' recursion (0x588b40 negates the answer when the stored plane index has the 0x8000 flip bit, which here is applied to
+    the plane instead); that function is not decompiled."""
+    normal, d = interior.plane(plane_word & 0x7FFF, bool(plane_word & 0x8000))
+    dist = sum(normal[i] * center[i] for i in range(3)) + d
+    radius = sum(half * abs(sum(normal[i] * axis[i] for i in range(3))) for axis in axes)
+    return 1 if dist - radius > 0 else -1 if dist + radius < 0 else 0
+
+
+def scan_zones(interior, center, axes, half):
+    """Interior::scanZones (Windows 0x588c60 over the recursion 0x588b40) for a box in interior space. Returns (touches_outside, zones):
+    the distinct non-zero zones of the empty leaves the box reaches, and True when it reaches zone 0 or no zone at all."""
+    wide = interior.version >= 14
+    leaf, solid, low = (0x80000, 0x40000, 0xFFFF) if wide else (0x8000, 0x4000, 0x3FFF)
+    found = []
+
+    def walk(child):
+        while True:
+            if child & leaf:
+                if child & solid:
+                    return
+                zone = child & low
+                if zone != 0xFFF and zone not in found:
+                    found.append(zone)
+                return
+            plane, front, back = interior.bsp_nodes[child]
+            side = obb_side(interior, plane, center, axes, half)
+            if side == -1:
+                child = back
+            elif side == 0:
+                walk(front)
+                child = back
+            else:
+                child = front
+
+    if interior.bsp_nodes:
+        walk(0)
+    outside = not found or 0 in found
+    return outside, [z for z in found if z != 0]
+
+
+def light_zones(position, interiors):
+    """(light zone, other zone) of a light object at `position` as LightInfo +0x4c / +0x50 hold them: zones are 0 for the outside or
+    (interior index, local zone); the other zone is -1 when the object overlaps no zone besides its own. The overlap list follows
+    SceneGraph::rezoneObject (0x5d3290): interiors from the last to the first, stopping after the first that does not also reach the
+    outside, then the root zone; sgLightObject::registerLights (0x64f4d0) takes the first entry of the reversed list that differs from
+    the light's zone. The scene graph's order of interiors is taken to be the mission's."""
+    light = 0
+    for index, (rows, pos, scale, interior) in enumerate(interiors):
+        if not interior.zones:
+            continue
+        q = [position[i] - pos[i] for i in range(3)]
+        local = [sum(rows[r][c] * q[r] for r in range(3)) / scale[c] for c in range(3)]
+        zone = interior_zone_for_point(interior, local)
+        if zone not in (-1, 0):
+            light = (index, zone)
+            break
+    stack = []
+    broke = False
+    for index in range(len(interiors) - 1, -1, -1):
+        rows, pos, scale, interior = interiors[index]
+        box = getattr(interior, "bounding_box", None)
+        q = [position[i] - pos[i] for i in range(3)]
+        center = [sum(rows[r][c] * q[r] for r in range(3)) / scale[c] for c in range(3)]
+        if box is not None and any(center[i] + 0.5 < box[i] - 1e-6 or center[i] - 0.5 > box[3 + i] + 1e-6 for i in range(3)):
+            continue
+        axes = [[rows[j][c] / scale[c] for c in range(3)] for j in range(3)]
+        outside, zones = scan_zones(interior, center, axes, 0.5)
+        stack.extend((index, z) for z in zones)
+        if not outside:
+            broke = True
+            break
+    if not broke:
+        stack.append(0)
+    other = next((z for z in reversed(stack) if z != light), -1)
+    return light, other
+
+
 def static_point_lights(mission, blocks, interiors=()):
     """The lights of the relight pass as LIGHT lines (see the module docstring); needs the mission text and light_objects.cs."""
     import re
@@ -113,10 +231,11 @@ def static_point_lights(mission, blocks, interiors=()):
             continue
         position = [float(v) for v in (field("position") or "0 0 0").split()[:3]]
         colour = ([float(v) for v in d.get("Colour", "1 1 1 1").split()] + [1.0] * 4)[:4]
-        in_zone = any(point_in_interior_zone(rows, pos, scale, interior, position) for rows, pos, scale, interior in interiors)
+        light_zone, other_zone = light_zones(position, interiors)
         row = position + colour + [float(d.get("Brightness", 1)), float(d.get("Radius", 0)), float(d.get("LocalAmbientAmount", 0)),
                                    float(d.get("UseNormals", 1)), float(d.get("DoubleSidedAmbient", 0)), float(d.get("castsShadows", 0)),
-                                   float(d.get("DiffuseRestrictZone", 0)), float(d.get("AmbientRestrictZone", 0)), float(in_zone)]
+                                   float(d.get("DiffuseRestrictZone", 0)), float(d.get("AmbientRestrictZone", 0)), float(light_zone != 0),
+                                   float(-1 if other_zone == -1 else 0 if other_zone == 0 else 1)]
         lines.append("LIGHT " + " ".join("%.9g" % v for v in row))
     return lines
 
@@ -192,6 +311,15 @@ def main(casters_json, root, out, mission=None):
     for sid, tris in sorted(shapes.values()):
         lines.append("SHAPE %d %d" % (sid, len(tris)))
         lines.extend(" ".join("%.9g" % v for v in t) for t in tris)
+    for path, (sid, _) in sorted(shapes.items(), key=lambda kv: kv[1][0]):
+        try:
+            meshes = los_meshes(read_shape_file(str(root / path.removeprefix("~/"))))
+        except Exception:
+            meshes = []
+        lines.append("LSHAPE %d %d" % (sid, len(meshes)))
+        for tris in meshes:
+            lines.append("MESH %d" % len(tris))
+            lines.extend(" ".join("%.9g" % v for v in t) for t in tris)
     for sid, c in zip(ids, casters):
         lines.append("CASTER %d " % sid + " ".join("%.9g" % v for v in caster_row(c)))
     interiors, interior_ids, unreadable = {}, [], 0
