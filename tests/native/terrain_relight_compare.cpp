@@ -2,11 +2,13 @@
 //
 // Protects: the sun-only terrain relight reproduces the original cache page; prints the measured parity.
 // Truth: the page bytes of the ovNow cache (decoded by tools/lighting/dump_terrain_reference.py), the mission's
-//        ClientEditSun values and the .ter heights; formula per Mac 0x2c8f20 / Windows 0x657ab0, pack 0x657a00.
+//        ClientEditSun values and the .ter heights; sun pass per Windows 0x657c80, pack 0x657a00 / 0x657ab0.
 //
 // Usage: terrain_relight_compare TER REF.bgr AZ EL COLOR(3) AMBIENT(3) SQUARE [ORIENT 0..7] [MASK.bin]
 //   ORIENT bit0 flips columns, bit1 flips rows, bit2 transposes the reference to our orientation.
 //   MASK.bin: 512*512 bytes, 1 = lexel near a placed object, 2 = near a static light (optional).
+// Environment: OV_LEVEL = $pref::sceneLighting::terrainGenerateLevel (default 1), OV_EMPTY = 65536-byte empty-square
+//   mask from dump_terrain_reference.py, OV_DUMP = file that receives our page.
 #include "native_core/terrain_relight.hpp"
 
 #include <algorithm>
@@ -40,6 +42,10 @@ int main(int argc, char **argv) {
     in.sun.elevation_degrees = std::atof(argv[4]);
     for (int c = 0; c < 3; ++c) { in.sun.color[c] = static_cast<float>(std::atof(argv[5 + c])); in.sun.ambient[c] = static_cast<float>(std::atof(argv[8 + c])); }
     in.square_size = std::atof(argv[11]);
+    if (const char *level = std::getenv("OV_LEVEL")) in.generate_level = static_cast<unsigned>(std::atoi(level));
+    std::vector<std::uint8_t> empty;
+    if (const char *path = std::getenv("OV_EMPTY")) { empty = slurp(path); if (empty.size() == 65536) in.empty_squares = empty.data(); }
+    if (const char *level = std::getenv("OV_LEVEL")) in.generate_level = static_cast<unsigned>(std::atoi(level));
     const int orient = argc > 12 ? std::atoi(argv[12]) : 0;
     std::vector<std::uint8_t> mask(512 * 512, 0);
     if (argc > 13) mask = slurp(argv[13]);
