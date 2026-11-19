@@ -230,10 +230,11 @@ int main() {
         surface.tile = false;
         CHECK(!surface.at(-1024.5f, 0.0f, z, n) && !surface.at(0.0f, 1024.5f, z, n), "outside the block must give no hit when tile is false");
         surface.tile = true;
-        float wz = 0, wn[3];
-        CHECK(surface.at(ox - 2048.0f + 0.75f * 8.0f, oy + 0.25f * 8.0f, wz, wn) && std::fabs(wz - 1.75f) < 1e-5f,
+        float wz = 0, wn[3] = {0.0f, 0.0f, 0.0f};
+        const bool west_hit = surface.at(ox - 2048.0f + 0.75f * 8.0f, oy + 0.25f * 8.0f, wz, wn);
+        CHECK(west_hit && std::fabs(wz - 1.75f) < 1e-5f,
               "tiled wrap west: z %.5f, expected 1.75", wz);
-        CHECK(std::fabs(wn[0] + 0.125 / len) < 1e-5 && std::fabs(wn[1] + 0.5 / len) < 1e-5 && std::fabs(wn[2] - 1.0 / len) < 1e-5,
+        CHECK(west_hit && std::fabs(wn[0] + 0.125 / len) < 1e-5 && std::fabs(wn[1] + 0.5 / len) < 1e-5 && std::fabs(wn[2] - 1.0 / len) < 1e-5,
               "tiled wrap normal (%.5f %.5f %.5f)", wn[0], wn[1], wn[2]);
         CHECK(surface.at(ox + 0.75f * 8.0f, oy + 2048.0f + 0.25f * 8.0f, wz, wn) && std::fabs(wz - 1.75f) < 1e-5f,
               "tiled wrap north: z %.5f, expected 1.75", wz);
