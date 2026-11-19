@@ -448,7 +448,7 @@ class TestReplicators(unittest.TestCase):
 
     def test_replicator_line_preserves_large_seeds(self):
         """Protects: Seed in replicator_line is formatted as an exact integer rather than a %.9g float.
-        Truth: IEEE-754 float32 has 24 mantissa bits and rounds 686121918 to 686121920, while %.9g rounds 10-digit seeds like 1234567891."""
+        Truth: the digits of the seed. %.9g writes a 9-digit seed such as 686121918 exactly, so only the 10-digit 1234567891 fails when the exporter formats the seed as a float; the float32 rounding of 9-digit seeds (686121918 to 686121920) is in the C++ reader, covered by replicator_seed_test.cpp."""
         sys.path.insert(0, str(ROOT / "tools/lighting"))
         import export_shadow_scene
         base = {"HideReplications": "0", "ShapeCount": "1", "ShapeRetries": "1", "InnerRadiusX": "0", "InnerRadiusY": "0", "OuterRadiusX": "10",

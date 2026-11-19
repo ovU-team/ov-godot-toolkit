@@ -16,6 +16,7 @@
 // Environment: OV_LEVEL (default 1), OV_EMPTY (empty-square mask), OV_SPLITS = $pref::sceneLighting::terrainAllowLexelSplits (0 or 1),
 //   OV_DUMP = file for our page. MASK.bin: 512*512 bytes, 1 = lexel within reach of an interior (report only).
 //   OV_LIGHT_MASK = file from tools/lighting/dump_light_mask.py (bit 0 = within the radius of a static point light), report only.
+#include "replicator_seed.hpp"
 #include "native_core/interior_ray.hpp"
 #include "native_core/shadow_volume_bsp.hpp"
 #include "native_core/shape_replicator.hpp"
@@ -189,7 +190,7 @@ int main(int argc, char **argv) {
                 bool first = true;
                 while (is >> tok) {
                     if (first) {
-                        r.seed = static_cast<std::int32_t>(std::stoll(tok));
+                        r.seed = parse_replicator_seed(tok);
                         first = false;
                     }
                     r.v.push_back(std::stof(tok));
