@@ -20,7 +20,7 @@ struct ShadowPlane {
 /// (flags, deviation) are not stored here.
 ///
 /// Cost: O(256^2 * 9) time to build (every vertex is read once per level through a (2^L + 1)^2 window, that is
-/// O(sum over L of nodes_L * 4^L) = O(9 * 256^2)), memory 2 * 2 * sum(nodes_L) = about 175 KiB.
+/// O(sum over L of nodes_L * 4^L) = O(9 * 256^2)), memory 4 bytes per node over 87,381 nodes = 349,524 bytes (341 KiB).
 struct TerrainHeightBounds {
     std::vector<std::uint16_t> minimum[9];
     std::vector<std::uint16_t> maximum[9];
