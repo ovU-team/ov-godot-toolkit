@@ -55,6 +55,7 @@ struct ReplicatorSettings {
     std::int32_t offset_z{};                ///< OffsetZ, +0x2e0, metres
     bool hide_replications{};               ///< HideReplications, +0x2fd: no shapes at all
     bool has_shape{true};                   ///< ShapeFile is not the empty name (0x7532dc)
+    std::uint32_t skip_draws{};             ///< a diagnostic, not the original: draws discarded after the seed is set (0 for CreateShapes)
     /// The replicator's own object-to-world rows (+0x188): three rows of four, translation last.
     float transform[3][4]{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
 };

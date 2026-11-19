@@ -155,6 +155,7 @@ std::vector<ReplicatedShape> create_replicated_shapes(const ReplicatorSettings &
     if (s.shape_retries == 0) return out;  // the original would count down from 0 through 2^32 attempts
     ReplicatorRandom rng;
     rng.set_seed(s.seed);
+    for (std::uint32_t k = 0; k < s.skip_draws; ++k) rng.rand_int();
     const float limit = static_cast<float>(std::sin(static_cast<double>(
         to_float(static_cast<long double>(to_float(90.0L - s.terrain_slope)) * kPi / 180.0L))));
     for (std::uint32_t n = 0; n < s.shape_count; ++n) {

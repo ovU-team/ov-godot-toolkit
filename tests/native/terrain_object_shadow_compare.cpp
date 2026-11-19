@@ -350,9 +350,21 @@ int main(int argc, char **argv) {
             return found;
         };
         const char *only_env = std::getenv("OV_REPL_ONLY");  // a diagnostic: only the replicator with this index (0 based, in the scene's order)
-        int repl_index = -1;
-        for (const Replicator &r : replicators) {
-            ++repl_index;
+        int repl_index = 0;
+        // Creation order: StartClientReplication (0x4d2550) takes the set's last element first, so client replicators run from the last to the first; shapes of a replicator
+        // with Interactions set exist before that (the server made them and ghosted them). OV_REPL_ORDER = forward (default), reverse, or server_first (Interactions 1 in order, then the rest reversed).
+        std::vector<int> order;
+        for (std::size_t i = 0; i < replicators.size(); ++i) order.push_back(static_cast<int>(i));
+        const std::string order_mode = std::getenv("OV_REPL_ORDER") ? std::getenv("OV_REPL_ORDER") : "forward";
+        if (order_mode == "reverse") std::reverse(order.begin(), order.end());
+        else if (order_mode == "server_first") {
+            std::stable_partition(order.begin(), order.end(), [&](int i) { return replicators[i].v[32] != 0.0f; });
+            const auto first_client = std::find_if(order.begin(), order.end(), [&](int i) { return replicators[i].v[32] == 0.0f; });
+            std::reverse(first_client, order.end());
+        }
+        for (const int oi : order) {
+            const Replicator &r = replicators[oi];
+            repl_index = oi;
             if (only_env && std::atoi(only_env) != repl_index) continue;
             if (const char *skip = std::getenv("OV_REPL_SKIP")) { if (std::atoi(skip) == repl_index) continue; }  // a diagnostic: leave this replicator out
             if (repl_mode == "off") break;
@@ -371,6 +383,7 @@ int main(int argc, char **argv) {
             s.fix_shape_aspect = v[17] != 0; s.offset_z = static_cast<std::int32_t>(v[30]); s.hide_replications = v[31] != 0;
             for (int row = 0; row < 3; ++row) for (int k = 0; k < 4; ++k) s.transform[row][k] = v[33 + row * 4 + k];
             // Each shape is in the container (0x68ab90) once created, so the next cast can hit it.
+            if (const char *sk = std::getenv("OV_REPL_SKIPDRAWS")) s.skip_draws = static_cast<std::uint32_t>(std::atoi(sk));  // a diagnostic
             const auto made = create_replicated_shapes(s, cast, [&](const ReplicatedShape &shape) {
                 Caster c;
                 c.shape = r.shape;
