@@ -11,8 +11,15 @@ node's rest transform (default rotation and translation up the parent chain, Qua
 export_caster_matrices.py) and then scaled and moved by the object. Triangle primitives give their triples; every other
 primitive type is walked as a strip that alternates the slot it overwrites, skipping triples with a repeated index.
 
+Interior instances (InteriorInstance, ClientEditInteriorInstance) are exported with the surfaces that
+SceneLighting::TerrainProxy::light feeds to its shadow tree (Windows 0x657380): the last detail level of the interior resource, the
+surfaces reached through the zones' surface lists in zone order, each once, that carry the outside-visible flag (0x10 of the surface flags).
+For each: the number of winding points, the points in winding order (object space), the fan mask, and the outward plane
+(Interior::getPlane with the flip applied).
+
 Output: "SHAPE id count" followed by count lines of nine numbers (three object-space corners, node transform applied),
-then "CASTER id" lines of 21 numbers (rows, scale, bounds) as export_caster_matrices.py writes them.
+then "CASTER id" lines of 21 numbers (rows, scale, bounds) as export_caster_matrices.py writes them; "IFILE id count" followed by
+count surface lines "n x y z ... fan nx ny nz d", then "ICASTER id" lines of 21 numbers for the instances.
 """
 import sys
 from pathlib import Path
@@ -21,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from converters.dtslib_loader import require_dtslib  # noqa: E402
 from export_caster_matrices import caster_row, quat_matrix_rows, static_casters  # noqa: E402
+from converters.interiors.dif.reader import read_dif  # noqa: E402
 
 require_dtslib()
 from dtslib import read_shape_file  # noqa: E402
@@ -84,6 +92,28 @@ def collision_triangles(shape):
     return triangles
 
 
+def interior_surfaces(interior):
+    """Surfaces in the order 0x657380 visits them: zone by zone, each surface once, outside-visible ones only."""
+    seen, lines = set(), []
+    for _, _, start, count in interior.zones:
+        for index in interior.zone_surfaces[start:start + count]:
+            if index in seen:
+                continue
+            seen.add(index)
+            s = interior.surfaces[index]
+            if not s.flags & 0x10:
+                continue
+            points = [interior.points[interior.indices[s.winding_start + k]] for k in range(s.winding_count)]
+            normal, d = interior.plane(s.plane_index, s.plane_flipped)
+            lines.append(" ".join([str(len(points))] + ["%.9g" % v for p in points for v in p] + [str(s.fan_mask)] + ["%.9g" % v for v in normal + (d,)]))
+    return lines
+
+
+def interior_casters(path):
+    import json
+    return [c for c in json.load(open(path))["casters"] if "Interior" in c["kind"]]
+
+
 def main(casters_json, root, out):
     root = Path(root)
     shapes, lines, missing = {}, [], 0
@@ -102,6 +132,21 @@ def main(casters_json, root, out):
         lines.extend(" ".join("%.9g" % v for v in t) for t in tris)
     for sid, c in zip(ids, casters):
         lines.append("CASTER %d " % sid + " ".join("%.9g" % v for v in caster_row(c)))
+    interiors, interior_ids, unreadable = {}, [], 0
+    for c in interior_casters(casters_json):
+        if c["file"] not in interiors:
+            try:
+                surfaces = interior_surfaces(read_dif(root / c["file"].removeprefix("~/")).detail_levels[-1])
+            except Exception:
+                surfaces, unreadable = [], unreadable + 1
+            interiors[c["file"]] = (len(interiors), surfaces)
+        interior_ids.append((interiors[c["file"]][0], c))
+    for iid, surfaces in sorted(interiors.values()):
+        lines.append("IFILE %d %d" % (iid, len(surfaces)))
+        lines.extend(surfaces)
+    for iid, c in interior_ids:
+        lines.append("ICASTER %d " % iid + " ".join("%.9g" % v for v in caster_row(c)))
+    print("interiors", len(interiors), "unreadable", unreadable, "instances", len(interior_ids), "surfaces", sum(len(s) for _, s in interiors.values()))
     Path(out).write_text("\n".join(lines) + "\n")
     print("shapes", len(shapes), "without collision triangles or unreadable", sum(1 for _, t in shapes.values() if not t), "(unreadable %d)" % missing,
           "triangles", sum(len(t) for _, t in shapes.values()), "casters", len(casters))

@@ -167,6 +167,29 @@ class TestExportTools(unittest.TestCase):
         self.assertEqual(list(s.strip_triangles([0, 1, 2, 3, 4])), [(0, 1, 2), (2, 1, 3), (2, 3, 4)])
         self.assertEqual(list(s.strip_triangles([0, 1, 1, 2])), [])
 
+    def test_interior_surfaces_follow_the_zone_runs_once_and_need_the_outside_flag(self):
+        """Protects: which interior surfaces are exported and in what order (SceneLighting::TerrainProxy::light via 0x657380: each
+        zone's run of the zone surface list in zone order, a surface once, only those with flag 0x10 of the surface flags).
+        Truth: the decompile of 0x657380 worked by hand on a synthetic interior: zones (start 0, count 3) and (start 2, count 3) over the
+        list [4, 1, 2, 2, 0] visit 4, 1, 2, then 2 again (skipped), 2 again, 0; surface 1 lacks flag 0x10, so 4, 2, 0 are exported."""
+        try:
+            sys.path.insert(0, str(ROOT))
+            from converters.dtslib_loader import require_dtslib
+            require_dtslib()
+        except ImportError as error:
+            self.skipTest("dtslib is not available (missing input: %s)" % str(error)[:60])
+        import types
+        import export_shadow_scene as s
+        surfaces = [types.SimpleNamespace(flags=0x10, winding_start=0, winding_count=3, plane_index=i, plane_flipped=False, fan_mask=7) for i in range(5)]
+        surfaces[1].flags = 0x01
+        interior = types.SimpleNamespace(
+            zones=[(0, 0, 0, 3), (0, 0, 2, 3)], zone_surfaces=[4, 1, 2, 2, 0], surfaces=surfaces,
+            points=[(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], indices=[0, 1, 2],
+            plane=lambda index, flipped: ((0.0, 0.0, float(index + 1)), 0.5))
+        lines = s.interior_surfaces(interior)
+        self.assertEqual([float(line.split()[-2]) for line in lines], [5.0, 3.0, 1.0])  # plane normal z = plane_index + 1
+        self.assertTrue(all(line.startswith("3 ") for line in lines))
+
 
 if __name__ == "__main__":
     unittest.main()

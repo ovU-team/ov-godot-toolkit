@@ -7,10 +7,15 @@
 //           and the casters with their collision meshes (tools/lighting/export_shadow_scene.py).
 //
 // Usage: terrain_object_shadow_compare TER SCENE.txt REF.bgr AZ EL COLOR(3) AMBIENT(3) SQUARE [MASK.bin]
+// Interiors: the scene's IFILE / ICASTER lines feed 0x657380 (terrain_interior_shadow) before the statics, as 0x65b550 orders them.
+//   The squares an interior marks come from planes the original keeps in its InteriorProxy (+0x28 / +0x18 vectors, read by 0x65a9f0)
+//   and whose builder is not yet decompiled: OV_INTERIOR=box marks with the box prism of the instance's bounds, a STAND-IN, not the
+//   original's rule; OV_INTERIOR=off leaves interiors out. Default box.
 // Environment: OV_LEVEL (default 1), OV_EMPTY (empty-square mask), OV_SPLITS = $pref::sceneLighting::terrainAllowLexelSplits (0 or 1),
 //   OV_DUMP = file for our page. MASK.bin: 512*512 bytes, 1 = lexel within reach of an interior, 2 = within reach of a static
 //   light (report only).
 #include "native_core/shadow_volume_bsp.hpp"
+#include "native_core/terrain_interior_shadow.hpp"
 #include "native_core/terrain_relight.hpp"
 #include "native_core/terrain_shadow_squares.hpp"
 
@@ -72,7 +77,8 @@ int main(int argc, char **argv) {
 
     // Scene: shapes (object-space collision triangles) and casters.
     std::map<int, std::vector<float>> shapes;
-    std::vector<Caster> casters;
+    std::vector<Caster> casters, interior_casters;
+    std::map<int, std::vector<InteriorShadowSurface>> interior_files;
     {
         std::ifstream f(argv[2]);
         std::string line;
@@ -90,6 +96,25 @@ int main(int argc, char **argv) {
                     float v;
                     while (ts >> v) tri.push_back(v);
                 }
+            } else if (word == "IFILE") {
+                int id, count;
+                is >> id >> count;
+                auto &surfaces = interior_files[id];
+                for (int i = 0; i < count && std::getline(f, line); ++i) {
+                    std::istringstream ss(line);
+                    std::size_t n;
+                    ss >> n;
+                    InteriorShadowSurface s;
+                    s.winding.resize(n);
+                    for (ShadowPoint &p : s.winding) ss >> p.x >> p.y >> p.z;
+                    ss >> s.fan_mask >> s.outward.normal[0] >> s.outward.normal[1] >> s.outward.normal[2] >> s.outward.distance;
+                    surfaces.push_back(std::move(s));
+                }
+            } else if (word == "ICASTER") {
+                Caster c;
+                is >> c.shape;
+                for (float &v : c.v) is >> v;
+                interior_casters.push_back(c);
             } else if (word == "CASTER") {
                 Caster c;
                 is >> c.shape;
@@ -112,7 +137,28 @@ int main(int argc, char **argv) {
     bounds.build(heights.data());
     std::vector<std::uint8_t> marked(shadow_square_bitmap_bytes, 0);
     ShadowVolumeBsp bsp;
-    long marking = 0, polys = 0;
+    long marking = 0, polys = 0, interior_marking = 0, interior_polys = 0;
+    const char *interior_mode = std::getenv("OV_INTERIOR");
+    const bool use_interiors = !(interior_mode && std::string(interior_mode) == "off");
+    for (const Caster &c : interior_casters) {
+        if (!use_interiors) break;
+        StaticShadowCaster box;
+        for (int r = 0; r < 3; ++r) for (int k = 0; k < 4; ++k) box.transform[r][k] = c.v[r * 4 + k];
+        for (int k = 0; k < 3; ++k) { box.scale[k] = c.v[12 + k]; box.box_minimum[k] = c.v[15 + k]; box.box_maximum[k] = c.v[18 + k]; }
+        std::vector<ShadowPlane> planes;
+        if (!static_shadow_planes(box, light, planes)) continue;
+        if (!mark_shadowed_squares(bounds, origin, origin, square, planes, marked.data())) continue;
+        ++interior_marking;
+        const auto it = interior_files.find(c.shape);
+        if (it == interior_files.end()) continue;
+        for (const InteriorShadowSurface &surface : it->second) {  // 0x657380
+            ShadowPoly poly;
+            if (!interior_shadow_poly(surface, box.transform, box.scale, light, poly)) continue;
+            bsp.build_poly_volume(poly, light);
+            bsp.insert_poly(std::move(poly));
+            ++interior_polys;
+        }
+    }
     for (const Caster &c : casters) {
         StaticShadowCaster box;
         for (int r = 0; r < 3; ++r) for (int k = 0; k < 4; ++k) box.transform[r][k] = c.v[r * 4 + k];
@@ -157,6 +203,7 @@ int main(int argc, char **argv) {
 
     const Totals b = compare(before, ref), a = compare(after, ref);
     std::printf("casters %zu, marking squares %ld, volumes %zu (%ld triangles facing the sun), tree nodes %zu; splits %d\n", casters.size(), marking, bsp.volume_count(), polys, bsp.node_count(), splits ? 1 : 0);
+    std::printf("interiors %zu instances, %ld marking, %ld surface polygons facing the sun\n", interior_casters.size(), interior_marking, interior_polys);
     std::printf("build %.3f s, relight %.3f s\n", build_seconds, relight_seconds);
     std::printf("values exact: before %.6f  after %.6f   lexels exact: before %ld  after %ld of 262144\n", b.values / 786432.0, a.values / 786432.0, b.lexels, a.lexels);
     long buckets[5] = {};  // marked square, near terrain self-shadow, interior reach, light reach, other
