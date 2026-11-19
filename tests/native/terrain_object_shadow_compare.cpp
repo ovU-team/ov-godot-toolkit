@@ -1,0 +1,178 @@
+// Terrain sun relight with the static casters' object shadows against an original .lm terrain page.
+//
+// Protects: that the object-shadow pass of SceneLighting::TerrainProxy::light (Windows 0x65b550: square marking 0x65ac20,
+//           addStatic 0x653160, shadow volume tree 0x5da7e0 / 0x5da150, lit fraction in lightVector 0x657c80) moves the
+//           relight towards the cache; prints the exact fraction of values and lexels before and after.
+// Truth:    the page bytes of the ovNow cache (tools/lighting/dump_terrain_reference.py), the mission's sun, the .ter heights,
+//           and the casters with their collision meshes (tools/lighting/export_shadow_scene.py).
+//
+// Usage: terrain_object_shadow_compare TER SCENE.txt REF.bgr AZ EL COLOR(3) AMBIENT(3) SQUARE [MASK.bin]
+// Environment: OV_LEVEL (default 1), OV_EMPTY (empty-square mask), OV_SPLITS = $pref::sceneLighting::terrainAllowLexelSplits (0 or 1),
+//   OV_DUMP = file for our page. MASK.bin: 512*512 bytes, 1 = lexel within reach of an interior, 2 = within reach of a static
+//   light (report only).
+#include "native_core/shadow_volume_bsp.hpp"
+#include "native_core/terrain_relight.hpp"
+#include "native_core/terrain_shadow_squares.hpp"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace native_core;
+
+static std::vector<std::uint8_t> slurp(const char *path) {
+    std::ifstream f(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(f), {}};
+}
+
+struct Caster {
+    int shape;
+    float v[21];
+};
+
+struct Totals {
+    long values = 0, lexels = 0;
+};
+
+static Totals compare(const std::vector<std::uint8_t> &page, const std::vector<std::uint8_t> &ref) {
+    Totals t;
+    for (int i = 0; i < 512 * 512; ++i) {
+        const int equal = (page[i * 3] == ref[i * 3]) + (page[i * 3 + 1] == ref[i * 3 + 1]) + (page[i * 3 + 2] == ref[i * 3 + 2]);
+        t.values += equal;
+        t.lexels += equal == 3;
+    }
+    return t;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 13) { std::fprintf(stderr, "usage: see source\n"); return 2; }
+    const auto ter = slurp(argv[1]);
+    const auto ref = slurp(argv[3]);
+    if (ter.size() < 1 + 131072 || ref.size() != 512 * 512 * 3) { std::fprintf(stderr, "bad input sizes\n"); return 2; }
+    std::vector<std::uint16_t> heights(65536);
+    for (int i = 0; i < 65536; ++i) heights[i] = static_cast<std::uint16_t>(ter[1 + i * 2] | (ter[2 + i * 2] << 8));
+    TerrainRelightInput in;
+    in.heights = heights.data();
+    in.sun.azimuth_degrees = std::atof(argv[4]);
+    in.sun.elevation_degrees = std::atof(argv[5]);
+    for (int c = 0; c < 3; ++c) { in.sun.color[c] = static_cast<float>(std::atof(argv[6 + c])); in.sun.ambient[c] = static_cast<float>(std::atof(argv[9 + c])); }
+    in.square_size = std::atof(argv[12]);
+    if (const char *level = std::getenv("OV_LEVEL")) in.generate_level = static_cast<unsigned>(std::atoi(level));
+    std::vector<std::uint8_t> empty;
+    if (const char *path = std::getenv("OV_EMPTY")) { empty = slurp(path); if (empty.size() == 65536) in.empty_squares = empty.data(); }
+    std::vector<std::uint8_t> mask(512 * 512, 0);
+    if (argc > 13) mask = slurp(argv[13]);
+    const bool splits = std::getenv("OV_SPLITS") && std::atoi(std::getenv("OV_SPLITS")) != 0;
+
+    // Scene: shapes (object-space collision triangles) and casters.
+    std::map<int, std::vector<float>> shapes;
+    std::vector<Caster> casters;
+    {
+        std::ifstream f(argv[2]);
+        std::string line;
+        while (std::getline(f, line)) {
+            std::istringstream is(line);
+            std::string word;
+            is >> word;
+            if (word == "SHAPE") {
+                int id, count;
+                is >> id >> count;
+                auto &tri = shapes[id];
+                tri.reserve(static_cast<std::size_t>(count) * 9);
+                for (int i = 0; i < count && std::getline(f, line); ++i) {
+                    std::istringstream ts(line);
+                    float v;
+                    while (ts >> v) tri.push_back(v);
+                }
+            } else if (word == "CASTER") {
+                Caster c;
+                is >> c.shape;
+                for (float &v : c.v) is >> v;
+                casters.push_back(c);
+            }
+        }
+    }
+
+    float light[3];
+    terrain_light_vector(in.sun, light);
+    const int square = static_cast<int>(in.square_size);
+    const float origin = -128.0f * static_cast<float>(square);
+
+    std::vector<std::uint8_t> before(512 * 512 * 3), after(512 * 512 * 3), shadowed(512 * 512);
+    relight_terrain_page(in, before.data(), shadowed.data());
+
+    const auto t0 = std::chrono::steady_clock::now();
+    TerrainHeightBounds bounds;
+    bounds.build(heights.data());
+    std::vector<std::uint8_t> marked(shadow_square_bitmap_bytes, 0);
+    ShadowVolumeBsp bsp;
+    long marking = 0, polys = 0;
+    for (const Caster &c : casters) {
+        StaticShadowCaster box;
+        for (int r = 0; r < 3; ++r) for (int k = 0; k < 4; ++k) box.transform[r][k] = c.v[r * 4 + k];
+        for (int k = 0; k < 3; ++k) { box.scale[k] = c.v[12 + k]; box.box_minimum[k] = c.v[15 + k]; box.box_maximum[k] = c.v[18 + k]; }
+        std::vector<ShadowPlane> planes;
+        if (!static_shadow_planes(box, light, planes)) continue;
+        if (!mark_shadowed_squares(bounds, origin, origin, square, planes, marked.data())) continue;  // 0x65ac20 returned false
+        ++marking;
+        const auto it = shapes.find(c.shape);
+        if (it == shapes.end()) continue;
+        const std::vector<float> &tri = it->second;
+        for (std::size_t t = 0; t + 9 <= tri.size(); t += 9) {  // addStatic 0x653160
+            ShadowPoint w[3];
+            for (int k = 0; k < 3; ++k) {
+                const float x = tri[t + k * 3] * box.scale[0], y = tri[t + k * 3 + 1] * box.scale[1], z = tri[t + k * 3 + 2] * box.scale[2];
+                const auto row = [&](int r) { return static_cast<float>(static_cast<double>(box.transform[r][0]) * x + static_cast<double>(box.transform[r][1]) * y + static_cast<double>(box.transform[r][2]) * z + box.transform[r][3]); };
+                w[k] = {row(0), row(1), row(2)};
+            }
+            const ShadowPlane facing = plane_from_points(w[0], w[1], w[2]);
+            const double dot = static_cast<double>(light[2]) * facing.normal[2] + static_cast<double>(light[1]) * facing.normal[1] + static_cast<double>(light[0]) * facing.normal[0];
+            if (!(static_cast<float>(dot) < 0.01f)) continue;
+            ShadowPoly poly;
+            poly.vertices = {w[0], w[1], w[2]};
+            poly.plane = {{-facing.normal[0], -facing.normal[1], -facing.normal[2]}, -facing.distance};
+            bsp.build_poly_volume(poly, light);
+            bsp.insert_poly(std::move(poly));
+            ++polys;
+        }
+    }
+    const double build_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+
+    TerrainObjectShadow object;
+    object.marked_squares = marked.data();
+    object.volumes = &bsp;
+    object.origin_x = object.origin_y = origin;
+    object.allow_lexel_splits = splits;
+    in.object_shadow = &object;
+    const auto t1 = std::chrono::steady_clock::now();
+    relight_terrain_page(in, after.data(), shadowed.data());
+    const double relight_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t1).count();
+    if (const char *dump = std::getenv("OV_DUMP")) std::ofstream(dump, std::ios::binary).write(reinterpret_cast<const char *>(after.data()), static_cast<std::streamsize>(after.size()));
+
+    const Totals b = compare(before, ref), a = compare(after, ref);
+    std::printf("casters %zu, marking squares %ld, volumes %zu (%ld triangles facing the sun), tree nodes %zu; splits %d\n", casters.size(), marking, bsp.volume_count(), polys, bsp.node_count(), splits ? 1 : 0);
+    std::printf("build %.3f s, relight %.3f s\n", build_seconds, relight_seconds);
+    std::printf("values exact: before %.6f  after %.6f   lexels exact: before %ld  after %ld of 262144\n", b.values / 786432.0, a.values / 786432.0, b.lexels, a.lexels);
+    long buckets[5] = {};  // marked square, near terrain self-shadow, interior reach, light reach, other
+    for (int row = 0; row < 512; ++row) for (int col = 0; col < 512; ++col) {
+        const int i = row * 512 + col;
+        if (after[i * 3] == ref[i * 3] && after[i * 3 + 1] == ref[i * 3 + 1] && after[i * 3 + 2] == ref[i * 3 + 2]) continue;
+        const unsigned sq = static_cast<unsigned>((row >> 1) * 256 + (col >> 1));
+        bool near_self = false;
+        for (int dr = -2; dr <= 2 && !near_self; ++dr) for (int dc = -2; dc <= 2; ++dc) {
+            const int rr = row + dr, cc = col + dc;
+            if (rr >= 0 && rr < 512 && cc >= 0 && cc < 512 && shadowed[rr * 512 + cc]) { near_self = true; break; }
+        }
+        const int bucket = (marked[sq >> 3] >> (sq & 7)) & 1 ? 0 : near_self ? 1 : mask[i] == 1 ? 2 : mask[i] == 2 ? 3 : 4;
+        ++buckets[bucket];
+    }
+    std::printf("remaining differing lexels %ld: in a marked square %ld, within 2 lexels of terrain self-shadow %ld, interior reach %ld, light reach %ld, unclassified %ld\n",
+                262144 - a.lexels, buckets[0], buckets[1], buckets[2], buckets[3], buckets[4]);
+    return 0;
+}
