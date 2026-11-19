@@ -11,7 +11,7 @@
 //   An interior marks squares with 0x65a9f0 over the lists its InteriorProxy holds; nothing read fills them, so they are empty and
 //   every square is marked (see mark_interior_proxy_squares). OV_INTERIOR=off leaves interiors out.
 // Replicators: a REPL line of the scene (tools/lighting/export_shadow_scene.py) is one fxShapeReplicator; fxShapeReplicator::CreateShapes (0x4d1c60, create_replicated_shapes)
-//   places its shapes with the terrain, water blocks (rectangle stand-in), interiors (their first detail level's tree) and, with OV_REPL_STATICS set, the statics (mission TSStatics and shapes placed before) as the surfaces a segment can hit, and each becomes a caster like a mission's TSStatic. OV_REPL = off (none),
+//   places its shapes with the terrain, water blocks (fluid::IsFluidAtXY), interiors (their first detail level's tree), and statics (mission TSStatics and shapes placed before, disabled when OV_REPL_STATICS=off) as the surfaces a segment can hit, and each becomes a caster like a mission's TSStatic. OV_REPL = off (none),
 //   interactive (only replicators with Interactions = 1), client (only those with 0) or all (default).
 // Environment: OV_LEVEL (default 1), OV_EMPTY (empty-square mask), OV_SPLITS = $pref::sceneLighting::terrainAllowLexelSplits (0 or 1),
 //   OV_DUMP = file for our page. MASK.bin: 512*512 bytes, 1 = lexel within reach of an interior (report only).
@@ -91,7 +91,7 @@ int main(int argc, char **argv) {
     std::vector<WaterBlockSurface> water_blocks;
     std::vector<std::array<float, 2>> water_shore;  // ShoreDepth, tile of each WATER line
     std::vector<WaterFootprint> water_footprints;
-    struct Replicator { int shape; std::vector<float> v; };  // 33 settings numbers, 12 rows, 6 bounds (see replicator_line in export_shadow_scene.py)
+    struct Replicator { int shape; std::int32_t seed{}; std::vector<float> v; };  // 33 settings numbers (seed kept exact), 12 rows, 6 bounds (see replicator_line in export_shadow_scene.py)
     std::vector<Replicator> replicators;
     std::map<int, std::vector<LosHull>> los_shapes;
     std::vector<SceneLight> scene_lights;
@@ -185,8 +185,15 @@ int main(int argc, char **argv) {
             } else if (word == "REPL") {
                 Replicator r;
                 is >> r.shape;
-                float v;
-                while (is >> v) r.v.push_back(v);
+                std::string tok;
+                bool first = true;
+                while (is >> tok) {
+                    if (first) {
+                        r.seed = static_cast<std::int32_t>(std::stoll(tok));
+                        first = false;
+                    }
+                    r.v.push_back(std::stof(tok));
+                }
                 if (r.v.size() == 33 + 12 + 6) replicators.push_back(std::move(r));
             } else if (word == "CASTER") {
                 Caster c;
@@ -197,7 +204,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    // Replicated shapes: a segment can hit the terrain and the statics here; interiors and water are not yet tested (see ReplicatorRayCast).
+    // Replicated shapes: vertical segments hit terrain (0x4), water blocks (0x10), interiors (0x8), and statics + earlier replicated shapes (0x1) per CreateShapes (0x4d1c60, mask 0x1d).
     long replicated = 0, replicator_failed = 0;
     {
         const char *mode = std::getenv("OV_REPL");
@@ -284,6 +291,8 @@ int main(int argc, char **argv) {
             }
         }
         const std::string interior_mode = std::getenv("OV_REPL_INTERIOR") ? std::getenv("OV_REPL_INTERIOR") : "on";  // on, off, or noflip (a diagnostic of the plane-flip reading)
+        const char *statics_env = std::getenv("OV_REPL_STATICS");
+        const bool use_repl_statics = !(statics_env && (std::string(statics_env) == "off" || std::string(statics_env) == "0"));
         long casts = 0, static_nearest = 0, interior_nearest = 0;
         const ReplicatorRayCast cast = [&](const float start[3], const float end[3], std::uint32_t mask, ReplicatorRayHit &hit) {
             double best_t = 2.0;
@@ -341,7 +350,7 @@ int main(int argc, char **argv) {
                     if (std::getenv("OV_REPL_DEBUG")) std::printf("interior hit: instance %zu at z %.2f (box z %.1f..%.1f) t %.5f normal (%.2f %.2f %.2f)\n", ii, hit.point[2], b.lo[2], b.hi[2], h.t, hit.normal[0], hit.normal[1], hit.normal[2]);
                 }
             }
-            if ((mask & 0x1) && std::getenv("OV_REPL_STATICS") && cast_statics(start, end, best_t, hit)) {  // OV_REPL_STATICS: unverified, see above
+            if ((mask & 0x1) && use_repl_statics && cast_statics(start, end, best_t, hit)) {
                 hit.point[0] = start[0]; hit.point[1] = start[1];
                 hit.point[2] = static_cast<float>(start[2] + best_t * (static_cast<double>(end[2]) - start[2]));
                 found = true;
@@ -351,11 +360,11 @@ int main(int argc, char **argv) {
         };
         const char *only_env = std::getenv("OV_REPL_ONLY");  // a diagnostic: only the replicator with this index (0 based, in the scene's order)
         int repl_index = 0;
-        // Creation order: StartClientReplication (0x4d2550) takes the set's last element first, so client replicators run from the last to the first; shapes of a replicator
-        // with Interactions set exist before that (the server made them and ghosted them). OV_REPL_ORDER = forward (default), reverse, or server_first (Interactions 1 in order, then the rest reversed).
+        // Creation order: StartClientReplication (0x4d2550) walks fxReplicatorSet from last to first (reverse), and RenewShapes (0x4d2420) runs on all client replicators
+        // regardless of Interactions while server-side shapes clear ScopeAlways. OV_REPL_ORDER = reverse (default), forward, or server_first (Interactions 1 in order, then the rest reversed).
         std::vector<int> order;
         for (std::size_t i = 0; i < replicators.size(); ++i) order.push_back(static_cast<int>(i));
-        const std::string order_mode = std::getenv("OV_REPL_ORDER") ? std::getenv("OV_REPL_ORDER") : "forward";
+        const std::string order_mode = std::getenv("OV_REPL_ORDER") ? std::getenv("OV_REPL_ORDER") : "reverse";
         if (order_mode == "reverse") std::reverse(order.begin(), order.end());
         else if (order_mode == "server_first") {
             std::stable_partition(order.begin(), order.end(), [&](int i) { return replicators[i].v[32] != 0.0f; });
@@ -372,7 +381,7 @@ int main(int argc, char **argv) {
             if ((repl_mode == "interactive" && !interactive) || (repl_mode == "client" && interactive)) continue;
             ReplicatorSettings s;
             const float *v = r.v.data();
-            s.seed = static_cast<std::int32_t>(v[0]); s.shape_count = static_cast<std::uint32_t>(v[1]); s.shape_retries = static_cast<std::uint32_t>(v[2]);
+            s.seed = r.seed; s.shape_count = static_cast<std::uint32_t>(v[1]); s.shape_retries = static_cast<std::uint32_t>(v[2]);
             for (int k = 0; k < 2; ++k) { s.inner_radius[k] = static_cast<std::int32_t>(v[3 + k]); s.outer_radius[k] = static_cast<std::int32_t>(v[5 + k]); }
             s.allow_terrain = v[7] != 0; s.allow_interiors = v[8] != 0; s.allow_statics = v[9] != 0; s.allow_water = v[10] != 0;
             s.allow_water_surface = v[11] != 0; s.align_to_terrain = v[12] != 0; s.terrain_slope = static_cast<std::int32_t>(v[13]);
@@ -483,9 +492,8 @@ int main(int argc, char **argv) {
     const Totals b = compare(before, ref), a = compare(after, ref);
     // Point lights (0x648ea0 over every light, 0x6481f0 filter once, added at 0x657ab0). The registered colour is Colour * Brightness (rgb) and the
     // radius is Radius (fxLight::AnimateLight 0x4ce200 with no animation). A light restricted to its zone for diffuse light adds nothing to the
-    // terrain when it lies in an inside zone of an interior and its object does not also overlap the outside (0x648ea0 head); the overlap
-    // (Interior::scanZones recursion 0x588b40) is not ported, so the light object is taken as not overlapping the outside. Lights that cast shadows
-    // are not shadowed: TSMesh::castRay needs the hull planes of buildConvexHull (0x621b20), which is unread.
+    // terrain when it lies in an inside zone of an interior and its object does not also overlap the outside (0x648ea0 head, using Interior::scanZones 0x588b40);
+    // castsShadows rays test statics' LOS hulls (0x4c0d90 / 0x6202b0), terrain (0x603230), and interiors (0x588a10).
     std::vector<std::uint8_t> with_lights(512 * 512 * 3);
     Totals lit;
     double light_seconds = 0.0;
@@ -615,21 +623,25 @@ int main(int argc, char **argv) {
     std::printf("interiors %zu instances, %ld marking, %ld surface polygons facing the sun\n", interior_casters.size(), interior_marking, interior_polys);
     std::printf("build %.3f s, relight %.3f s\n", build_seconds, relight_seconds);
     std::printf("values exact: before %.6f  after %.6f   lexels exact: before %ld  after %ld of 262144\n", b.values / 786432.0, a.values / 786432.0, b.lexels, a.lexels);
-    long buckets[5] = {};  // (unused), near terrain self-shadow, interior reach, light reach, other
-    for (int row = 0; row < 512; ++row) for (int col = 0; col < 512; ++col) {
-        const int i = row * 512 + col;
-        if (after[i * 3] == ref[i * 3] && after[i * 3 + 1] == ref[i * 3 + 1] && after[i * 3 + 2] == ref[i * 3 + 2]) continue;
-        const unsigned sq = static_cast<unsigned>((row >> 1) * 256 + (col >> 1));
-        bool near_self = false;
-        for (int dr = -2; dr <= 2 && !near_self; ++dr) for (int dc = -2; dc <= 2; ++dc) {
-            const int rr = row + dr, cc = col + dc;
-            if (rr >= 0 && rr < 512 && cc >= 0 && cc < 512 && shadowed[rr * 512 + cc]) { near_self = true; break; }
+    const auto print_buckets = [&](const char *label, const std::vector<std::uint8_t> &page, const Totals &tot) {
+        long buckets[5] = {};  // (unused), near terrain self-shadow, interior reach, light reach, other
+        for (int row = 0; row < 512; ++row) for (int col = 0; col < 512; ++col) {
+            const int i = row * 512 + col;
+            if (page[i * 3] == ref[i * 3] && page[i * 3 + 1] == ref[i * 3 + 1] && page[i * 3 + 2] == ref[i * 3 + 2]) continue;
+            bool near_self = false;
+            for (int dr = -2; dr <= 2 && !near_self; ++dr) for (int dc = -2; dc <= 2; ++dc) {
+                const int rr = row + dr, cc = col + dc;
+                if (rr >= 0 && rr < 512 && cc >= 0 && cc < 512 && shadowed[rr * 512 + cc]) { near_self = true; break; }
+            }
+            const int bucket = near_self ? 1 : (light_mask[i] & 1) ? 3 : mask[i] == 1 ? 2 : 4;
+            ++buckets[bucket];
         }
-        (void)sq;
-        const int bucket = near_self ? 1 : (light_mask[i] & 1) ? 3 : mask[i] == 1 ? 2 : 4;
-        ++buckets[bucket];
+        std::printf("remaining differing lexels%s %ld: within 2 lexels of terrain self-shadow %ld, else within a static light's radius %ld, else interior reach %ld, else unclassified %ld\n",
+                    label, 262144 - tot.lexels, buckets[1], buckets[3], buckets[2], buckets[4]);
+    };
+    print_buckets("", after, a);
+    if (!scene_lights.empty() && !(std::getenv("OV_LIGHTS") && std::string(std::getenv("OV_LIGHTS")) == "off")) {
+        print_buckets(" (+ lights)", with_lights, lit);
     }
-    std::printf("remaining differing lexels %ld: within 2 lexels of terrain self-shadow %ld, else within a static light's radius %ld, else interior reach %ld, else unclassified %ld\n",
-                262144 - a.lexels, buckets[1], buckets[3], buckets[2], buckets[4]);
     return 0;
 }

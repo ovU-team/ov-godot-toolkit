@@ -387,9 +387,6 @@ class TestLosMeshes(unittest.TestCase):
         self.assertEqual(got, [0, 30, 40])  # x of the first vertex: details 0, 3, 4
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 REPLICATOR_FIELDS_TEXT = """new ClientEditShapeReplicator() {
  position = "10 20 30";
  rotation = "0 0 1 90";
@@ -449,6 +446,20 @@ class TestReplicators(unittest.TestCase):
         self.assertEqual([rows[3], rows[7], rows[11]], [10.0, 20.0, 30.0])
         self.assertEqual(values[45:], [-1, -2, -3, 1, 2, 3])
 
+    def test_replicator_line_preserves_large_seeds(self):
+        """Protects: Seed in replicator_line is formatted as an exact integer rather than a %.9g float.
+        Truth: IEEE-754 float32 has 24 mantissa bits and rounds 686121918 to 686121920, while %.9g rounds 10-digit seeds like 1234567891."""
+        sys.path.insert(0, str(ROOT / "tools/lighting"))
+        import export_shadow_scene
+        base = {"HideReplications": "0", "ShapeCount": "1", "ShapeRetries": "1", "InnerRadiusX": "0", "InnerRadiusY": "0", "OuterRadiusX": "10",
+                "OuterRadiusY": "10", "AllowOnTerrain": "1", "AllowOnInteriors": "0", "AllowOnStatics": "0", "AllowOnWater": "0", "AllowWaterSurface": "0",
+                "AlignToTerrain": "0", "Interactions": "0", "AllowedTerrainSlope": "45", "TerrainAlignment": "1 1 1", "FixShapeAspect": "1",
+                "ShapeScaleMin": "1 1 1", "ShapeScaleMax": "1 1 1", "ShapeRotateMin": "0 0 0", "ShapeRotateMax": "0 0 0", "OffsetZ": "0"}
+        for seed in ("686121918", "1234567891"):
+            fields = dict(base, Seed=seed)
+            line = export_shadow_scene.replicator_line(1, {"position": [0.0, 0.0, 0.0], "rotation": [0, 0, 1, 0], "file": "x", "box": [0] * 6, "fields": fields})
+            self.assertEqual(line.split()[2], seed)
+
     def test_water_blocks_are_listed_and_a_rotated_one_is_unresolved(self):
         """Protects: the WATER data of the compare: position, scale, ShoreDepth and tile of each WaterBlock (the box WaterBlock::castRay 0x612110 crosses, object space the unit box,
         and the inputs of fluid::SetInfo 0x5f9a40), and no guess for a rotated block, one without a field, or one with removeWetEdges (the flood fill 0x5f9510 is not ported).
@@ -484,3 +495,7 @@ class TestReplicators(unittest.TestCase):
             planes = [(1, -2.5), (0, 4.0)]
 
         self.assertEqual(export_shadow_scene.interior_bsp_lines(Fake()), ["IBSP 13 1 2", "32769 32768 0", "1 0 0 -2.5", "0 0 1 4"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -314,12 +314,17 @@ def replicator_line(shape_id, r):
     f = r["fields"]
     num = lambda name, count: [float(v) for v in (f[name].split() + ["0"] * count)[:count]]
     flag = lambda name: 1.0 if f[name].strip() in ("1", "true") else 0.0
-    values = ([float(int(float(f["Seed"]))), float(f["ShapeCount"]), float(f["ShapeRetries"])] + [float(int(float(f[k]))) for k in ("InnerRadiusX", "InnerRadiusY", "OuterRadiusX", "OuterRadiusY")]
+    seed_raw = f["Seed"].strip()
+    try:
+        seed = int(seed_raw)
+    except ValueError:
+        seed = int(float(seed_raw))
+    values = ([float(f["ShapeCount"]), float(f["ShapeRetries"])] + [float(int(float(f[k]))) for k in ("InnerRadiusX", "InnerRadiusY", "OuterRadiusX", "OuterRadiusY")]
               + [flag(k) for k in ("AllowOnTerrain", "AllowOnInteriors", "AllowOnStatics", "AllowOnWater", "AllowWaterSurface", "AlignToTerrain")]
               + [float(int(float(f["AllowedTerrainSlope"])))] + num("TerrainAlignment", 3) + [flag("FixShapeAspect")] + num("ShapeScaleMin", 3) + num("ShapeScaleMax", 3)
               + num("ShapeRotateMin", 3) + num("ShapeRotateMax", 3) + [float(int(float(f["OffsetZ"]))), flag("HideReplications"), flag("Interactions")])
     row = caster_row({"position": r["position"], "rotation": r["rotation"], "scale": [1.0, 1.0, 1.0], "box": r["box"]})
-    return "REPL %d " % shape_id + " ".join("%.9g" % v for v in values + row[:12] + row[15:21])
+    return "REPL %d %d " % (shape_id, seed) + " ".join("%.9g" % v for v in values + row[:12] + row[15:21])
 
 
 def interior_bsp_lines(interior):
