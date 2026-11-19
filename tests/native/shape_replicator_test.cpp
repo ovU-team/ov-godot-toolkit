@@ -249,6 +249,66 @@ int main() {
         CHECK(!water.cross(k, l, t, z), "a segment outside the block's rectangle must miss");
     }
 
+    // A water footprint (0x5f97b0 masks, 0x5fa230 query). Block at (-944, -864, 100) of size (64, 64, 10): origin square ((-944 + 1024) / 8, (-864 + 1024) / 8) = (10, 20), 8 x 8
+    // squares, so small blocks of 4 squares, 2 x 2 of them; the surface is 110 m, limit words (ShoreDepth / 2 + 110) * 32 = 3520 for ShoreDepth 0 and 3840 for 20.
+    // Terrain words are 4000 (125 m, dry) except A = vertex (14, 22) = 3000, which lies in the window of block (0,0) (vertices x 10..14, y 20..24) and of block (1,0) (x 14..18, y 20..24);
+    // B = (18, 25) = 3000, in block (1,1) only (x 14..18, y 24..28); C = (11, 26) = 3600, in block (0,1) only: wet when the limit is 3840, dry at 3520.
+    {
+        std::vector<std::uint16_t> heights(65536, 4000);
+        heights[14 + 22 * 256] = 3000;
+        heights[18 + 25 * 256] = 3000;
+        heights[11 + 26 * 256] = 3600;
+        const float position[3] = {-944, -864, 100}, scale[3] = {64, 64, 10};
+        WaterFootprint f;
+        f.build(heights.data(), position, scale, 0.0f, 8.0f);
+        CHECK(f.origin_x == 10 && f.origin_y == 20 && f.small_blocks && f.blocks_x == 2 && f.blocks_y == 2, "footprint layout %d %d %d %d", f.origin_x, f.origin_y, f.blocks_x, f.blocks_y);
+        const auto wet = [&](float bx, float by) { return f.at(-944.0f + bx * 32.0f + 4.0f + 1024.0f, -864.0f + by * 32.0f + 4.0f + 1024.0f); };
+        CHECK(wet(0, 0) && wet(1, 0) && !wet(0, 1) && wet(1, 1), "wet blocks (0,0) %d (1,0) %d (0,1) %d (1,1) %d, expected 1 1 0 1", wet(0, 0), wet(1, 0), wet(0, 1), wet(1, 1));
+        WaterFootprint g;
+        g.build(heights.data(), position, scale, 20.0f, 8.0f);
+        CHECK(g.at(-944.0f + 4.0f + 1024.0f, -864.0f + 36.0f + 1024.0f), "ShoreDepth 20 raises the limit to 3840 and wets block (0,1)");
+        CHECK(!f.at(-945.0f + 1024.0f, -860.0f + 1024.0f), "one metre before the origin square is outside without tile");
+        f.tile = true;
+        CHECK(!f.at(-945.0f + 1024.0f, -860.0f + 1024.0f), "with tile the index wraps to 2047, block 63, outside the 32 blocks");
+        // The window is inclusive on both sides: F = vertex (13, 24) is the last row of block (0,0)'s window and the first of block (0,1)'s.
+        // The limit is strict (a word equal to it is dry) and ShoreDepth counts half: G = (11, 26) = 3520 equals the limit for ShoreDepth 0, and with ShoreDepth 20 the limit 3840
+        // keeps the 4000 background dry while the shifted limit of a ShoreDepth read whole (4160) would wet it.
+        {
+            std::vector<std::uint16_t> h2(65536, 4000);
+            h2[13 + 24 * 256] = 3000;
+            WaterFootprint e;
+            e.build(h2.data(), position, scale, 0.0f, 8.0f);
+            CHECK(e.at(-944.0f + 4.0f + 1024.0f, -864.0f + 4.0f + 1024.0f) && e.at(-944.0f + 4.0f + 1024.0f, -864.0f + 36.0f + 1024.0f), "a vertex on the shared row wets both blocks");
+            CHECK(!e.at(-944.0f + 36.0f + 1024.0f, -864.0f + 4.0f + 1024.0f), "and not the block beside them (vertex x 13 is outside x 14..18)");
+            std::vector<std::uint16_t> h3(65536, 4000);
+            h3[11 + 26 * 256] = 3520;
+            WaterFootprint s0, s20;
+            s0.build(h3.data(), position, scale, 0.0f, 8.0f);
+            CHECK(!s0.at(-944.0f + 4.0f + 1024.0f, -864.0f + 36.0f + 1024.0f), "a word equal to the limit is dry");
+            h3[11 + 26 * 256] = 3600;
+            s20.build(h3.data(), position, scale, 20.0f, 8.0f);
+            CHECK(s20.at(-944.0f + 4.0f + 1024.0f, -864.0f + 36.0f + 1024.0f) && !s20.at(-944.0f + 4.0f + 1024.0f, -864.0f + 4.0f + 1024.0f), "ShoreDepth 20: limit 3840 wets 3600 and keeps 4000 dry");
+            // tile: 2044 metres before the origin square wraps to 4 metres after it.
+            WaterFootprint w2 = e;
+            w2.tile = false;
+            CHECK(!w2.at(-1964.0f, 164.0f), "without tile a point 2044 m before the origin is outside");
+            w2.tile = true;
+            CHECK(w2.at(-1964.0f, 164.0f), "with tile it wraps into block (0,0), which holds water");
+        }
+        WaterBlockSurface water;
+        water.position[0] = -944; water.position[1] = -864; water.position[2] = 100;
+        water.scale[0] = 64; water.scale[1] = 64; water.scale[2] = 10;
+        water.footprint = &g;
+        double t = 0;
+        float z = 0;
+        const float a[3] = {-940, -860, 2000}, b2[3] = {-940, -860, -2000};
+        CHECK(water.cross(a, b2, t, z), "the segment through a wet block crosses the surface");
+        water.footprint = &f;
+        f.tile = false;
+        const float c[3] = {-940, -828, 2000}, d[3] = {-940, -828, -2000};
+        CHECK(!water.cross(c, d, t, z), "the segment through the dry block (0,1) meets no water");
+    }
+
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("shape_replicator_test: ok\n");
     return 0;

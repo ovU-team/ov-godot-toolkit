@@ -60,7 +60,61 @@ bool WaterBlockSurface::cross(const float start[3], const float end[3], double &
     if (a == b) return false;
     t = a / (a - b);
     surface_z = static_cast<float>(surface);
-    return t >= 0.0 && t <= 1.0;
+    if (!(t >= 0.0 && t <= 1.0)) return false;
+    return !footprint || footprint->at(start[0] + 1024.0f, start[1] + 1024.0f);
+}
+
+void WaterFootprint::build(const std::uint16_t *heights, const float position[3], const float scale[3], float shore_depth, float square_size, bool ceil_width) {
+    const float offset = 1024.0f;
+    origin_x = static_cast<int>((position[0] + offset) / square_size);
+    origin_y = static_cast<int>((position[1] + offset) / square_size);
+    if (origin_x < 0) origin_x = 0;
+    if (origin_y < 0) origin_y = 0;
+    const auto squares = [&](float extent) { const float v = extent / square_size; return static_cast<int>(ceil_width ? std::ceil(v) : v); };
+    int w = squares(scale[0]), h = squares(scale[1]);
+    int side;
+    if (w < 0x81 && h < 0x81) {
+        small_blocks = true;
+        side = 4;
+        w = (w + 3) & ~3; h = (h + 3) & ~3;
+        if (w < 1) w = 4;
+        if (h < 1) h = 4;
+    } else {
+        small_blocks = false;
+        side = 8;
+        w = (w + 7) & ~7; h = (h + 7) & ~7;
+        if (w > 0x100) w = 0x100;
+        if (h > 0x100) h = 0x100;
+        if (w < 1) w = 8;
+        if (h < 1) h = 8;
+    }
+    blocks_x = w / side;
+    blocks_y = h / side;
+    const float surface = position[2] + scale[2];
+    const std::uint16_t limit = static_cast<std::uint16_t>(static_cast<int>(std::lround((static_cast<double>(shore_depth) * 0.5 + surface) * 32.0)));
+    water.assign(static_cast<std::size_t>(blocks_x) * blocks_y, 0);
+    for (int by = 0; by < blocks_y; ++by)
+        for (int bx = 0; bx < blocks_x; ++bx) {
+            bool any = false;
+            for (int iy = 0; iy <= side && !any; ++iy)
+                for (int ix = 0; ix <= side; ++ix) {
+                    const int vx = (origin_x + bx * side + ix) & 255, vy = (origin_y + by * side + iy) & 255;
+                    if (heights[vx + vy * 256] < limit) { any = true; break; }
+                }
+            water[static_cast<std::size_t>(by) * blocks_x + bx] = any ? 1 : 0;
+        }
+}
+
+bool WaterFootprint::at(float x, float y, float square_size) const {
+    // `x`, `y` here already include the terrain offset 1024 that WaterBlock::castRay adds (0x612110).
+    // 0x5fa230: units of square_size / 8 metres, index = trunc(coordinate * (8 / square_size)) minus the origin square times 8.
+    const float inverse = 8.0f / square_size;
+    const int dx = static_cast<int>(x * inverse) - origin_x * 8, dy = static_cast<int>(y * inverse) - origin_y * 8;
+    if (!tile && (static_cast<unsigned>(dx) > 0x7ffu || dy < 0 || dy > 0x7ff)) return false;
+    const int shift = small_blocks ? 5 : 6;
+    const int bx = (dx & 0x7ff) >> shift, by = (dy & 0x7ff) >> shift;
+    if (bx >= 32 || by >= 32 || bx >= blocks_x || by >= blocks_y) return false;
+    return water[static_cast<std::size_t>(by) * blocks_x + bx] != 0;
 }
 
 namespace {

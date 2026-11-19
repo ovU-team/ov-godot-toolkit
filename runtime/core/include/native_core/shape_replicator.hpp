@@ -102,20 +102,47 @@ using ReplicatorRayCast = std::function<bool(const float start[3], const float e
 std::vector<ReplicatedShape> create_replicated_shapes(const ReplicatorSettings &settings, const ReplicatorRayCast &cast,
                                                       const std::function<void(const ReplicatedShape &)> &placed = {});
 
+struct WaterFootprint;
+
 /// A WaterBlock's surface as WaterBlock::castRay (Windows 0x612110) answers a segment: the block is the box from `position` to `position + scale` (object space is the unit
 /// box, no rotation), and its surface is the plane of object-space z = 1, that is world z = position.z + scale.z. A segment that has one end at or above the
 /// plane and the other at or below it (the original rejects one wholly below, and one wholly above falls through to no hit) crosses it at
 /// t = (z0 - surface) / (z0 - z1); the hit's normal is up and its type is water (0x10).
 ///
-/// Known difference: the original then asks 0x5fa230 whether the crossing's (x, y) lies in the water's footprint (the position plus scale times the object-space
-/// x, y, and an integer at +0x5cc added to both); that function is not read, so every (x, y) inside the block's rectangle counts as water here.
+/// The original then asks 0x5fa230 whether the crossing's (x, y) lies in the water's footprint (WaterFootprint); without a footprint set here every (x, y) inside the
+/// block's rectangle counts as water. For the nine missions the two agree to the last digit of every world's result, because a ray that reaches the surface has terrain below it
+/// and so a wet block; they differ only for a block with removeWetEdges set, which is not ported.
 /// Cost: O(1) per query.
 struct WaterBlockSurface {
     float position[3]{};
     float scale[3]{1, 1, 1};
+    /// When set the crossing's (x, y) must also lie in this footprint (0x612110 asks 0x5fa230 after the crossing).
+    const WaterFootprint *footprint{};
 
     /// On a hit returns true with the fraction `t` along start -> end and the surface height.
     bool cross(const float start[3], const float end[3], double &t, float &surface_z) const;
+};
+
+/// The footprint of a water block, as fluid::RebuildMasks (Windows 0x5f97b0) builds it and fluid::IsFluidAtXY (0x5fa230) reads it: terrain vertices of the block's
+/// squares are marked where the terrain word is below (ShoreDepth / 2 + surface height) * 32, the squares are grouped in blocks of 8 x 8 (4 x 4 when the block is at
+/// most 128 squares each way), and a block holds water when any vertex of its window of (side + 1)^2 vertices is marked; a point is in the footprint when its block holds water.
+/// The block's own origin is the terrain square of its position (UpdateFluidRegion 0x6122f0 adds the terrain offset 1024 and divides by the square size).
+///
+/// Known differences, all from the part of fluid::SetInfo (0x5f9a40) whose float arguments the decompile hides: the origin square is the truncated position over the square
+/// size, and the width in squares is `width_rounding` of the scale over the square size (truncated by default). removeWetEdges (the flood fill of 0x5f9510) is not ported
+/// and must be 0.
+/// Cost: O(W * H) to build for W x H squares (at most 256 x 256), O(1) per query.
+struct WaterFootprint {
+    int origin_x{}, origin_y{};    ///< terrain square of the block's corner
+    int blocks_x{}, blocks_y{};
+    bool small_blocks{};           ///< 4 x 4 squares per block (the block is at most 128 squares each way), else 8 x 8
+    bool tile{};                   ///< the water repeats every 2048 metres (no range check, 0x5fa28d)
+    std::vector<std::uint8_t> water;  ///< blocks_x * blocks_y, 1 where the block holds water
+
+    /// `heights`: 256 x 256 words, index x + y * 256. `position`, `scale`: the block's. `shore_depth`: the mission's ShoreDepth. `ceil_width` selects rounding up of the width.
+    void build(const std::uint16_t *heights, const float position[3], const float scale[3], float shore_depth, float square_size, bool ceil_width = false);
+    /// IsFluidAtXY: `x`, `y` are world metres plus the terrain offset 1024 (WaterBlock::castRay 0x612110 adds the integer at +0x5cc). Returns false outside the blocks.
+    bool at(float x, float y, float square_size = 8.0f) const;
 };
 
 /// The terrain block's surface for a vertical segment, as TerrainBlock::castRay (0x603230 -> castRayI 0x602c40) answers one: for a segment whose
