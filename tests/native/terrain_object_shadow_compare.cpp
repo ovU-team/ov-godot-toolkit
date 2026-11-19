@@ -15,6 +15,7 @@
 //   OV_LIGHT_MASK = file from tools/lighting/dump_light_mask.py (bit 0 = within the radius of a static point light), report only.
 #include "native_core/shadow_volume_bsp.hpp"
 #include "native_core/terrain_interior_shadow.hpp"
+#include "native_core/terrain_point_lights.hpp"
 #include "native_core/terrain_relight.hpp"
 #include "native_core/terrain_shadow_squares.hpp"
 
@@ -78,6 +79,8 @@ int main(int argc, char **argv) {
     // Scene: shapes (object-space collision triangles) and casters.
     std::map<int, std::vector<float>> shapes;
     std::vector<Caster> casters, interior_casters;
+    struct SceneLight { float v[13] = {}; };
+    std::vector<SceneLight> scene_lights;
     std::map<int, std::vector<InteriorShadowSurface>> interior_files;
     {
         std::ifstream f(argv[2]);
@@ -110,6 +113,10 @@ int main(int argc, char **argv) {
                     ss >> s.fan_mask >> s.outward.normal[0] >> s.outward.normal[1] >> s.outward.normal[2] >> s.outward.distance;
                     surfaces.push_back(std::move(s));
                 }
+            } else if (word == "LIGHT") {
+                SceneLight l;
+                for (float &v : l.v) { if (!(is >> v)) break; }
+                scene_lights.push_back(l);
             } else if (word == "ICASTER") {
                 Caster c;
                 is >> c.shape;
@@ -200,6 +207,41 @@ int main(int argc, char **argv) {
     if (const char *dump = std::getenv("OV_DUMP")) std::ofstream(dump, std::ios::binary).write(reinterpret_cast<const char *>(after.data()), static_cast<std::streamsize>(after.size()));
 
     const Totals b = compare(before, ref), a = compare(after, ref);
+    // Point lights (0x648ea0 over every light, 0x6481f0 filter once, added at 0x657ab0). Lights that cast shadows are not shadowed:
+    // the line-of-sight ray test is not ported (TSMesh::castRay is unread), so they count as unblocked. Two readings of the registered
+    // colour are tried: colour * Brightness and colour alone (the object code that sets +0x38c was not read).
+    std::vector<std::uint8_t> with_lights[2] = {std::vector<std::uint8_t>(512 * 512 * 3), std::vector<std::uint8_t>(512 * 512 * 3)};
+    Totals lit[2];
+    double light_seconds = 0.0;
+    int casting = 0;
+    for (const SceneLight &l : scene_lights) casting += l.v[12] != 0.0f;
+    if (!scene_lights.empty() && !(std::getenv("OV_LIGHTS") && std::string(std::getenv("OV_LIGHTS")) == "off")) {
+        for (int variant = 0; variant < 2; ++variant) {
+            const auto t2 = std::chrono::steady_clock::now();
+            TerrainLightMap map(512 * 512 * 4, 0.0f);
+            for (const SceneLight &l : scene_lights) {
+                TerrainPointLight light;
+                light.position = {l.v[0], l.v[1], l.v[2]};
+                const float scale = variant == 0 ? l.v[7] : 1.0f;
+                for (int k = 0; k < 4; ++k) light.colour[k] = l.v[3 + k] * scale;
+                light.radius = l.v[8];
+                light.local_ambient_amount = l.v[9];
+                light.use_normals = l.v[10] != 0.0f;
+                light.double_sided_ambient = l.v[11] != 0.0f;
+                light.casts_shadows = l.v[12] != 0.0f;
+                accumulate_point_light(light, heights.data(), in.empty_squares, square, origin, origin, {}, map);
+            }
+            filter_point_light_map(map);
+            in.point_light_map = map.data();
+            relight_terrain_page(in, with_lights[variant].data(), shadowed.data());
+            in.point_light_map = nullptr;
+            light_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - t2).count();
+            lit[variant] = compare(with_lights[variant], ref);
+        }
+        if (const char *dump = std::getenv("OV_LIGHT_DUMP")) std::ofstream(dump, std::ios::binary).write(reinterpret_cast<const char *>(with_lights[0].data()), static_cast<std::streamsize>(with_lights[0].size()));
+        std::printf("point lights %zu (%d cast shadows, unshadowed here): values exact + lights (colour*Brightness) %.6f, (colour) %.6f; lexels exact %ld, %ld; %.3f s for both\n",
+                    scene_lights.size(), casting, lit[0].values / 786432.0, lit[1].values / 786432.0, lit[0].lexels, lit[1].lexels, light_seconds);
+    }
     std::printf("casters %zu, marking squares %ld, volumes %zu (%ld triangles facing the sun), tree nodes %zu; splits %d\n", casters.size(), marking, bsp.volume_count(), polys, bsp.node_count(), splits ? 1 : 0);
     std::printf("interiors %zu instances, %ld marking, %ld surface polygons facing the sun\n", interior_casters.size(), interior_marking, interior_polys);
     std::printf("build %.3f s, relight %.3f s\n", build_seconds, relight_seconds);

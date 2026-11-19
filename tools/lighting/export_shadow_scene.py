@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the static casters of a mission with their collision meshes, for tests/native/terrain_object_shadow_compare.cpp.
 
-Read-only on the source tree. Usage: export_shadow_scene.py CASTERS.json DATA_ROOT OUT.txt
+Read-only on the source tree. Usage: export_shadow_scene.py CASTERS.json DATA_ROOT OUT.txt [MISSION.mis]
 Needs dtslib importable (converters/dtslib_loader.py).
 
 TSStatic::buildPolyList (Windows 0x4c0e70) hands the object's collision details to TSShapeInstance::buildPolyList (0x616e30)
@@ -20,6 +20,10 @@ For each: the number of winding points, the points in winding order (object spac
 Output: "SHAPE id count" followed by count lines of nine numbers (three object-space corners, node transform applied),
 then "CASTER id" lines of 21 numbers (rows, scale, bounds) as export_caster_matrices.py writes them; "IFILE id count" followed by
 count surface lines "n x y z ... fan nx ny nz d", then "ICASTER id" lines of 21 numbers for the instances.
+Lights: "LIGHT x y z r g b a brightness radius localAmbient useNormals doubleSidedAmbient castsShadows" for each enabled
+sgLightObject / ClientEditLightObject whose datablock has LightOn = 1, StaticLight = 1 and SpotLight = 0 (the lights
+sgLightObject::registerLights, Windows 0x64f4d0, hands to the terrain as type 4 in the relight pass); the mission's Enable must be 1.
+The datablocks come from server/datablocks/light_objects.cs under DATA_ROOT.
 """
 import sys
 from pathlib import Path
@@ -92,6 +96,29 @@ def collision_triangles(shape):
     return triangles
 
 
+def static_point_lights(mission, blocks):
+    """The lights of the relight pass as LIGHT lines (see the module docstring); needs the mission text and light_objects.cs."""
+    import re
+    from dump_light_mask import datablocks, LIGHT_KINDS
+    text, db = Path(mission).read_text(errors="replace"), datablocks(blocks)
+    starts = [(m.start(), m.group(1)) for m in re.finditer(r"new (\w+)\(", text)]
+    lines = []
+    for i, (start, kind) in enumerate(starts):
+        if kind not in LIGHT_KINDS:
+            continue
+        span = text[start:starts[i + 1][0] if i + 1 < len(starts) else len(text)]
+        field = lambda name: (re.search(r'\b' + name + r'\s*=\s*"([^"]*)"', span) or [None, None])[1]
+        d = db.get(field("dataBlock") or "")
+        if d is None or field("Enable") != "1" or d.get("LightOn") != "1" or d.get("StaticLight") != "1" or d.get("SpotLight") == "1":
+            continue
+        position = [float(v) for v in (field("position") or "0 0 0").split()[:3]]
+        colour = ([float(v) for v in d.get("Colour", "1 1 1 1").split()] + [1.0] * 4)[:4]
+        row = position + colour + [float(d.get("Brightness", 1)), float(d.get("Radius", 0)), float(d.get("LocalAmbientAmount", 0)),
+                                   float(d.get("UseNormals", 1)), float(d.get("DoubleSidedAmbient", 0)), float(d.get("castsShadows", 0))]
+        lines.append("LIGHT " + " ".join("%.9g" % v for v in row))
+    return lines
+
+
 def interior_surfaces(interior):
     """Surfaces in the order 0x657380 visits them: zone by zone, each surface once, outside-visible ones only."""
     seen, lines = set(), []
@@ -114,7 +141,7 @@ def interior_casters(path):
     return [c for c in json.load(open(path))["casters"] if "Interior" in c["kind"]]
 
 
-def main(casters_json, root, out):
+def main(casters_json, root, out, mission=None):
     root = Path(root)
     shapes, lines, missing = {}, [], 0
     casters = static_casters(casters_json)
@@ -146,6 +173,10 @@ def main(casters_json, root, out):
         lines.extend(surfaces)
     for iid, c in interior_ids:
         lines.append("ICASTER %d " % iid + " ".join("%.9g" % v for v in caster_row(c)))
+    if mission:
+        lights = static_point_lights(mission, Path(root) / "server/datablocks/light_objects.cs")
+        lines.extend(lights)
+        print("lights", len(lights))
     print("interiors", len(interiors), "unreadable", unreadable, "instances", len(interior_ids), "surfaces", sum(len(s) for _, s in interiors.values()))
     Path(out).write_text("\n".join(lines) + "\n")
     print("shapes", len(shapes), "without collision triangles or unreadable", sum(1 for _, t in shapes.values() if not t), "(unreadable %d)" % missing,
@@ -153,4 +184,4 @@ def main(casters_json, root, out):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:5])

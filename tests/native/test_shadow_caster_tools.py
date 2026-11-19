@@ -220,5 +220,30 @@ class TestLightMask(unittest.TestCase):
         self.assertEqual(cells(2), centre(256, 356) | centre(256, 156))
 
 
+class TestLightExport(unittest.TestCase):
+    def test_only_enabled_static_point_lights_are_exported(self):
+        """Protects: which lights export_shadow_scene.py hands to the terrain pass (sgLightObject::registerLights, Windows 0x64f4d0).
+        Truth: the decompile worked by hand: the object must be enabled (+0x385), its datablock LightOn (+0x58); the relight pass registers
+        StaticLight lights (+0x13c) and the type is point (4) when SpotLight (+0x13d) is clear. A synthetic mission has one light of each kind."""
+        try:
+            sys.path.insert(0, str(ROOT))
+            from converters.dtslib_loader import require_dtslib
+            require_dtslib()
+        except ImportError as error:
+            self.skipTest("dtslib is not available (missing input: %s)" % str(error)[:60])
+        sys.path.insert(0, str(ROOT / "tools/lighting"))
+        import export_shadow_scene as s
+        block = lambda name, **kw: 'datablock sgLightObjectData(%s) {\n' % name + "".join(' %s = "%s";\n' % kv for kv in {**dict(
+            LightOn="1", StaticLight="1", SpotLight="0", Radius="10", Brightness="1.5", Colour="0.25 0.5 1 1", LocalAmbientAmount="0.2",
+            UseNormals="1", DoubleSidedAmbient="0", castsShadows="1"), **kw}.items()) + '};\n'
+        light = lambda block_name, enable="1": 'new ClientEditLightObject() {\n position = "1 2 3";\n dataBlock = "%s";\n Enable = "%s";\n};\n' % (block_name, enable)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "d.cs").write_text(block("OK") + block("OFF", LightOn="0") + block("DYN", StaticLight="0") + block("SPOT", SpotLight="1"))
+            (tmp / "m.mis").write_text(light("OK") + light("OK", enable="0") + light("OFF") + light("DYN") + light("SPOT") + light("MISSING"))
+            lines = s.static_point_lights(tmp / "m.mis", tmp / "d.cs")
+        self.assertEqual(lines, ["LIGHT 1 2 3 0.25 0.5 1 1 1.5 10 0.2 1 0 1"])
+
+
 if __name__ == "__main__":
     unittest.main()
