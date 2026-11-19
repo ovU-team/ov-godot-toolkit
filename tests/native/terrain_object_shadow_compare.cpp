@@ -354,6 +354,7 @@ int main(int argc, char **argv) {
         for (const Replicator &r : replicators) {
             ++repl_index;
             if (only_env && std::atoi(only_env) != repl_index) continue;
+            if (const char *skip = std::getenv("OV_REPL_SKIP")) { if (std::atoi(skip) == repl_index) continue; }  // a diagnostic: leave this replicator out
             if (repl_mode == "off") break;
             const bool interactive = r.v[32] != 0.0f;
             if ((repl_mode == "interactive" && !interactive) || (repl_mode == "client" && interactive)) continue;
