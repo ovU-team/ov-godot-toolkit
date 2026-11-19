@@ -201,6 +201,7 @@ c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/n
 c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/terrain_object_shadow_test.cpp -o terrain_object_shadow_test && ./terrain_object_shadow_test
 c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/terrain_interior_shadow_test.cpp -o terrain_interior_shadow_test && ./terrain_interior_shadow_test
 c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/terrain_point_light_test.cpp -o terrain_point_light_test && ./terrain_point_light_test
+c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/terrain_los_hull_test.cpp -o terrain_los_hull_test && ./terrain_los_hull_test
 ```
 
 `tests/native/terrain_relight_compare.cpp` measures the terrain sun relight against an original `.lm`
@@ -273,21 +274,10 @@ under that ID are refused. `--content-addressed` requires `--converter-output` a
 be combined with `--package`. Set `ONV_CATALOG_HOST` to a built ovU-backend
 `catalog_host` example to run the catalog test.
 
-## Attribution & Acknowledgments
+## Credits
 
-This project builds upon the work of developers, community members, and preservationists who recovered, archived, and maintained surviving Onverse client files (which include client-side assets, while server-side infrastructure was not shared) and reverse-engineering experiments over the years:
-
-- **Tim & Crystal** — Forerunners of the `ovNow` revival effort and early community preservation.
-- **PlutoIsAPlanet** — Client preservation, archiving client versions, wiki stewardship, and archival recovery.
-- **Biggs** — Archiving client versions, community leadership, guidance, and independent experimentation and testing across `OVNow`.
-- **Mango** — Reverse engineering, bytecode decoding, and runtime hooking architecture on the `ovopen` project (2020).
-- **Steve Pierce (StevEO) and other developers** — Original creators of Onverse.
-- **OVWiki Circle (RubensTUI, Christina, Ethella, Glessy)** — Memories, encouragement, testing, and lending a Claude account 😎.
-- **The Onverse Community** — All past guides, players, and contributors who preserved files, screenshots, and memories.
-
-See [CONTRIBUTORS.md](CONTRIBUTORS.md) for further context and details.
-
----
+ov-godot-toolkit is part of Onverse Unbounded and builds on years of community work that kept
+Onverse alive, above all ovNow. See [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
 ## License
 
