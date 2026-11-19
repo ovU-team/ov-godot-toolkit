@@ -191,5 +191,34 @@ class TestExportTools(unittest.TestCase):
         self.assertTrue(all(line.startswith("3 ") for line in lines))
 
 
+class TestLightMask(unittest.TestCase):
+    def test_mask_follows_radius_static_flag_and_spot_flag(self):
+        """Protects: tools/lighting/dump_light_mask.py: which lights count as static point lights and which lexels they reach.
+        Truth: geometry worked by hand on flat terrain at height 0 with 8 m squares and the block corner at -1024: lexel column c has its
+        centre at x = -1024 + 4c + 2. A static light of radius 5 at (2, 2, 3) sits over lexel (256, 256); that centre is 3 away, its four
+        neighbours at 4 m have distance sqrt(16 + 9) = 5 exactly (inside: the limit is inclusive), the diagonals sqrt(32 + 9) = 6.4 do not,
+        nothing further does: 5 lexels.
+        A StaticLight = 0 light and a StaticLight = 1 spot light at the same height reach 5 lexels each, in bit 1."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "m.mis").write_text(
+                'new ClientEditLightObject() {\n position = "2 2 3";\n dataBlock = "A";\n};\n'
+                'new sgLightObject() {\n position = "402 2 3";\n dataBlock = "B";\n};\n'
+                'new ClientEditLightObject() {\n position = "-398 2 3";\n dataBlock = "C";\n};\n'
+                'new ClientEditLightObject() {\n position = "2 402 2";\n dataBlock = "MISSING";\n};\n')
+            (tmp / "d.cs").write_text(
+                'datablock sgLightObjectData(A) {\n Radius = "5";\n StaticLight = "1";\n SpotLight = "0";\n};\n'
+                'datablock sgLightObjectData(B) {\n Radius = "5";\n StaticLight = "0";\n SpotLight = "0";\n};\n'
+                'datablock sgLightObjectData(C) {\n Radius = "5";\n StaticLight = "1";\n SpotLight = "1";\n};\n')
+            (tmp / "t.ter").write_bytes(b"\0" + bytes(131072) + bytes(8))
+            subprocess.run([sys.executable, str(ROOT / "tools/lighting/dump_light_mask.py"), str(tmp / "m.mis"), str(tmp / "d.cs"), str(tmp / "t.ter"), "8", str(tmp / "o.bin")],
+                           check=True, capture_output=True)
+            mask = (tmp / "o.bin").read_bytes()
+        cells = lambda bit: {(i // 512, i % 512) for i, v in enumerate(mask) if v & bit}
+        centre = lambda row, col: {(row, col), (row, col - 1), (row, col + 1), (row - 1, col), (row + 1, col)}
+        self.assertEqual(cells(1), centre(256, 256))
+        self.assertEqual(cells(2), centre(256, 356) | centre(256, 156))
+
+
 if __name__ == "__main__":
     unittest.main()

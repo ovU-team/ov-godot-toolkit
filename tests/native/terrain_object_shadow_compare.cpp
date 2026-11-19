@@ -11,8 +11,8 @@
 //   An interior marks squares with 0x65a9f0 over the lists its InteriorProxy holds; nothing read fills them, so they are empty and
 //   every square is marked (see mark_interior_proxy_squares). OV_INTERIOR=off leaves interiors out.
 // Environment: OV_LEVEL (default 1), OV_EMPTY (empty-square mask), OV_SPLITS = $pref::sceneLighting::terrainAllowLexelSplits (0 or 1),
-//   OV_DUMP = file for our page. MASK.bin: 512*512 bytes, 1 = lexel within reach of an interior, 2 = within reach of a static
-//   light (report only).
+//   OV_DUMP = file for our page. MASK.bin: 512*512 bytes, 1 = lexel within reach of an interior (report only).
+//   OV_LIGHT_MASK = file from tools/lighting/dump_light_mask.py (bit 0 = within the radius of a static point light), report only.
 #include "native_core/shadow_volume_bsp.hpp"
 #include "native_core/terrain_interior_shadow.hpp"
 #include "native_core/terrain_relight.hpp"
@@ -70,8 +70,9 @@ int main(int argc, char **argv) {
     if (const char *level = std::getenv("OV_LEVEL")) in.generate_level = static_cast<unsigned>(std::atoi(level));
     std::vector<std::uint8_t> empty;
     if (const char *path = std::getenv("OV_EMPTY")) { empty = slurp(path); if (empty.size() == 65536) in.empty_squares = empty.data(); }
-    std::vector<std::uint8_t> mask(512 * 512, 0);
+    std::vector<std::uint8_t> mask(512 * 512, 0), light_mask(512 * 512, 0);
     if (argc > 13) mask = slurp(argv[13]);
+    if (const char *path = std::getenv("OV_LIGHT_MASK")) { light_mask = slurp(path); if (light_mask.size() != 512 * 512) light_mask.assign(512 * 512, 0); }
     const bool splits = std::getenv("OV_SPLITS") && std::atoi(std::getenv("OV_SPLITS")) != 0;
 
     // Scene: shapes (object-space collision triangles) and casters.
@@ -214,10 +215,10 @@ int main(int argc, char **argv) {
             if (rr >= 0 && rr < 512 && cc >= 0 && cc < 512 && shadowed[rr * 512 + cc]) { near_self = true; break; }
         }
         (void)sq;
-        const int bucket = near_self ? 1 : mask[i] == 1 ? 2 : mask[i] == 2 ? 3 : 4;
+        const int bucket = near_self ? 1 : (light_mask[i] & 1) ? 3 : mask[i] == 1 ? 2 : 4;
         ++buckets[bucket];
     }
-    std::printf("remaining differing lexels %ld: within 2 lexels of terrain self-shadow %ld, else interior reach %ld, else light reach %ld, else unclassified %ld\n",
-                262144 - a.lexels, buckets[1], buckets[2], buckets[3], buckets[4]);
+    std::printf("remaining differing lexels %ld: within 2 lexels of terrain self-shadow %ld, else within a static light's radius %ld, else interior reach %ld, else unclassified %ld\n",
+                262144 - a.lexels, buckets[1], buckets[3], buckets[2], buckets[4]);
     return 0;
 }
