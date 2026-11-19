@@ -15,8 +15,8 @@ A TSStatic with noShadeLightmap = "1" is skipped by TerrainProxy::light (0x65b55
 TSStatic::initPersistFields 0x4bfd70 binds to noShadeLightmap) and is listed with noShadeLightmap true.
 Replicators (fxShapeReplicator, ClientEditShapeReplicator) are listed under "replicators" with every field CreateShapes
 (0x4d1c60) reads; one without a field or bounds goes to "unresolved", never guessed.
-Water blocks (WaterBlock, ClientEditWaterBlock) are listed under "water" with position and scale, the box a segment is cast against
-(WaterBlock::castRay 0x612110); a rotated one is unresolved.
+Water blocks (WaterBlock, ClientEditWaterBlock) are listed under "water" with position, scale, ShoreDepth and tile, the data of the box a segment is cast
+against (WaterBlock::castRay 0x612110) and of its footprint (fluid::SetInfo 0x5f9a40); one that is rotated, lacks a field or sets removeWetEdges is unresolved.
 Prints the count by kind. dtslib must be importable (converters/dtslib_loader.py).
 """
 import json
@@ -75,10 +75,13 @@ def main(mission: Path, root: Path, out: Path) -> None:
         if kind in WATER_KINDS:
             field = lambda name: (re.search(r'\b' + name + r'\s*=\s*"([^"]*)"', span) or [None, None])[1]
             angle = numbers(field("rotation"), 4, 0.0)[3]
-            if angle != 0.0 or field("position") is None or field("scale") is None:
-                unresolved.append({"kind": kind, "reason": "water block with a rotation or without position and scale", "position": numbers(field("position"), 3, 0.0)})
+            missing = [name for name in ("position", "scale", "ShoreDepth", "tile", "removeWetEdges") if field(name) is None]
+            if angle != 0.0 or missing or field("removeWetEdges").strip() not in ("0", "false"):
+                reason = "water block with a rotation" if angle != 0.0 else ("water block without " + ", ".join(missing) if missing else "water block with removeWetEdges (the flood fill of 0x5f9510 is not ported)")
+                unresolved.append({"kind": kind, "reason": reason, "position": numbers(field("position"), 3, 0.0)})
                 continue
-            water.append({"kind": kind, "position": numbers(field("position"), 3, 0.0), "scale": numbers(field("scale"), 3, 1.0)})
+            water.append({"kind": kind, "position": numbers(field("position"), 3, 0.0), "scale": numbers(field("scale"), 3, 1.0),
+                          "shoreDepth": float(field("ShoreDepth")), "tile": field("tile").strip() in ("1", "true")})
             continue
         if kind in REPLICATOR_KINDS:
             field = lambda name: (re.search(r'\b' + name + r'\s*=\s*"([^"]*)"', span, re.I) or [None, None])[1]

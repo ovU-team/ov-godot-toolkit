@@ -21,7 +21,7 @@ Output: "SHAPE id count" followed by count lines of nine numbers (three object-s
 then "CASTER id" lines of 21 numbers (rows, scale, bounds) as export_caster_matrices.py writes them; "IFILE id count" followed by
 count surface lines "n x y z ... fan nx ny nz d", then "ICASTER id" lines of 21 numbers for the instances.
 Interior BSPs: "IBSPFILE id" followed by the "IBSP" block of interior_bsp_lines (detail level 0).
-Water blocks: "WATER x y z sx sy sz" per WaterBlock (position and scale, no rotation).
+Water blocks: "WATER x y z sx sy sz shoreDepth tile" per WaterBlock (position, scale, no rotation).
 Replicators: "REPL shapeId" and the numbers replicator_line documents, one per fxShapeReplicator / ClientEditShapeReplicator of the casters file;
 the replicator's shape file gets a SHAPE and LSHAPE entry like a caster's.
 Lights: "LIGHT x y z r g b a brightness radius localAmbient useNormals doubleSidedAmbient castsShadows diffuseRestrictZone ambientRestrictZone lightZoneNonZero otherZone(-1 none, 0 root, 1 other)" for each enabled
@@ -378,7 +378,7 @@ def main(casters_json, root, out, mission=None):
     for sid, r in zip(replicator_ids, replicators):
         lines.append(replicator_line(sid, r))
     for w in water_list(casters_json):
-        lines.append("WATER " + " ".join("%.9g" % v for v in w["position"] + w["scale"]))
+        lines.append("WATER " + " ".join("%.9g" % v for v in w["position"] + w["scale"] + [w["shoreDepth"], 1.0 if w["tile"] else 0.0]))
     interiors, interior_ids, unreadable = {}, [], 0
     for c in interior_casters(casters_json):
         if c["file"] not in interiors:

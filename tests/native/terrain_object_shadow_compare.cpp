@@ -89,6 +89,8 @@ int main(int argc, char **argv) {
     std::vector<Caster> casters, interior_casters;
     struct SceneLight { float v[17] = {}; };
     std::vector<WaterBlockSurface> water_blocks;
+    std::vector<std::array<float, 2>> water_shore;  // ShoreDepth, tile of each WATER line
+    std::vector<WaterFootprint> water_footprints;
     struct Replicator { int shape; std::vector<float> v; };  // 33 settings numbers, 12 rows, 6 bounds (see replicator_line in export_shadow_scene.py)
     std::vector<Replicator> replicators;
     std::map<int, std::vector<LosHull>> los_shapes;
@@ -176,8 +178,10 @@ int main(int argc, char **argv) {
                 }
             } else if (word == "WATER") {
                 WaterBlockSurface w;
-                is >> w.position[0] >> w.position[1] >> w.position[2] >> w.scale[0] >> w.scale[1] >> w.scale[2];
+                float shore = 0.0f, tile = 0.0f;
+                is >> w.position[0] >> w.position[1] >> w.position[2] >> w.scale[0] >> w.scale[1] >> w.scale[2] >> shore >> tile;
                 water_blocks.push_back(w);
+                water_shore.push_back({shore, tile});
             } else if (word == "REPL") {
                 Replicator r;
                 is >> r.shape;
@@ -267,7 +271,18 @@ int main(int argc, char **argv) {
         };
         // Water: each WATER line of the scene is a WaterBlock; WaterBlockSurface is its WaterBlock::castRay without the footprint test of 0x5fa230 (unread).
         // OV_WATER = off leaves water out (to see its effect).
-        const std::string water_mode = std::getenv("OV_WATER") ? std::getenv("OV_WATER") : "on";
+        const std::string water_mode = std::getenv("OV_WATER") ? std::getenv("OV_WATER") : "footprint";  // footprint, rect (the whole rectangle), ceil, off
+        water_footprints.resize(water_blocks.size());
+        for (std::size_t wi = 0; wi < water_blocks.size(); ++wi) {
+            water_footprints[wi].build(heights.data(), water_blocks[wi].position, water_blocks[wi].scale, water_shore[wi][0], static_cast<float>(in.square_size), water_mode == "ceil");
+            water_footprints[wi].tile = water_shore[wi][1] != 0.0f;
+            if (water_mode == "footprint" || water_mode == "ceil") water_blocks[wi].footprint = &water_footprints[wi];
+            if (std::getenv("OV_REPL_DEBUG")) {
+                std::size_t wet = 0;
+                for (std::uint8_t b : water_footprints[wi].water) wet += b;
+                std::printf("water block %zu: origin square (%d, %d), %d x %d blocks of %d squares, %zu hold water\n", wi, water_footprints[wi].origin_x, water_footprints[wi].origin_y, water_footprints[wi].blocks_x, water_footprints[wi].blocks_y, water_footprints[wi].small_blocks ? 4 : 8, wet);
+            }
+        }
         const std::string interior_mode = std::getenv("OV_REPL_INTERIOR") ? std::getenv("OV_REPL_INTERIOR") : "on";  // on, off, or noflip (a diagnostic of the plane-flip reading)
         long casts = 0, static_nearest = 0, interior_nearest = 0;
         const ReplicatorRayCast cast = [&](const float start[3], const float end[3], std::uint32_t mask, ReplicatorRayHit &hit) {
@@ -368,8 +383,7 @@ int main(int argc, char **argv) {
         }
         std::printf("replicators %zu (%s): %ld shapes placed, %ld not placed; %ld casts, %ld ended on a static\n", replicators.size(), repl_mode.c_str(), replicated, replicator_failed, casts, static_nearest);
         (void)interior_nearest;
-        if (!water_blocks.empty() && water_mode != "off")
-            std::printf("water: %zu blocks; the footprint of each is its whole rectangle, a stand-in until fluid::IsFluidAtXY (0x5fa230) is ported\n", water_blocks.size());
+        if (!water_blocks.empty() && water_mode != "off") std::printf("water: %zu blocks, footprint mode %s\n", water_blocks.size(), water_mode.c_str());
     }
 
     float light[3];
