@@ -232,17 +232,83 @@ class TestLightExport(unittest.TestCase):
         except ImportError as error:
             self.skipTest("dtslib is not available (missing input: %s)" % str(error)[:60])
         sys.path.insert(0, str(ROOT / "tools/lighting"))
+        import types
         import export_shadow_scene as s
         block = lambda name, **kw: 'datablock sgLightObjectData(%s) {\n' % name + "".join(' %s = "%s";\n' % kv for kv in {**dict(
             LightOn="1", StaticLight="1", SpotLight="0", Radius="10", Brightness="1.5", Colour="0.25 0.5 1 1", LocalAmbientAmount="0.2",
-            UseNormals="1", DoubleSidedAmbient="0", castsShadows="1"), **kw}.items()) + '};\n'
+            UseNormals="1", DoubleSidedAmbient="0", castsShadows="1", DiffuseRestrictZone="1", AmbientRestrictZone="0"), **kw}.items()) + '};\n'
         light = lambda block_name, enable="1": 'new ClientEditLightObject() {\n position = "1 2 3";\n dataBlock = "%s";\n Enable = "%s";\n};\n' % (block_name, enable)
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "d.cs").write_text(block("OK") + block("OFF", LightOn="0") + block("DYN", StaticLight="0") + block("SPOT", SpotLight="1"))
             (tmp / "m.mis").write_text(light("OK") + light("OK", enable="0") + light("OFF") + light("DYN") + light("SPOT") + light("MISSING"))
             lines = s.static_point_lights(tmp / "m.mis", tmp / "d.cs")
-        self.assertEqual(lines, ["LIGHT 1 2 3 0.25 0.5 1 1 1.5 10 0.2 1 0 1"])
+        self.assertEqual(lines, ["LIGHT 1 2 3 0.25 0.5 1 1 1.5 10 0.2 1 0 1 1 0 0"])  # ends: DiffuseRestrictZone 1, AmbientRestrictZone 0, in no interior zone
+        placed = [([[1, 0, 0], [0, 1, 0], [0, 0, 1]], (0, 0, 0), (1, 1, 1),
+                   types.SimpleNamespace(version=0, bsp_nodes=[(0, 0x8000 | 2, 0x8000 | 2)], zones=[(0, 0, 0, 0)], plane=lambda i, f: ((0.0, 0.0, 1.0), 0.0)))]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "d.cs").write_text(block("OK"))
+            (tmp / "m.mis").write_text(light("OK"))
+            inside = s.static_point_lights(tmp / "m.mis", tmp / "d.cs", placed)
+        self.assertEqual(inside, ["LIGHT 1 2 3 0.25 0.5 1 1 1.5 10 0.2 1 0 1 1 0 1"])
+
+
+class TestInteriorZones(unittest.TestCase):
+    def setUp(self):
+        try:
+            sys.path.insert(0, str(ROOT))
+            from converters.dtslib_loader import require_dtslib
+            require_dtslib()
+        except ImportError as error:
+            self.skipTest("dtslib is not available (missing input: %s)" % str(error)[:60])
+        sys.path.insert(0, str(ROOT / "tools/lighting"))
+        import types
+        import export_shadow_scene as s
+        self.s, self.types = s, types
+
+    def interior(self, version, nodes, zones=1, d=0.0):
+        flip = lambda normal, d, flipped: ((-normal[0], -normal[1], -normal[2]), -d) if flipped else (normal, d)
+        return self.types.SimpleNamespace(version=version, bsp_nodes=nodes, zones=[(0, 0, 0, 0)] * zones,
+                                          plane=lambda index, flipped: flip((0.0, 0.0, 1.0), d, flipped))
+
+    def test_zone_of_a_point_follows_the_bsp_walk_of_getzoneforpoint(self):
+        """Protects: Interior::getZoneForPoint (Windows 0x582320) as the exporter ports it: the back child only for a negative plane
+        distance, the leaf and solid bits of the child (0x8000 / 0x4000 below version 14, 0x80000 / 0x40000 from 14), the zone in the low
+        bits, 0xfff meaning none, and the 0x8000 flip bit of the stored plane index.
+        Truth: the decompile of 0x582320 worked by hand on one node with the plane z = 0 (normal +z): z = 1 and z = 0 take the front child,
+        z = -1 the back child."""
+        s = self.s
+        leaf, solid = 0x8000, 0x4000
+        old = self.interior(0, [(0, leaf | 2, leaf | solid)])
+        self.assertEqual(s.interior_zone_for_point(old, (0, 0, 1)), 2)
+        self.assertEqual(s.interior_zone_for_point(old, (0, 0, 0)), 2)
+        self.assertEqual(s.interior_zone_for_point(old, (0, 0, -1)), -1)
+        flipped = self.interior(0, [(0x8000, leaf | 2, leaf | 3)])  # the flip bit negates the plane: z = 1 is now behind it
+        self.assertEqual(s.interior_zone_for_point(flipped, (0, 0, 1)), 3)
+        wide = self.interior(14, [(0, 0x80000 | 5, 0x80000 | 0xFFF)])
+        self.assertEqual(s.interior_zone_for_point(wide, (0, 0, 1)), 5)
+        self.assertEqual(s.interior_zone_for_point(wide, (0, 0, -1)), -1)
+        deep = self.interior(0, [(0, 1, leaf | solid), (0, leaf | 7, leaf | 8)])  # front child is node 1, which splits again
+        self.assertEqual(s.interior_zone_for_point(deep, (0, 0, 1)), 7)
+        self.assertEqual(s.interior_zone_for_point(self.interior(0, []), (0, 0, 1)), -1)
+
+    def test_point_zone_uses_the_instance_transform_and_ignores_zone_zero(self):
+        """Protects: InteriorInstance::getPointZone (Windows 0x58ef80): the world point goes through the inverse transform and the scale,
+        and only a zone other than 0 or -1 counts as inside.
+        Truth: by hand: an instance at (10, 0, 0) scaled by 2 turns the world point (10, 0, 6) into the local point (0, 0, 3)."""
+        s = self.s
+        rows = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+        leaf = 0x8000
+        inside = self.interior(0, [(0, leaf | 2, leaf | 0)])
+        self.assertTrue(s.point_in_interior_zone(rows, (10, 0, 0), (2, 2, 2), inside, (10, 0, 6)))
+        self.assertFalse(s.point_in_interior_zone(rows, (10, 0, 0), (2, 2, 2), inside, (10, 0, -6)))  # zone 0
+        self.assertTrue(s.point_in_interior_zone(rows, (10, 0, 6), (2, 2, 2), inside, (10, 0, 6.5)))  # local z = 0.25: front, zone 2
+        self.assertFalse(s.point_in_interior_zone(rows, (10, 0, 0), (2, 2, 2), self.interior(0, [(0, leaf | 2, leaf | 0)], zones=0), (10, 0, 6)))
+        # The scale matters: with the plane z = 4 the world point (10, 0, 6) is local z = 3 (behind, zone 0) when divided by 2, local z = 6 (in front) if not.
+        cut = self.interior(0, [(0, leaf | 2, leaf | 0)], d=-4.0)
+        self.assertFalse(s.point_in_interior_zone(rows, (10, 0, 0), (2, 2, 2), cut, (10, 0, 6)))
+        self.assertTrue(s.point_in_interior_zone(rows, (10, 0, 0), (1, 1, 1), cut, (10, 0, 6)))
 
 
 if __name__ == "__main__":

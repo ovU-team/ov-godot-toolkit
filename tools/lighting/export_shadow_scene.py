@@ -20,7 +20,7 @@ For each: the number of winding points, the points in winding order (object spac
 Output: "SHAPE id count" followed by count lines of nine numbers (three object-space corners, node transform applied),
 then "CASTER id" lines of 21 numbers (rows, scale, bounds) as export_caster_matrices.py writes them; "IFILE id count" followed by
 count surface lines "n x y z ... fan nx ny nz d", then "ICASTER id" lines of 21 numbers for the instances.
-Lights: "LIGHT x y z r g b a brightness radius localAmbient useNormals doubleSidedAmbient castsShadows" for each enabled
+Lights: "LIGHT x y z r g b a brightness radius localAmbient useNormals doubleSidedAmbient castsShadows diffuseRestrictZone ambientRestrictZone inInteriorZone" for each enabled
 sgLightObject / ClientEditLightObject whose datablock has LightOn = 1, StaticLight = 1 and SpotLight = 0 (the lights
 sgLightObject::registerLights, Windows 0x64f4d0, hands to the terrain as type 4 in the relight pass); the mission's Enable must be 1.
 The datablocks come from server/datablocks/light_objects.cs under DATA_ROOT.
@@ -96,7 +96,7 @@ def collision_triangles(shape):
     return triangles
 
 
-def static_point_lights(mission, blocks):
+def static_point_lights(mission, blocks, interiors=()):
     """The lights of the relight pass as LIGHT lines (see the module docstring); needs the mission text and light_objects.cs."""
     import re
     from dump_light_mask import datablocks, LIGHT_KINDS
@@ -113,10 +113,45 @@ def static_point_lights(mission, blocks):
             continue
         position = [float(v) for v in (field("position") or "0 0 0").split()[:3]]
         colour = ([float(v) for v in d.get("Colour", "1 1 1 1").split()] + [1.0] * 4)[:4]
+        in_zone = any(point_in_interior_zone(rows, pos, scale, interior, position) for rows, pos, scale, interior in interiors)
         row = position + colour + [float(d.get("Brightness", 1)), float(d.get("Radius", 0)), float(d.get("LocalAmbientAmount", 0)),
-                                   float(d.get("UseNormals", 1)), float(d.get("DoubleSidedAmbient", 0)), float(d.get("castsShadows", 0))]
+                                   float(d.get("UseNormals", 1)), float(d.get("DoubleSidedAmbient", 0)), float(d.get("castsShadows", 0)),
+                                   float(d.get("DiffuseRestrictZone", 0)), float(d.get("AmbientRestrictZone", 0)), float(in_zone)]
         lines.append("LIGHT " + " ".join("%.9g" % v for v in row))
     return lines
+
+
+def interior_zone_for_point(interior, p):
+    """Interior::getZoneForPoint (Windows 0x582320): walk the BSP with the point in interior space. Returns the zone of the empty
+    leaf reached, or -1 for a solid leaf, the 0xfff marker, or an interior without nodes. Zone 0 is the outside."""
+    if not interior.bsp_nodes:
+        return -1
+    wide = interior.version >= 14
+    leaf, solid, low = (0x80000, 0x40000, 0xFFFF) if wide else (0x8000, 0x4000, 0x3FFF)
+    node = interior.bsp_nodes[0]
+    while True:
+        plane, front, back = node
+        normal, d = interior.plane(plane & 0x7FFF, bool(plane & 0x8000))
+        value = normal[2] * p[2] + p[0] * normal[0] + normal[1] * p[1] + d
+        child = back if value < 0 else front  # 0x582320 takes the back child only for a negative distance
+        if child & leaf:
+            break
+        node = interior.bsp_nodes[child]
+    if child & solid:
+        return -1
+    zone = child & low
+    return -1 if zone == 0xFFF else zone
+
+
+def point_in_interior_zone(rows, position, scale, interior, point):
+    """InteriorInstance::getPointZone (0x58ef80) for the first detail level: true when the world point is in an inside zone (not 0, not -1).
+    rows: the instance's rotation as rows of three (export_caster_matrices.mission_rotation_rows)."""
+    if not interior.zones:
+        return False
+    q = [point[i] - position[i] for i in range(3)]
+    local = [sum(rows[r][c] * q[r] for r in range(3)) / scale[c] for c in range(3)]
+    zone = interior_zone_for_point(interior, local)
+    return zone not in (-1, 0)
 
 
 def interior_surfaces(interior):
@@ -143,7 +178,7 @@ def interior_casters(path):
 
 def main(casters_json, root, out, mission=None):
     root = Path(root)
-    shapes, lines, missing = {}, [], 0
+    shapes, lines, missing, loaded = {}, [], 0, {}
     casters = static_casters(casters_json)
     ids = []
     for c in casters:
@@ -174,7 +209,17 @@ def main(casters_json, root, out, mission=None):
     for iid, c in interior_ids:
         lines.append("ICASTER %d " % iid + " ".join("%.9g" % v for v in caster_row(c)))
     if mission:
-        lights = static_point_lights(mission, Path(root) / "server/datablocks/light_objects.cs")
+        from export_caster_matrices import mission_rotation_rows
+        placed = []
+        for c in interior_casters(casters_json):
+            if c["file"] not in loaded:
+                try:
+                    loaded[c["file"]] = read_dif(root / c["file"].removeprefix("~/")).detail_levels[0]
+                except Exception:
+                    loaded[c["file"]] = None
+            if loaded[c["file"]] is not None:
+                placed.append((mission_rotation_rows(c["rotation"]), c["position"], c["scale"], loaded[c["file"]]))
+        lights = static_point_lights(mission, Path(root) / "server/datablocks/light_objects.cs", placed)
         lines.extend(lights)
         print("lights", len(lights))
     print("interiors", len(interiors), "unreadable", unreadable, "instances", len(interior_ids), "surfaces", sum(len(s) for _, s in interiors.values()))
