@@ -48,8 +48,14 @@ LosHull build_los_hull(const std::vector<float> &triangles) {
 }
 
 bool los_hull_ray(const LosHull &hull, const ShadowPoint &start, const ShadowPoint &end) {
+    LosHullHit unused;
+    return los_hull_cast(hull, start, end, unused);
+}
+
+bool los_hull_cast(const LosHull &hull, const ShadowPoint &start, const ShadowPoint &end, LosHullHit &hit) {
     double enter = -0.01, leave = 1.01;
     bool entered = false;
+    std::size_t entry = 0;
     for (std::size_t i = 0; i < hull.normals.size(); ++i) {
         const ShadowPoint &n = hull.normals[i];
         const double a = (static_cast<double>(n.z) * start.z + static_cast<double>(start.x) * n.x + static_cast<double>(n.y) * start.y) - hull.offsets[i];
@@ -58,7 +64,7 @@ bool los_hull_ray(const LosHull &hull, const ShadowPoint &start, const ShadowPoi
             if (a == 0.0 && b == 0.0) continue;
             const double t = std::fabs(a) / std::fabs(a - b);
             if (a > 0.0) {
-                if (t > enter) { enter = t; entered = true; }
+                if (t > enter) { enter = t; entered = true; entry = i; }
             } else if (t < leave) {
                 leave = t;
             }
@@ -67,6 +73,7 @@ bool los_hull_ray(const LosHull &hull, const ShadowPoint &start, const ShadowPoi
             return false;
         }
     }
+    if (entered) { hit.t = enter; hit.normal = hull.normals[entry]; }
     return entered;
 }
 

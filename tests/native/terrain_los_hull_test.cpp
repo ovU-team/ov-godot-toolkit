@@ -67,6 +67,18 @@ int main() {
     CHECK(ray(0.5f, 0.5f, 3, 0.5f, 0.5f, 0.5f), "from above into the cube must hit");
     CHECK(!ray(1.5f, 0.5f, 0.5f, 1.5f, 0.5f, 3), "a segment wholly in front of the +x plane must miss");
 
+    // The entry fraction and plane (info t = local_2c / local_28 at 0x62043d, normal = the hull plane): hand-counted on the unit cube.
+    // (-1, .5, .5) -> (3, .5, .5) crosses x = 0 after 1 of 4 units: t = 0.25 with normal (-1, 0, 0). (.5, .5, 3) -> (.5, .5, -1) crosses z = 1 after 2 of 4: t = 0.5, normal (0, 0, 1).
+    {
+        LosHullHit hit;
+        CHECK(los_hull_cast(hull, {-1, 0.5f, 0.5f}, {3, 0.5f, 0.5f}, hit), "the cast must hit");
+        CHECK(std::fabs(hit.t - 0.25) < 1e-9 && hit.normal.x == -1.0f && hit.normal.y == 0.0f && hit.normal.z == 0.0f, "entry t %.6f normal (%g %g %g)", hit.t, hit.normal.x, hit.normal.y, hit.normal.z);
+        CHECK(los_hull_cast(hull, {0.5f, 0.5f, 3}, {0.5f, 0.5f, -1}, hit), "the vertical cast must hit");
+        CHECK(std::fabs(hit.t - 0.5) < 1e-9 && hit.normal.z == 1.0f && hit.normal.x == 0.0f, "vertical entry t %.6f normal z %g", hit.t, hit.normal.z);
+        LosHullHit untouched{7.0, {1, 2, 3}};
+        CHECK(!los_hull_cast(hull, {-2, 2, 0.5f}, {3, 2, 0.5f}, untouched) && untouched.t == 7.0, "a miss leaves the hit unchanged");
+    }
+
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("terrain_los_hull_test: all checks passed\n");
     return 0;

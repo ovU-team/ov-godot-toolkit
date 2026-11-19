@@ -22,6 +22,16 @@ struct LosHull {
 /// Cost: O(T * H) for T triangles and H planes kept.
 LosHull build_los_hull(const std::vector<float> &triangles);
 
+/// Where a segment enters a hull: the fraction along the segment (what TSMesh::castRay stores as the hit's t, local_2c / local_28 at 0x62043d) and the
+/// outward normal of the plane it crosses there (object space, as the hull holds it).
+struct LosHullHit {
+    double t{};
+    ShadowPoint normal{};
+};
+
+/// TSMesh::castRay (Windows 0x6202b0) on one hull, with the entry fraction and plane: see los_hull_ray for the rule; false leaves `hit` unchanged.
+bool los_hull_cast(const LosHull &hull, const ShadowPoint &start, const ShadowPoint &end, LosHullHit &hit);
+
 /// TSMesh::castRay (Windows 0x6202b0) on one hull: true when the segment from `start` to `end` enters the hull from outside. For each plane with
 /// distances a = n . start - k and b = n . end - k: both on the outside (a * b > 0, a > 0) miss; a crossing or touching plane (a * b <= 0, not both
 /// zero) at t = |a| / |a - b| raises the entry value when a > 0 (start outside) and lowers the exit value otherwise; entry starts at -0.01, exit at
