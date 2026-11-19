@@ -14,14 +14,21 @@ struct TerrainSun {
     float ambient[3]{};
 };
 
-/// Immutable inputs of one terrain relight (sun and ambient only; no object
-/// shadows or point lights, whose fraction stays 1 and whose buffer stays empty).
+/// Immutable inputs of one terrain relight (the sun pass only; object shadows and
+/// point lights are not part of it, so their fraction stays 1).
 struct TerrainRelightInput {
     /// 256 x 256 height words, index x + y * 256, metres = word / 32 (the .ter order).
     const std::uint16_t *heights{};
+    /// Optional 256 x 256 bytes, index x + y * 256, non-zero for an empty square (the mission's
+    /// emptySquares run list as unpacked by 0x6058b0). getNormal (0x603980) writes no normal for a
+    /// vertex that lies in an empty square; the sweep then reuses the stale slot, which starts at zero here
+    /// (the original's is uninitialised stack). Null means no empty squares.
+    const std::uint8_t *empty_squares{};
+    /// Whole metres per square (the sweep scales its drop by the integer, 0x657c80); at least 1.
     double square_size{8.0};
     TerrainSun sun{};
-    /// $pref::sceneLighting::terrainGenerateLevel; N = 4^g samples per lexel.
+    /// $pref::sceneLighting::terrainGenerateLevel, 0..4 as clamped at 0x657c80; N = 4^g samples per lexel.
+    /// The original's default when the pref is unset is 0.
     unsigned generate_level{1};
 };
 
@@ -44,12 +51,23 @@ constexpr std::size_t terrain_page_size = 512;
 
 /// Computes every lexel once and hands each finished line to `sink`.
 ///
-/// Deterministic, single-threaded, allocation bounded by a few lines of
-/// scratch (about 12 KiB beyond the caller's heights). Both outputs consume
-/// the same values: the original-format writer collects lines into the 512 x
-/// 512 x 3 page, the runtime path forwards lines to a texture without ever
-/// holding the page. Returns false for invalid input (null heights, level > 3,
-/// non-positive square size).
+/// Port of SceneLighting::TerrainProxy::lightVector (Windows 0x657c80) restricted to the sun pass: sun vector from
+/// Sun::unpackUpdate 0x5ffd20 / getVectorFromAngles 0x5ac1b0 / conformLight 0x5ffc30, vertex normals from
+/// TerrainBlock::getNormal 0x603980, the diagonal rule of 0x604ed0 (flag bit 0 = (x ^ ~y) & 1), the pack of
+/// 0x657a00 / 0x657ab0 (truncate(v * 31 + 0.5), 5-5-5, byte order B,G,R). The object-shadow fraction (squares
+/// marked by sgMarkStaticShadow 0x65ac20, the `terrainAllowLexelSplits` branch) and point lights
+/// (sgCalculateLighting 0x648ea0) are not part of this function; their fraction is 1.
+///
+/// Lines arrive in sweep order: ascending or descending along the page axis the light's dominant horizontal
+/// component selects. Nothing is delivered, and the call still returns true, when the sun's horizontal
+/// components are both zero (the original returns before writing, 0x657c80).
+///
+/// Cost: O(S^2) with S = 512 << generate_level samples per edge, that is O(P * 4^g) for P = 512 * 512 lexels,
+/// plus O(S) per finished line (measured at level 1: 7 ms for the page). Memory beyond the caller's heights
+/// is a fixed part plus two horizon lines of S floats (22.8 KiB at level 1, measured). Deterministic and single-threaded. Both outputs consume the same
+/// values: the original-format writer collects lines into the 512 x 512 x 3 page, the runtime path forwards lines
+/// to a texture without ever holding the page. Returns false for invalid input (null heights, level > 4,
+/// square size below 1).
 bool relight_terrain(const TerrainRelightInput &input, const TerrainLexelSink &sink);
 
 /// Original-format output: the 512 x 512 x 3 B,G,R page bytes of the .lm terrain chunk

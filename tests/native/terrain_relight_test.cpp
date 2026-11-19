@@ -1,16 +1,19 @@
-// Terrain sun relight, synthetic terrains with hand-derived answers.
+// Terrain sun relight against the original's cache page and against hand-derived synthetic terrains.
 //
-// Protects: the 5-bit lexel value (ambient + colour * N.L, g=1 averaging, clamp, trunc(x*31+0.5)), the cache
-//           byte order B,G,R, the horizon sweep's self-shadow (shadowed lexels hold the ambient only), and that the
-//           streamed lines and the page writer carry the same values.
-// Truth:    original formula and packing (Windows 0x657ab0 sgProcessLightMap, 0x657a00 pack; Mac 0x2cbfb0), and the
-//           ovNow cache fixtures: Volcano_Island flat lit (B,G,R) = (15,15,16), shadow (5,5,5); HubDay flat lit
-//           (10,12,14), shadow (6,5,5). Values below are derived by hand from the missions' ClientEditSun blocks:
+// Protects: the sun pass of SceneLighting::TerrainProxy::lightVector (Windows 0x657c80): the 5-bit lexel value
+//           (ambient + colour * N.L, sample averaging, clamp, truncate(v * 31 + 0.5) per 0x657a00), the cache
+//           byte order B,G,R, the horizon sweep's self-shadow (shadowed lexels hold the ambient only), the
+//           empty-square rule of getNormal (0x603980), the diagonal rule of 0x604ed0, the level range 0..4 of
+//           0x657c80, and that the streamed lines and the page writer carry the same values.
+// Truth:    the original data and addresses, never this code. The ovNow caches decoded by
+//           tools/lighting/dump_terrain_reference.py: Volcano_Island flat lit (B,G,R) = (15,15,16), shadow (5,5,5);
+//           HubDay flat lit (10,12,14), shadow (6,5,5). Values below are derived by hand from the missions'
+//           ClientEditSun blocks:
 //           Volcano az 20 el 40, colour (.54902 .505882 .517647), ambient (.168627 .168627 .164706);
-//           The 1000 m wall casts 1000/tan40 = 1.19 km (Volcano) and 1000/tan35 = 1.43 km (HubDay) of shadow.
 //           HubDay  az 30 el 35, colour (.505882 .403922 .2),      ambient (.15 .15 .2).
 //           Flat lit R = .168627 + .54902 * sin40 = .5215 -> 16 (G .4938 -> 15, B .4975 -> 15).
 //           HubDay slope z = -0.25 y: N = (0,.25,1)/1.0308, N.L = .7285 -> R .5185 -> 16, G .4443 -> 14, B .3457 -> 11.
+//           The 1000 m wall casts 1000/tan40 = 1.19 km (Volcano) and 1000/tan35 = 1.43 km (HubDay) of shadow.
 #include "native_core/terrain_relight.hpp"
 
 #include <cstdio>
@@ -30,11 +33,14 @@ struct Page {
     const std::uint8_t *at(int row, int col) const { return &bgr[(row * 512 + col) * 3]; }
 };
 
-static Page run(const std::vector<std::uint16_t> &heights, TerrainSun sun) {
+static Page run(const std::vector<std::uint16_t> &heights, TerrainSun sun, unsigned level = 1,
+                const std::uint8_t *empty = nullptr) {
     Page page;
     TerrainRelightInput in;
     in.heights = heights.data();
+    in.empty_squares = empty;
     in.sun = sun;
+    in.generate_level = level;
     CHECK(relight_terrain_page(in, page.bgr.data(), page.shadowed.data()), "relight failed");
     return page;
 }
@@ -53,6 +59,8 @@ int main() {
     const std::vector<std::uint16_t> flat(65536, 1000 * 32);
     expect_region(run(flat, volcano()), 0, 512, 0, 512, 15, 15, 16, "Volcano flat lit");
     expect_region(run(flat, hubday()), 0, 512, 0, 512, 10, 12, 14, "HubDay flat lit");
+    for (unsigned level = 0; level <= 4; ++level)
+        expect_region(run(flat, hubday(), level), 0, 512, 0, 512, 10, 12, 14, "HubDay flat lit at every generate level");
 
     // A 1000 m wall across rows 200..204 (y squares) with the sun towards +y: flat ground far behind it
     // (towards -y) is in shadow and holds the ambient alone; the ground in front of it stays lit.
@@ -68,7 +76,50 @@ int main() {
     // Uniform slope facing the sun: z = 20000 - 64 y words (-0.25 m per metre of y), interior rows only.
     std::vector<std::uint16_t> slope(65536);
     for (int y = 0; y < 256; ++y) for (int x = 0; x < 256; ++x) slope[y * 256 + x] = static_cast<std::uint16_t>(20000 - 64 * y);
-    expect_region(run(slope, hubday()), 2 * 40, 2 * 200, 2 * 20, 2 * 230, 11, 14, 16, "HubDay slope facing the sun");
+    const Page sloped = run(slope, hubday());
+    expect_region(sloped, 2 * 40, 2 * 170, 2 * 20, 2 * 230, 11, 14, 16, "HubDay slope facing the sun");
+    // Heights wrap at 256 squares (0x657c80 masks every coordinate with 0xff): the 530 m step from y = 255 (115 m) back
+    // to y = 0 (625 m) lies on the sun side of the lowest ground, so its last squares are shadowed (ambient only).
+    expect_region(sloped, 2 * 252, 2 * 255, 2 * 20, 2 * 230, 6, 5, 5, "HubDay slope shadowed by the wrapped step");
+
+    // getNormal (0x603980) writes no normal for a vertex in an empty square (flag bit 1), so the normal slot keeps
+    // its previous content (zero here) and the four-corner blend loses that corner. A single raised vertex
+    // (100, 100) has a normal tilted away from the others; emptying its square changes the lexels around it and
+    // nothing elsewhere.
+    std::vector<std::uint16_t> bump(65536, 500 * 32);
+    bump[100 + 100 * 256] = 540 * 32;
+    {
+        std::vector<std::uint8_t> empty(65536, 0);
+        empty[100 + 100 * 256] = 1;
+        const Page with = run(bump, hubday(), 1, empty.data()), without = run(bump, hubday());
+        int near_changed = 0, far_changed = 0;
+        for (int row = 0; row < 512; ++row) for (int col = 0; col < 512; ++col) {
+            const bool differs = !(with.at(row, col)[0] == without.at(row, col)[0] && with.at(row, col)[1] == without.at(row, col)[1] &&
+                                   with.at(row, col)[2] == without.at(row, col)[2]);
+            const bool near = row >= 196 && row <= 205 && col >= 196 && col <= 205;
+            (near ? near_changed : far_changed) += differs;
+        }
+        CHECK(near_changed > 0, "an empty square must change the lexels around its vertex");
+        CHECK(far_changed == 0, "an empty square must not change lexels elsewhere (%d changed)", far_changed);
+    }
+
+    // The diagonal rule of 0x604ed0, flag bit 0 = (x ^ ~y) & 1, read through 0x603980. At generate level 0 a lexel
+    // on an even row and column is one sample at a grid vertex, whose normal is that vertex's own (weights 1,0,0,0);
+    // the page row of vertex y is 1 + 2 y and the column 2 x for this sun (sweep towards -y, 0x657c80). Raising the
+    // vertex (x, y) by 40 m on flat ground (8 m squares) gives, in the square (x, y):
+    //   flag set   (x = 100, y = 100): xp <= yp, N = (0, 40, 8) / 40.8,  N.L = .98058 * .70940 + .19612 * .57358 = .8081
+    //              R .15 + .50588 * .8081 = .5587 -> 17,  G .4764 -> 15,  B .2 + .2 * .8081 = .3616 -> 11
+    //   flag clear (x = 101, y = 100): else branch,   N = (40, 40, 8) / 57.2, N.L = .6992 * 1.1190 + .1398 * .5736 = .8626
+    //              R .5864 -> 18,  G .4984 -> 15,  B .3725 -> 12
+    // with L = (sin30 cos35, cos30 cos35, sin35) = (.4096, .7094, .5736).
+    for (int raised_x : {100, 101}) {
+        std::vector<std::uint16_t> peak(65536, 500 * 32);
+        peak[raised_x + 100 * 256] = 540 * 32;
+        const Page page = run(peak, hubday(), 0);
+        const std::uint8_t *p = page.at(1 + 2 * 100, 2 * raised_x);
+        const int r = raised_x == 100 ? 17 : 18, g = 15, b = raised_x == 100 ? 11 : 12;
+        CHECK(p[2] == r && p[1] == g && p[0] == b, "vertex (%d, 100): got (R,G,B) = (%d,%d,%d), want (%d,%d,%d)", raised_x, p[2], p[1], p[0], r, g, b);
+    }
 
     // The streamed lines and the page writer are the same values, each line delivered once.
     {
@@ -89,12 +140,15 @@ int main() {
         CHECK(run(wall, volcano()).bgr == v.bgr, "relight is not deterministic");
     }
 
+    // 0x657c80 clamps the level to 0..4.
     TerrainRelightInput bad;
     CHECK(!relight_terrain_page(bad, nullptr), "null input must fail");
     bad.heights = flat.data();
-    bad.generate_level = 9;
+    bad.generate_level = 5;
     std::vector<std::uint8_t> sink(512 * 512 * 3);
-    CHECK(!relight_terrain_page(bad, sink.data()), "level above 3 must fail");
+    CHECK(!relight_terrain_page(bad, sink.data()), "level above 4 must fail");
+    bad.generate_level = 4;
+    CHECK(relight_terrain_page(bad, sink.data()), "level 4 is valid");
 
     std::printf(failures ? "terrain_relight_test: %d failure(s)\n" : "terrain_relight_test: ok\n", failures);
     return failures ? 1 : 0;
