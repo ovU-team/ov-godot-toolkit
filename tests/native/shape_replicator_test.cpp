@@ -1,7 +1,7 @@
 // The replicator's random generator and placement against the published Park-Miller sequence and hand-derived values.
 //
 // Protects: CreateShapes (Windows 0x4d1c60): the order and count of draws, the refusal rules, the slope limit sin((90 - slope) degrees), the position, rotation and
-//           scale it gives a placed shape; TerrainBlock's height and normal for a vertical segment (0x602c40 -> 0x603b80, triangles as 0x601e50 builds them).
+//           scale it gives a placed shape; TerrainBlock's height and normal for a vertical segment (0x602c40 -> 0x603b80 with mod-256 tile wrapping, triangles as 0x601e50 builds them).
 //           MRandomLCG (Windows 0x5b0a50 draw, 0x5b0a40 set seed, 0x466500 randF with the 2^-31 of the double at 0x75ce00, 0x405fa0 range):
 //           the multiplier 16807, the modulus 2^31 - 1, the split taken from the seed 0x1f31e up, and the scaling.
 // Truth:    the draws are the published sequence of the minimal standard generator, reduced here in 64 bits (not by the code under test); the placement is
@@ -224,10 +224,20 @@ int main() {
         // z = 0 + (h11 - h01)(u - 1) + (h11 - h10)(v - 1) = -5 (u - 1); at (0.75, 0.75) z = 1.25.
         CHECK(surface.at(px + 0.25f * 8.0f, py + 0.25f * 8.0f, z, n) && std::fabs(z - 1.75f) < 1e-5f, "anti-diagonal lower triangle z %.5f, expected 1.75", z);
         CHECK(surface.at(px + 0.75f * 8.0f, py + 0.75f * 8.0f, z, n) && std::fabs(z - 1.25f) < 1e-5f, "anti-diagonal upper triangle z %.5f, expected 1.25", z);
-        // An empty square gives no hit; the outside of the block gives none either.
+        // An empty square gives no hit; outside the block rejects when tile is false, and wraps mod 256 squares when tile is true.
         empty[4 + 5 * 256] = 1;
         CHECK(!surface.at(px + 4.0f, py + 4.0f, z, n), "empty square must give no hit");
-        CHECK(!surface.at(-1024.5f, 0.0f, z, n) && !surface.at(0.0f, 1024.5f, z, n), "outside the block must give no hit");
+        surface.tile = false;
+        CHECK(!surface.at(-1024.5f, 0.0f, z, n) && !surface.at(0.0f, 1024.5f, z, n), "outside the block must give no hit when tile is false");
+        surface.tile = true;
+        float wz = 0, wn[3];
+        CHECK(surface.at(ox - 2048.0f + 0.75f * 8.0f, oy + 0.25f * 8.0f, wz, wn) && std::fabs(wz - 1.75f) < 1e-5f,
+              "tiled wrap west: z %.5f, expected 1.75", wz);
+        CHECK(std::fabs(wn[0] + 0.125 / len) < 1e-5 && std::fabs(wn[1] + 0.5 / len) < 1e-5 && std::fabs(wn[2] - 1.0 / len) < 1e-5,
+              "tiled wrap normal (%.5f %.5f %.5f)", wn[0], wn[1], wn[2]);
+        CHECK(surface.at(ox + 0.75f * 8.0f, oy + 2048.0f + 0.25f * 8.0f, wz, wn) && std::fabs(wz - 1.75f) < 1e-5f,
+              "tiled wrap north: z %.5f, expected 1.75", wz);
+        CHECK(!surface.at(px + 4.0f + 2048.0f, py + 4.0f, wz, wn), "wrapped empty square must give no hit");
     }
 
     // A water block from (10, 20, 100) of size (30, 40, 5): its surface is z = 100 + 5 = 105 (object-space z = 1, 0x612110). A vertical segment at (15, 30) from z = 2000 to -2000 crosses it

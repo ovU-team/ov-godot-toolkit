@@ -157,8 +157,11 @@ struct TerrainSurface {
     const std::uint8_t *empty_squares{};
     float square_size{8.0f};
     float origin_x{-1024.0f}, origin_y{-1024.0f};
+    /// TerrainBlock::tile: castRayI (0x602c40) -> getNormalAndHeight (0x603b80) wraps indices with & 0xff when tiled,
+    /// and Container::castRay always hits an unbounded tiled terrain block.
+    bool tile{true};
 
-    /// False outside [origin, origin + 256 * square_size) in either axis or in an empty square.
+    /// False outside [origin, origin + 256 * square_size) in either axis when `tile` is false, or in an (after wrapping) empty square.
     bool at(float x, float y, float &z, float normal[3]) const;
 
     /// True when the segment from `start` to `end` crosses the surface: TerrainBlock::castRay (0x603230, with its grid walk 0x602c40 / 0x601e50) for a segment that is

@@ -26,12 +26,14 @@ bool TerrainSurface::at(float x, float y, float &z, float normal[3]) const {
     if (!heights) return false;
     const double extent = 256.0 * square_size;
     const double fx = (static_cast<double>(x) - origin_x) / square_size, fy = (static_cast<double>(y) - origin_y) / square_size;
-    if (!(fx >= 0.0 && fy >= 0.0 && (x - origin_x) < extent && (y - origin_y) < extent)) return false;
-    const int sx = static_cast<int>(std::floor(fx)), sy = static_cast<int>(std::floor(fy));
+    if (!std::isfinite(fx) || !std::isfinite(fy)) return false;
+    if (!tile && !(fx >= 0.0 && fy >= 0.0 && (x - origin_x) < extent && (y - origin_y) < extent)) return false;
+    const int sx_raw = static_cast<int>(std::floor(fx)), sy_raw = static_cast<int>(std::floor(fy));
+    const int sx = sx_raw & 255, sy = sy_raw & 255;
     if (empty_squares && empty_squares[sx + sy * 256]) return false;
     const auto h = [&](int ix, int iy) { return static_cast<double>(heights[(ix & 255) + ((iy & 255) << 8)]) * 0.03125; };
     const double h00 = h(sx, sy), h10 = h(sx + 1, sy), h01 = h(sx, sy + 1), h11 = h(sx + 1, sy + 1);
-    const double u = fx - sx, v = fy - sy;
+    const double u = fx - sx_raw, v = fy - sy_raw;
     double dzdu, dzdv, height;
     if (((sx ^ ~sy) & 1) != 0) {  // split along (x, y) - (x + 1, y + 1)
         if (u >= v) { dzdu = h10 - h00; dzdv = h11 - h10; } else { dzdu = h11 - h01; dzdv = h01 - h00; }
