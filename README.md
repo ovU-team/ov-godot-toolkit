@@ -197,6 +197,7 @@ Engine-independent C++ checks build without Godot:
 c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/runtime_test.cpp -o runtime_test && ./runtime_test
 c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/ordered_workers_test.cpp -o ordered_workers_test && ./ordered_workers_test
 c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/terrain_relight_test.cpp -o terrain_relight_test && ./terrain_relight_test
+c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/terrain_shadow_squares_test.cpp -o terrain_shadow_squares_test && ./terrain_shadow_squares_test
 ```
 
 `tests/native/terrain_relight_compare.cpp` measures the terrain sun relight against an original `.lm`
