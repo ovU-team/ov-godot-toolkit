@@ -330,6 +330,10 @@ bool relight_terrain(const TerrainRelightInput &in, const TerrainLexelSink &sink
                         const int lx = x_step * static_cast<int>(i) + x_dir * (s >> g) + x_flip, ly = y_step * static_cast<int>(i) + y_dir * (s >> g) + y_flip;
                         value = clamp01(static_cast<float>(static_cast<double>(value) + in.point_light_map[(static_cast<std::size_t>(ly) * terrain_page_size + static_cast<std::size_t>(lx)) * 4 + static_cast<std::size_t>(k)]));
                     }
+                    if (in.raw_values) {
+                        const int lx = x_step * static_cast<int>(i) + x_dir * (s >> g) + x_flip, ly = y_step * static_cast<int>(i) + y_dir * (s >> g) + y_flip;
+                        in.raw_values[(static_cast<std::size_t>(ly) * terrain_page_size + static_cast<std::size_t>(lx)) * 3 + static_cast<std::size_t>(k)] = value;
+                    }
                     q[k] = static_cast<int>(static_cast<double>(value) * 31.0 + 0.5);
                 }
                 const unsigned word = ((((static_cast<unsigned>(q[2]) << 5) | static_cast<unsigned>(q[1])) << 5) | static_cast<unsigned>(q[0])) & 0x7fff;

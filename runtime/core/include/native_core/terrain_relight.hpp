@@ -51,6 +51,9 @@ struct TerrainRelightInput {
     /// The finished point-light map (512 * 512 RGBA floats, index (row * 512 + column) * 4, see terrain_point_lights.hpp) that 0x657ab0 adds to the
     /// clamped sun value of each lexel before clamping again and packing. Null means no point lights. Not owned.
     const float *point_light_map{};
+    /// Optional diagnostic output, not part of the original: 512 * 512 * 3 floats, index (row * 512 + column) * 3 + channel (0 red, 1 green, 2 blue, the sun colour's order; the page stores them reversed), receiving each
+    /// value after the sun pass clamp and the point-light add, before the 5-bit packing. Null for none. Not owned.
+    float *raw_values{};
 };
 
 /// One finished line of lexels, delivered once and in sweep order.

@@ -16,7 +16,9 @@
 //           The 1000 m wall casts 1000/tan40 = 1.19 km (Volcano) and 1000/tan35 = 1.43 km (HubDay) of shadow.
 #include "native_core/terrain_relight.hpp"
 
+#include <cmath>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 using namespace native_core;
@@ -149,6 +151,25 @@ int main() {
     CHECK(!relight_terrain_page(bad, sink.data()), "level above 4 must fail");
     bad.generate_level = 4;
     CHECK(relight_terrain_page(bad, sink.data()), "level 4 is valid");
+
+    // The packing rule at its boundary (0x657a00: truncate(v * 31 + 0.5)), and the diagnostic raw values. Flat ground and a sun at elevation 30 degrees: N.L = sin 30 = 0.5, so
+    // the lit value is ambient + colour * 0.5 in every channel. With ambient 0.1 a colour of 0.4132258 gives 0.3066129 and 0.3066129 * 31 = 9.505, which truncates to 10 after the
+    // 0.5 is added; a colour of 0.4125806 gives 0.3062903 and 9.495, which gives 9. A rule of +0.49 or +0.51 would turn one of the two.
+    for (const auto &c : {std::pair<float, int>{0.4132258f, 10}, std::pair<float, int>{0.4125806f, 9}}) {
+        TerrainRelightInput in;
+        in.heights = flat.data();
+        in.sun = {0.0, 30.0, {c.first, c.first, c.first}, {0.1f, 0.1f, 0.1f}};
+        in.generate_level = 1;
+        std::vector<float> raw(512 * 512 * 3, -1.0f);
+        if (c.second == 10) in.sun.color[2] = 0.2f;  // blue differs: raw channel 2 must be 0.1 + 0.2 * 0.5 = 0.2 and land in byte 0 of the page as 0.2 * 31 + 0.5 = 6.7 -> 6
+        in.raw_values = raw.data();
+        Page page;
+        CHECK(relight_terrain_page(in, page.bgr.data(), page.shadowed.data()), "relight failed");
+        const double expected = 0.1 + static_cast<double>(c.first) * 0.5, blue = c.second == 10 ? 0.2 : expected;
+        CHECK(std::fabs(raw[(256 * 512 + 256) * 3] - expected) < 1e-6 && std::fabs(raw[(256 * 512 + 256) * 3 + 2] - blue) < 1e-6, "raw value %.8f / %.8f, expected %.8f / %.8f", raw[(256 * 512 + 256) * 3], raw[(256 * 512 + 256) * 3 + 2], expected, blue);
+        const std::uint8_t *p = page.at(256, 256);
+        CHECK(p[1] == c.second && p[2] == c.second && p[0] == (c.second == 10 ? 6 : 9), "colour %.7f packs to (%d,%d,%d), expected (%d,%d,%d)", c.first, p[0], p[1], p[2], c.second == 10 ? 6 : 9, c.second, c.second);
+    }
 
     std::printf(failures ? "terrain_relight_test: %d failure(s)\n" : "terrain_relight_test: ok\n", failures);
     return failures ? 1 : 0;

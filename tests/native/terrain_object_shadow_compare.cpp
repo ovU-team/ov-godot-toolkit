@@ -471,9 +471,14 @@ int main(int argc, char **argv) {
     object.allow_lexel_splits = splits;
     in.object_shadow = &object;
     const auto t1 = std::chrono::steady_clock::now();
+    std::vector<float> raw_values;
+    if (std::getenv("OV_DUMP_RAW")) { raw_values.assign(512 * 512 * 3, 0.0f); in.raw_values = raw_values.data(); }
     relight_terrain_page(in, after.data(), shadowed.data());
+    in.raw_values = nullptr;
+    if (const char *dump = std::getenv("OV_DUMP_RAW")) std::ofstream(dump, std::ios::binary).write(reinterpret_cast<const char *>(raw_values.data()), static_cast<std::streamsize>(raw_values.size() * sizeof(float)));
     const double relight_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t1).count();
     if (const char *dump = std::getenv("OV_DUMP")) std::ofstream(dump, std::ios::binary).write(reinterpret_cast<const char *>(after.data()), static_cast<std::streamsize>(after.size()));
+    if (const char *dump = std::getenv("OV_DUMP_SHADOWED")) std::ofstream(dump, std::ios::binary).write(reinterpret_cast<const char *>(shadowed.data()), static_cast<std::streamsize>(shadowed.size()));  // self-shadowed samples per lexel
 
     const Totals b = compare(before, ref), a = compare(after, ref);
     // Point lights (0x648ea0 over every light, 0x6481f0 filter once, added at 0x657ab0). The registered colour is Colour * Brightness (rgb) and the
