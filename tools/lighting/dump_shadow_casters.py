@@ -13,6 +13,8 @@ GameBase, SceneObject, NetObject, SimObject, ConsoleObject and no TSStatic or St
 it never casts onto the terrain. Such objects are not listed in "casters"; they are counted under "excluded".
 A TSStatic with noShadeLightmap = "1" is skipped by TerrainProxy::light (0x65b550 tests the byte at +0x62, which
 TSStatic::initPersistFields 0x4bfd70 binds to noShadeLightmap) and is listed with noShadeLightmap true.
+Replicators (fxShapeReplicator, ClientEditShapeReplicator) are listed under "replicators" with every field CreateShapes
+(0x4d1c60) reads; one without a field or bounds goes to "unresolved", never guessed.
 Prints the count by kind. dtslib must be importable (converters/dtslib_loader.py).
 """
 import json
@@ -30,6 +32,12 @@ from converters.interiors.dif.reader import read_dif  # noqa: E402
 
 SHAPE_KINDS = ("TSStatic", "ClientEditTSStatic", "StaticShape")
 INTERIOR_KINDS = ("InteriorInstance", "ClientEditInteriorInstance")
+REPLICATOR_KINDS = ("fxShapeReplicator", "ClientEditShapeReplicator")
+# Every field fxShapeReplicator::CreateShapes (Windows 0x4d1c60) reads, as the mission names it (initPersistFields 0x4d0d60).
+REPLICATOR_FIELDS = ("HideReplications", "shapeFile", "Seed", "ShapeCount", "ShapeRetries", "InnerRadiusX", "InnerRadiusY", "OuterRadiusX",
+                     "OuterRadiusY", "AllowOnTerrain", "AllowOnInteriors", "AllowOnStatics", "AllowOnWater", "AllowWaterSurface",
+                     "AlignToTerrain", "Interactions", "AllowedTerrainSlope", "TerrainAlignment", "FixShapeAspect", "ShapeScaleMin",
+                     "ShapeScaleMax", "ShapeRotateMin", "ShapeRotateMax", "OffsetZ")
 EXCLUDED_KINDS = ("InteractiveObject", "ClientEditInteractiveObject")
 
 
@@ -57,10 +65,22 @@ def main(mission: Path, root: Path, out: Path) -> None:
                 bounds[key + ":error"] = str(error)[:120]
         return bounds[key]
 
-    casters, unresolved, excluded = [], [], Counter()
+    casters, unresolved, excluded, replicators = [], [], Counter(), []
     for index, (start, kind) in enumerate(starts):
         end = starts[index + 1][0] if index + 1 < len(starts) else len(text)
         span = text[start:end]
+        if kind in REPLICATOR_KINDS:
+            field = lambda name: (re.search(r'\b' + name + r'\s*=\s*"([^"]*)"', span, re.I) or [None, None])[1]
+            missing = [name for name in REPLICATOR_FIELDS if field(name) is None]
+            file = field("shapeFile")
+            box = box_of("TSStatic", file) if file else None
+            if missing or box is None:
+                unresolved.append({"kind": kind, "reason": "replicator without " + (", ".join(missing) or "bounds for " + str(file)), "position": numbers(field("position"), 3, 0.0)})
+                continue
+            replicators.append({"kind": kind, "position": numbers(field("position"), 3, 0.0), "rotation": numbers(field("rotation"), 4, 0.0),
+                                "scale": numbers(field("scale"), 3, 1.0), "file": file, "box": box,
+                                "fields": {name: field(name) for name in REPLICATOR_FIELDS if name != "shapeFile"}})
+            continue
         if kind in EXCLUDED_KINDS:
             excluded[kind] += 1
             continue
@@ -75,8 +95,9 @@ def main(mission: Path, root: Path, out: Path) -> None:
             continue
         casters.append({"kind": kind, "file": file, "position": position, "rotation": rotation, "scale": scale, "box": box,
                         "noShadeLightmap": field("noShadeLightmap") == "1" if kind in SHAPE_KINDS else None})
-    out.write_text(json.dumps({"mission": mission.name, "casters": casters, "unresolved": unresolved, "excluded": dict(excluded)}, indent=1))
+    out.write_text(json.dumps({"mission": mission.name, "casters": casters, "replicators": replicators, "unresolved": unresolved, "excluded": dict(excluded)}, indent=1))
     print("casters", len(casters), dict(Counter(c["kind"] for c in casters)))
+    print("replicators", len(replicators), "with ShapeCount total", sum(int(r["fields"]["ShapeCount"]) for r in replicators))
     print("excluded (not StaticShape or TSStatic by RTTI)", dict(excluded))
     print("unresolved", len(unresolved), dict(Counter(u["kind"] + " (" + u["reason"].split(" ")[0] + ")" for u in unresolved)))
     errors = sorted({v for k, v in bounds.items() if k.endswith(":error")})

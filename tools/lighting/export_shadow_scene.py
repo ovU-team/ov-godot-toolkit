@@ -20,6 +20,8 @@ For each: the number of winding points, the points in winding order (object spac
 Output: "SHAPE id count" followed by count lines of nine numbers (three object-space corners, node transform applied),
 then "CASTER id" lines of 21 numbers (rows, scale, bounds) as export_caster_matrices.py writes them; "IFILE id count" followed by
 count surface lines "n x y z ... fan nx ny nz d", then "ICASTER id" lines of 21 numbers for the instances.
+Replicators: "REPL shapeId" and the numbers replicator_line documents, one per fxShapeReplicator / ClientEditShapeReplicator of the casters file;
+the replicator's shape file gets a SHAPE and LSHAPE entry like a caster's.
 Lights: "LIGHT x y z r g b a brightness radius localAmbient useNormals doubleSidedAmbient castsShadows diffuseRestrictZone ambientRestrictZone lightZoneNonZero otherZone(-1 none, 0 root, 1 other)" for each enabled
 sgLightObject / ClientEditLightObject whose datablock has LightOn = 1, StaticLight = 1 and SpotLight = 0 (the lights
 sgLightObject::registerLights, Windows 0x64f4d0, hands to the terrain as type 4 in the relight pass); the mission's Enable must be 1.
@@ -292,6 +294,27 @@ def interior_surfaces(interior):
     return lines
 
 
+def replicator_list(path):
+    import json
+    return json.load(open(path)).get("replicators", [])
+
+
+def replicator_line(shape_id, r):
+    """"REPL" line for tests/native/terrain_object_shadow_compare.cpp: the shape id, then the numbers of native_core::ReplicatorSettings in the order
+    seed count retries innerX innerY outerX outerY allowTerrain allowInteriors allowStatics allowWater allowWaterSurface alignToTerrain slope
+    alignment(3) fixAspect scaleMin(3) scaleMax(3) rotateMin(3) rotateMax(3) offsetZ hide interactions, then the replicator's object-to-world rows (12)
+    and the shape's object-space bounds (6)."""
+    f = r["fields"]
+    num = lambda name, count: [float(v) for v in (f[name].split() + ["0"] * count)[:count]]
+    flag = lambda name: 1.0 if f[name].strip() in ("1", "true") else 0.0
+    values = ([float(int(float(f["Seed"]))), float(f["ShapeCount"]), float(f["ShapeRetries"])] + [float(int(float(f[k]))) for k in ("InnerRadiusX", "InnerRadiusY", "OuterRadiusX", "OuterRadiusY")]
+              + [flag(k) for k in ("AllowOnTerrain", "AllowOnInteriors", "AllowOnStatics", "AllowOnWater", "AllowWaterSurface", "AlignToTerrain")]
+              + [float(int(float(f["AllowedTerrainSlope"])))] + num("TerrainAlignment", 3) + [flag("FixShapeAspect")] + num("ShapeScaleMin", 3) + num("ShapeScaleMax", 3)
+              + num("ShapeRotateMin", 3) + num("ShapeRotateMax", 3) + [float(int(float(f["OffsetZ"]))), flag("HideReplications"), flag("Interactions")])
+    row = caster_row({"position": r["position"], "rotation": r["rotation"], "scale": [1.0, 1.0, 1.0], "box": r["box"]})
+    return "REPL %d " % shape_id + " ".join("%.9g" % v for v in values + row[:12] + row[15:21])
+
+
 def interior_casters(path):
     import json
     return [c for c in json.load(open(path))["casters"] if "Interior" in c["kind"]]
@@ -301,6 +324,7 @@ def main(casters_json, root, out, mission=None):
     root = Path(root)
     shapes, lines, missing, loaded = {}, [], 0, {}
     casters = static_casters(casters_json)
+    replicators = replicator_list(casters_json)
     ids = []
     for c in casters:
         if c["file"] not in shapes:
@@ -310,6 +334,15 @@ def main(casters_json, root, out, mission=None):
                 shapes[c["file"]] = (len(shapes), [])
                 missing += 1
         ids.append(shapes[c["file"]][0])
+    replicator_ids = []
+    for r in replicators:
+        if r["file"] not in shapes:
+            try:
+                shapes[r["file"]] = (len(shapes), collision_triangles(read_shape_file(str(root / r["file"].removeprefix("~/")))))
+            except Exception:
+                shapes[r["file"]] = (len(shapes), [])
+                missing += 1
+        replicator_ids.append(shapes[r["file"]][0])
     for sid, tris in sorted(shapes.values()):
         lines.append("SHAPE %d %d" % (sid, len(tris)))
         lines.extend(" ".join("%.9g" % v for v in t) for t in tris)
@@ -324,6 +357,8 @@ def main(casters_json, root, out, mission=None):
             lines.extend(" ".join("%.9g" % v for v in t) for t in tris)
     for sid, c in zip(ids, casters):
         lines.append("CASTER %d " % sid + " ".join("%.9g" % v for v in caster_row(c)))
+    for sid, r in zip(replicator_ids, replicators):
+        lines.append(replicator_line(sid, r))
     interiors, interior_ids, unreadable = {}, [], 0
     for c in interior_casters(casters_json):
         if c["file"] not in interiors:

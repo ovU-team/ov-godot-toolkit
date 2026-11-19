@@ -389,3 +389,62 @@ class TestLosMeshes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+REPLICATOR_FIELDS_TEXT = """new ClientEditShapeReplicator() {
+ position = "10 20 30";
+ rotation = "0 0 1 90";
+ shapeFile = "~/nope.dts";
+ Seed = "5";
+ ShapeCount = "7";
+%s};
+"""
+
+
+class TestReplicators(unittest.TestCase):
+    def setUp(self):
+        try:
+            sys.path.insert(0, str(ROOT))
+            from converters.dtslib_loader import require_dtslib
+            require_dtslib()
+        except ImportError as error:
+            self.skipTest("dtslib is not available (missing input: %s)" % str(error)[:60])
+
+    def test_replicator_missing_a_field_is_unresolved_and_names_it(self):
+        """Protects: a replicator is exported only with every field CreateShapes (Windows 0x4d1c60) reads; one without a field is listed as
+        unresolved with the first missing names, never filled with a default.
+        Truth: the field table of fxShapeReplicator::initPersistFields (0x4d0d60): ShapeRetries is read at +0x298 and a mission that omits it would
+        leave the object's constructor default (0x4d0c10 sets 10 for the radius, 100 for others), which this tool must not assume."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "m.mis").write_text(REPLICATOR_FIELDS_TEXT % "")
+            result = subprocess.run([sys.executable, str(DUMP), str(tmp / "m.mis"), str(tmp), str(tmp / "o.json")], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr[-200:])
+            data = json.loads((tmp / "o.json").read_text())
+        self.assertEqual(data["replicators"], [])
+        self.assertEqual(len(data["unresolved"]), 1)
+        self.assertIn("ShapeRetries", data["unresolved"][0]["reason"])
+        self.assertIn("replicator", data["unresolved"][0]["reason"])
+
+    def test_replicator_line_order(self):
+        """Protects: the REPL line that terrain_object_shadow_compare reads: shape id, 33 settings in the order of replicator_line, 12 matrix numbers, 6 bounds.
+        Truth: hand layout. A replicator at (10, 20, 30) turned 90 degrees about z: the original's matrix (QuatF::setMatrix, a +z turn of t appears as -t)
+        has m[1][0] = xy - wz = -sin(45 deg) * cos(45 deg) * 2 = -1 and m[0][1] = +1 (see export_caster_matrices), translation in the fourth column."""
+        sys.path.insert(0, str(ROOT / "tools/lighting"))
+        import export_shadow_scene
+        fields = {"HideReplications": "0", "Seed": "5", "ShapeCount": "7", "ShapeRetries": "3", "InnerRadiusX": "1", "InnerRadiusY": "2", "OuterRadiusX": "30",
+                  "OuterRadiusY": "40", "AllowOnTerrain": "1", "AllowOnInteriors": "0", "AllowOnStatics": "1", "AllowOnWater": "0", "AllowWaterSurface": "1",
+                  "AlignToTerrain": "0", "Interactions": "1", "AllowedTerrainSlope": "45", "TerrainAlignment": "1 1 1", "FixShapeAspect": "1",
+                  "ShapeScaleMin": "1 1 1", "ShapeScaleMax": "2 2 2", "ShapeRotateMin": "0 0 0", "ShapeRotateMax": "0 0 180", "OffsetZ": "-4"}
+        line = export_shadow_scene.replicator_line(9, {"position": [10.0, 20.0, 30.0], "rotation": [0, 0, 1, 90], "file": "x", "box": [-1, -2, -3, 1, 2, 3], "fields": fields})
+        words = line.split()
+        self.assertEqual(words[:2], ["REPL", "9"])
+        values = [float(w) for w in words[2:]]
+        self.assertEqual(len(values), 33 + 12 + 6)
+        self.assertEqual(values[:13], [5, 7, 3, 1, 2, 30, 40, 1, 0, 1, 0, 1, 0])  # seed, count, retries, radii, allowTerrain..alignToTerrain
+        self.assertEqual(values[13], 45)  # slope
+        self.assertEqual(values[30:33], [-4, 0, 1])  # offsetZ, hide, interactions
+        rows = values[33:45]
+        self.assertAlmostEqual(rows[1], 1.0, places=5)   # m[0][1]
+        self.assertAlmostEqual(rows[4], -1.0, places=5)  # m[1][0]
+        self.assertEqual([rows[3], rows[7], rows[11]], [10.0, 20.0, 30.0])
+        self.assertEqual(values[45:], [-1, -2, -3, 1, 2, 3])

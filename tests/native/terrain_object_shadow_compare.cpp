@@ -10,10 +10,14 @@
 // Interiors: the scene's IFILE / ICASTER lines feed 0x657380 (terrain_interior_shadow) before the statics, as 0x65b550 orders them.
 //   An interior marks squares with 0x65a9f0 over the lists its InteriorProxy holds; nothing read fills them, so they are empty and
 //   every square is marked (see mark_interior_proxy_squares). OV_INTERIOR=off leaves interiors out.
+// Replicators: a REPL line of the scene (tools/lighting/export_shadow_scene.py) is one fxShapeReplicator; fxShapeReplicator::CreateShapes (0x4d1c60, create_replicated_shapes)
+//   places its shapes with the terrain as the only surface a segment can hit, and each becomes a caster like a mission's TSStatic. OV_REPL = off (none),
+//   interactive (only replicators with Interactions = 1), client (only those with 0) or all (default).
 // Environment: OV_LEVEL (default 1), OV_EMPTY (empty-square mask), OV_SPLITS = $pref::sceneLighting::terrainAllowLexelSplits (0 or 1),
 //   OV_DUMP = file for our page. MASK.bin: 512*512 bytes, 1 = lexel within reach of an interior (report only).
 //   OV_LIGHT_MASK = file from tools/lighting/dump_light_mask.py (bit 0 = within the radius of a static point light), report only.
 #include "native_core/shadow_volume_bsp.hpp"
+#include "native_core/shape_replicator.hpp"
 #include "native_core/terrain_interior_shadow.hpp"
 #include "native_core/terrain_los_hull.hpp"
 #include "native_core/terrain_point_lights.hpp"
@@ -82,6 +86,8 @@ int main(int argc, char **argv) {
     std::map<int, std::vector<float>> shapes;
     std::vector<Caster> casters, interior_casters;
     struct SceneLight { float v[17] = {}; };
+    struct Replicator { int shape; std::vector<float> v; };  // 33 settings numbers, 12 rows, 6 bounds (see replicator_line in export_shadow_scene.py)
+    std::vector<Replicator> replicators;
     std::map<int, std::vector<LosHull>> los_shapes;
     std::vector<SceneLight> scene_lights;
     std::map<int, std::vector<InteriorShadowSurface>> interior_files;
@@ -142,6 +148,12 @@ int main(int argc, char **argv) {
                 is >> c.shape;
                 for (float &v : c.v) is >> v;
                 interior_casters.push_back(c);
+            } else if (word == "REPL") {
+                Replicator r;
+                is >> r.shape;
+                float v;
+                while (is >> v) r.v.push_back(v);
+                if (r.v.size() == 33 + 12 + 6) replicators.push_back(std::move(r));
             } else if (word == "CASTER") {
                 Caster c;
                 is >> c.shape;
@@ -149,6 +161,56 @@ int main(int argc, char **argv) {
                 casters.push_back(c);
             }
         }
+    }
+
+    // Replicated shapes: the terrain is the only object a segment can hit here (see ReplicatorRayCast for what the original also tests).
+    long replicated = 0, replicator_failed = 0;
+    {
+        const char *mode = std::getenv("OV_REPL");
+        const std::string repl_mode = mode ? mode : "all";
+        TerrainSurface terrain;
+        terrain.heights = heights.data();
+        terrain.empty_squares = in.empty_squares;
+        terrain.square_size = static_cast<float>(in.square_size);
+        terrain.origin_x = terrain.origin_y = -128.0f * static_cast<float>(static_cast<int>(in.square_size));
+        const ReplicatorRayCast cast = [&](const float start[3], const float end[3], std::uint32_t mask, ReplicatorRayHit &hit) {
+            if (!(mask & replicator_hit_terrain)) return false;
+            float z, n[3];
+            if (!terrain.at(start[0], start[1], z, n)) return false;
+            if (!(z <= start[2] && z >= end[2])) return false;
+            hit.type_mask = replicator_hit_terrain;
+            hit.point[0] = start[0]; hit.point[1] = start[1]; hit.point[2] = z;
+            for (int k = 0; k < 3; ++k) hit.normal[k] = n[k];
+            return true;
+        };
+        for (const Replicator &r : replicators) {
+            if (repl_mode == "off") break;
+            const bool interactive = r.v[32] != 0.0f;
+            if ((repl_mode == "interactive" && !interactive) || (repl_mode == "client" && interactive)) continue;
+            ReplicatorSettings s;
+            const float *v = r.v.data();
+            s.seed = static_cast<std::int32_t>(v[0]); s.shape_count = static_cast<std::uint32_t>(v[1]); s.shape_retries = static_cast<std::uint32_t>(v[2]);
+            for (int k = 0; k < 2; ++k) { s.inner_radius[k] = static_cast<std::int32_t>(v[3 + k]); s.outer_radius[k] = static_cast<std::int32_t>(v[5 + k]); }
+            s.allow_terrain = v[7] != 0; s.allow_interiors = v[8] != 0; s.allow_statics = v[9] != 0; s.allow_water = v[10] != 0;
+            s.allow_water_surface = v[11] != 0; s.align_to_terrain = v[12] != 0; s.terrain_slope = static_cast<std::int32_t>(v[13]);
+            for (int k = 0; k < 3; ++k) {
+                s.terrain_alignment[k] = v[14 + k]; s.scale_min[k] = v[18 + k]; s.scale_max[k] = v[21 + k];
+                s.rotate_min[k] = v[24 + k]; s.rotate_max[k] = v[27 + k];
+            }
+            s.fix_shape_aspect = v[17] != 0; s.offset_z = static_cast<std::int32_t>(v[30]); s.hide_replications = v[31] != 0;
+            for (int row = 0; row < 3; ++row) for (int k = 0; k < 4; ++k) s.transform[row][k] = v[33 + row * 4 + k];
+            const auto made = create_replicated_shapes(s, cast);
+            replicator_failed += static_cast<long>(s.shape_count) - static_cast<long>(made.size());
+            for (const ReplicatedShape &shape : made) {
+                Caster c;
+                c.shape = r.shape;
+                for (int row = 0; row < 3; ++row) for (int k = 0; k < 4; ++k) c.v[row * 4 + k] = shape.transform[row][k];
+                for (int k = 0; k < 3; ++k) { c.v[12 + k] = shape.scale[k]; c.v[15 + k] = v[45 + k]; c.v[18 + k] = v[48 + k]; }
+                casters.push_back(c);
+                ++replicated;
+            }
+        }
+        std::printf("replicators %zu (%s): %ld shapes placed, %ld not placed\n", replicators.size(), repl_mode.c_str(), replicated, replicator_failed);
     }
 
     float light[3];
