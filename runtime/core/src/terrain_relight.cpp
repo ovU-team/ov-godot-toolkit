@@ -81,20 +81,11 @@ struct Rows {
     }
 };
 
-} // namespace
-
-bool relight_terrain(const TerrainRelightInput &in, const TerrainLexelSink &sink) {
-    if (!in.heights || in.generate_level > 4 || !(in.square_size >= 1.0) || !sink) return false;
-    const int g = static_cast<int>(in.generate_level);
-    const int per_square = 2 << g;
-    const int samples = block * per_square;
-    const int per_lexel = 1 << g;
-    const int square_int = static_cast<int>(in.square_size);
-    const Heights heights{in.heights, in.empty_squares, square_int};
-
-    // Sun::unpackUpdate 0x5ffd20, MathUtils::getVectorFromAngles 0x5ac1b0 and Sun::conformLight 0x5ffc30.
+/// Sun::unpackUpdate 0x5ffd20, MathUtils::getVectorFromAngles 0x5ac1b0 and Sun::conformLight 0x5ffc30: the direction the
+/// light travels (from the sun to the ground), normalised once more by the lightVector entry (0x657c80).
+Vec3 sun_light_vector(const TerrainSun &sun) {
     const float pi_f = 3.14159274101257f;
-    const float azimuth_in = static_cast<float>(in.sun.azimuth_degrees), elevation_in = static_cast<float>(in.sun.elevation_degrees);
+    const float azimuth_in = static_cast<float>(sun.azimuth_degrees), elevation_in = static_cast<float>(sun.elevation_degrees);
     const float azimuth = azimuth_in <= 359.0f ? (0.0f < azimuth_in ? azimuth_in : 0.0f) : 359.0f;
     const float elevation = elevation_in <= 360.0f ? (elevation_in <= -360.0f ? -360.0f : elevation_in) : 360.0f;
     const float yaw = static_cast<float>(static_cast<double>(azimuth) * pi_f / 180.0);
@@ -105,7 +96,29 @@ bool relight_terrain(const TerrainRelightInput &in, const TerrainLexelSink &sink
     // (sin y * cos p, cos y * cos p, sin p). The sun stores the negation.
     const Vec3 stored = normalise({-static_cast<float>(static_cast<double>(sin_yaw) * cos_pitch),
                                    -static_cast<float>(static_cast<double>(cos_yaw) * cos_pitch), -sin_pitch});
-    const Vec3 light = normalise(stored);
+    return normalise(stored);
+}
+
+} // namespace
+
+bool terrain_light_vector(const TerrainSun &sun, float out[3]) {
+    const Vec3 v = sun_light_vector(sun);
+    out[0] = v.x;
+    out[1] = v.y;
+    out[2] = v.z;
+    return !(v.x == 0.0f && v.y == 0.0f);
+}
+
+bool relight_terrain(const TerrainRelightInput &in, const TerrainLexelSink &sink) {
+    if (!in.heights || in.generate_level > 4 || !(in.square_size >= 1.0) || !sink) return false;
+    const int g = static_cast<int>(in.generate_level);
+    const int per_square = 2 << g;
+    const int samples = block * per_square;
+    const int per_lexel = 1 << g;
+    const int square_int = static_cast<int>(in.square_size);
+    const Heights heights{in.heights, in.empty_squares, square_int};
+
+    const Vec3 light = sun_light_vector(in.sun);
     const auto clamp01 = [](float v) { return v <= 1.0f ? (v < 0.0f ? 0.0f : v) : 1.0f; };
     float color[3], ambient[3];
     for (int c = 0; c < 3; ++c) {

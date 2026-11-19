@@ -50,6 +50,11 @@ using TerrainLexelSink = std::function<void(const TerrainLexelLine &)>;
 
 constexpr std::size_t terrain_page_size = 512;
 
+/// The unit direction the sun's light travels (from the sun to the ground) that Windows 0x657c80 reads from the light
+/// (Sun::unpackUpdate 0x5ffd20, getVectorFromAngles 0x5ac1b0, conformLight 0x5ffc30, normalised again on entry).
+/// Returns false, still writing `out`, when both horizontal components are zero: the original then writes no lexel.
+bool terrain_light_vector(const TerrainSun &sun, float out[3]);
+
 /// Computes every lexel once and hands each finished line to `sink`.
 ///
 /// Port of SceneLighting::TerrainProxy::lightVector (Windows 0x657c80) restricted to the sun pass: sun vector from
