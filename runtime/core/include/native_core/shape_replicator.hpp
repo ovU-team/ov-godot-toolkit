@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <vector>
 
 namespace native_core {
 
@@ -32,6 +34,88 @@ public:
 
 private:
     std::int32_t seed_ = 0;
+};
+
+/// The fields of an fxShapeReplicator (a ClientEditShapeReplicator in a mission) that CreateShapes (Windows 0x4d1c60) reads, with the
+/// object offsets they have in the 2015 client's field table (initPersistFields 0x4d0d60).
+struct ReplicatorSettings {
+    std::int32_t seed{};                    ///< Seed, +0x28c
+    std::uint32_t shape_count{};            ///< ShapeCount, +0x294
+    std::uint32_t shape_retries{};          ///< ShapeRetries, +0x298: attempts per shape
+    std::int32_t inner_radius[2]{};         ///< InnerRadiusX / Y, +0x2d0 / +0x2d4, metres
+    std::int32_t outer_radius[2]{};         ///< OuterRadiusX / Y, +0x2d8 / +0x2dc
+    bool allow_terrain{}, allow_interiors{}, allow_statics{}, allow_water{};  ///< AllowOn..., +0x2e4 .. +0x2e7
+    bool allow_water_surface{};             ///< AllowWaterSurface, +0x2ed
+    bool align_to_terrain{};                ///< AlignToTerrain, +0x2ec
+    std::int32_t terrain_slope{};           ///< AllowedTerrainSlope, +0x2e8, degrees
+    float terrain_alignment[3]{1, 1, 1};    ///< TerrainAlignment, +0x2f0
+    bool fix_shape_aspect{};                ///< FixShapeAspect, +0x29c
+    float scale_min[3]{1, 1, 1}, scale_max[3]{1, 1, 1};     ///< ShapeScaleMin / Max, +0x2a0 / +0x2ac
+    float rotate_min[3]{}, rotate_max[3]{};                 ///< ShapeRotateMin / Max, +0x2b8 / +0x2c4, degrees
+    std::int32_t offset_z{};                ///< OffsetZ, +0x2e0, metres
+    bool hide_replications{};               ///< HideReplications, +0x2fd: no shapes at all
+    bool has_shape{true};                   ///< ShapeFile is not the empty name (0x7532dc)
+    /// The replicator's own object-to-world rows (+0x188): three rows of four, translation last.
+    float transform[3][4]{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
+};
+
+/// What Container::castRay (0x5ed340) reports for the nearest object on a segment: that object's type mask (+0x28), the hit point
+/// and the unit normal in world space.
+struct ReplicatorRayHit {
+    std::uint32_t type_mask{};
+    float point[3]{};
+    float normal[3]{};
+};
+
+/// The placed shape's object-to-world rows (rotation from setMatrix of the quaternion, translation last) and scale.
+struct ReplicatedShape {
+    float transform[3][4]{};
+    float scale[3]{1, 1, 1};
+};
+
+/// Object type bits CreateShapes tests the hit against (SimObjectTypes of the 2015 client, as 0x4d2022 .. 0x4d2067 read them).
+constexpr std::uint32_t replicator_hit_terrain = 0x4, replicator_hit_interior = 0x8, replicator_hit_water = 0x10,
+                        replicator_hit_static_shape = 0x400000;
+/// The container masks of the two casts: 0x1d (static, terrain, interior, water) and 0xd (the same without water).
+constexpr std::uint32_t replicator_mask_all = 0x1d, replicator_mask_without_water = 0xd;
+
+/// Container::castRay for a segment; returns false when nothing matching `mask` lies on it. Shapes created earlier by the same
+/// replicator are in the container when the next one casts (0x68ab90 registers each shape before its position is searched), so a caller that
+/// models statics adds them through `placed`.
+using ReplicatorRayCast = std::function<bool(const float start[3], const float end[3], std::uint32_t mask, ReplicatorRayHit &hit)>;
+
+/// fxShapeReplicator::CreateShapes (Windows 0x4d1c60), one replicator: seeds the generator, then for each of ShapeCount shapes makes up to
+/// ShapeRetries attempts. An attempt draws three numbers (two radii and an angle, 0x405fa0 order), puts the point in the replicator's
+/// frame, casts a vertical segment from z = 2000 to z = -2000 through it (mask 0x1d) and accepts the hit when its type is allowed
+/// (terrain, interior, static, water; a water hit with AllowWaterSurface off is cast again with mask 0xd) and the normal's z is at least
+/// sin((90 - AllowedTerrainSlope) degrees). A shape that finds no place consumes its draws and is dropped. A placed shape takes, in this order, three
+/// draws for the rotation angles (z, y, x ranges), then one draw (FixShapeAspect) or three for the scale, the position of the hit plus
+/// OffsetZ, and either the terrain alignment (AlignToTerrain: the angles are TerrainAlignment times the normal) or the drawn angles in
+/// radians, through the Euler-to-quaternion of 0x5afda0 (half angles, negated) and QuatF::setMatrix 0x5b0460.
+///
+/// Known differences: the local z of the placed point (the original reads an uninitialised stack float on the first attempt and the
+/// previous shape's x scale afterwards) is taken as 0, which changes nothing for a replicator with no tilt because only a rotation about z
+/// multiplies it by zero; intermediate sums are long double and rounded to float where the original stores a float.
+///
+/// Cost: O(n * a) casts for n shapes and a attempts, plus one cast of O(C) each for the caller's container; the generator is O(1) per draw.
+/// `placed` receives each shape as it is created, so the caller's `cast` can include it from then on.
+std::vector<ReplicatedShape> create_replicated_shapes(const ReplicatorSettings &settings, const ReplicatorRayCast &cast,
+                                                      const std::function<void(const ReplicatedShape &)> &placed = {});
+
+/// The terrain block's surface for a vertical segment, as TerrainBlock::castRay (0x603230 -> castRayI 0x602c40) answers one: for a segment whose
+/// x and y do not change it asks the height and normal of the point (0x603b80) and takes the hit when it lies on the segment.
+/// The heights are words of 1/32 metre, 256 x 256 vertices at `square_size` metres from `origin_x`, `origin_y`; each square is split into two triangles
+/// along its (x, y) - (x + 1, y + 1) diagonal when ((x ^ ~y) & 1) is set (the flag buildGridMap 0x604ed0 stores, as 0x65b550's sweep reads it),
+/// along (x + 1, y) - (x, y + 1) otherwise. An empty square gives no hit. The normal is the plane's, normalised.
+/// Cost: O(1) per query.
+struct TerrainSurface {
+    const std::uint16_t *heights{};
+    const std::uint8_t *empty_squares{};
+    float square_size{8.0f};
+    float origin_x{-1024.0f}, origin_y{-1024.0f};
+
+    /// False outside [origin, origin + 256 * square_size) in either axis or in an empty square.
+    bool at(float x, float y, float &z, float normal[3]) const;
 };
 
 }  // namespace native_core
