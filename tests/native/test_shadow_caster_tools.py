@@ -446,6 +446,17 @@ class TestReplicators(unittest.TestCase):
         self.assertEqual([rows[3], rows[7], rows[11]], [10.0, 20.0, 30.0])
         self.assertEqual(values[45:], [-1, -2, -3, 1, 2, 3])
 
+    def test_terrain_tile_line(self):
+        """Protects: the TILE line of the scene is the mission's TerrainBlock `tile` field, and 1 when the field is absent.
+        Truth: TerrainBlock's constructor stores 1 in +0x3a8 at 0x60685a and the unpacker overwrites it from the stream (0x607655); the mission texts below are written by hand in the shipped missions' layout."""
+        sys.path.insert(0, str(ROOT / "tools/lighting"))
+        import export_shadow_scene
+        block = 'new ClientEditTerrainBlock(LocationTerrain) {\n   squareSize = "8";\n%s};\n'
+        self.assertEqual(export_shadow_scene.terrain_tile_line("new SimGroup(A) {\n" + block % '   tile = "1";\n'), "TILE 1")
+        self.assertEqual(export_shadow_scene.terrain_tile_line("new SimGroup(A) {\n   " + block % '   tile = "0";\n   '), "TILE 0")
+        self.assertEqual(export_shadow_scene.terrain_tile_line(block % ""), "TILE 1")
+        self.assertIsNone(export_shadow_scene.terrain_tile_line('new SimGroup(A) {\n   tile = "0";\n};\n'))
+
     def test_replicator_line_preserves_large_seeds(self):
         """Protects: Seed in replicator_line is formatted as an exact integer rather than a %.9g float.
         Truth: the digits of the seed. %.9g writes a 9-digit seed such as 686121918 exactly, so only the 10-digit 1234567891 fails when the exporter formats the seed as a float; the float32 rounding of 9-digit seeds (686121918 to 686121920) is in the C++ reader, covered by replicator_seed_test.cpp."""

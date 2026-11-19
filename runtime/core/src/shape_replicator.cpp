@@ -119,18 +119,18 @@ bool WaterFootprint::at(float x, float y, float square_size) const {
 
 bool TerrainSurface::segment_hits(const float start[3], const float end[3]) const {
     if (!heights) return false;
-    const double sq = square_size, extent = 256.0 * sq;
+    const double sq = square_size;
     const double ax = (static_cast<double>(start[0]) - origin_x) / sq, ay = (static_cast<double>(start[1]) - origin_y) / sq;
     const double bx = (static_cast<double>(end[0]) - origin_x) / sq, by = (static_cast<double>(end[1]) - origin_y) / sq;
-    (void)extent;
     const auto h = [&](int ix, int iy) { return static_cast<double>(heights[(ix & 255) + ((iy & 255) << 8)]) * 0.03125; };
     // The squares whose footprint the segment touches: a walk over t with a step of a quarter square is enough to list them all (each is tested once).
     const double dx = bx - ax, dy = by - ay;
     const int steps = std::max(1, static_cast<int>(std::ceil(std::max(std::fabs(dx), std::fabs(dy)) * 4.0)));
     int last_x = -1000000, last_y = -1000000;
     const auto test_square = [&](int sx, int sy) {
-        if (sx < 0 || sy < 0 || sx > 255 || sy > 255) return false;
-        if (empty_squares && empty_squares[sx + sy * 256]) return false;
+        // 0x601e50: not tiled and outside the home block -> refused; tiled -> the square indices wrap with & 0xff (here and in `h`).
+        if (!tile && (sx < 0 || sy < 0 || sx > 255 || sy > 255)) return false;
+        if (empty_squares && empty_squares[(sx & 255) + (sy & 255) * 256]) return false;
         const double h00 = h(sx, sy), h10 = h(sx + 1, sy), h01 = h(sx, sy + 1), h11 = h(sx + 1, sy + 1);
         // The segment in the square's unit coordinates: p(t) = a + t d, with z in metres divided by nothing (heights are metres).
         const double px0 = ax - sx, py0 = ay - sy, pz0 = start[2], pz1 = end[2];

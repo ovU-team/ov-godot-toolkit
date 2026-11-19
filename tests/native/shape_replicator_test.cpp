@@ -247,6 +247,29 @@ int main() {
         CHECK(!surface.at(px + 4.0f + 2048.0f, py + 4.0f, wz, wn), "wrapped empty square must give no hit");
     }
 
+    // The sloped terrain ray (segment_hits) outside the home block.
+    // Protects: TerrainSurface::segment_hits wraps squares outside 0-255 when tile is set and refuses them when it is not (0x601e50: not tiled and a tile other than the home block -> return 0; tiled -> indices & 0xff),
+    //           and a wrapped square that is empty gives no hit.
+    // Truth:    0x601e50 (reads +0x3a8, indexes with & 0xff). Hand values: heights all 0, so the surface is z = 0 everywhere; a segment from z = +5 to z = -5 crosses it at its midpoint.
+    //           The segment sits 2048 + 76 m west of the block's origin, at terrain-space square -244 (wrapping to 12) in x and square 128 in y.
+    {
+        std::vector<std::uint16_t> heights(65536, 0);
+        std::vector<std::uint8_t> empty(65536, 0);
+        TerrainSurface surface;
+        surface.heights = heights.data();
+        surface.empty_squares = empty.data();
+        const float inside_a[3] = {0.0f, 0.0f, 5.0f}, inside_b[3] = {4.0f, 0.0f, -5.0f};
+        const float out_a[3] = {-2972.0f, 0.0f, 5.0f}, out_b[3] = {-2968.0f, 0.0f, -5.0f};
+        surface.tile = false;
+        CHECK(surface.segment_hits(inside_a, inside_b), "untiled: a crossing inside the home block hits");
+        CHECK(!surface.segment_hits(out_a, out_b), "untiled: a crossing outside the home block is refused");
+        surface.tile = true;
+        CHECK(surface.segment_hits(inside_a, inside_b), "tiled: a crossing inside the home block hits");
+        CHECK(surface.segment_hits(out_a, out_b), "tiled: a crossing outside the block wraps and hits");
+        for (int y = 127; y <= 129; ++y) for (int x = 11; x <= 13; ++x) empty[x + y * 256] = 1;
+        CHECK(!surface.segment_hits(out_a, out_b), "tiled: the wrapped squares are empty, no hit");
+    }
+
     // A water block from (10, 20, 100) of size (30, 40, 5): its surface is z = 100 + 5 = 105 (object-space z = 1, 0x612110). A vertical segment at (15, 30) from z = 2000 to -2000 crosses it
     // at t = (2000 - 105) / 4000 = 0.47375; from 200 to 50 at t = (200 - 105) / 150 = 0.633333; one wholly below the plane (100 to 50) or wholly above (200 to 150) has no hit;
     // one outside the rectangle (x = 41) has none.

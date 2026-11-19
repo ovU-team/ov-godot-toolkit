@@ -22,6 +22,7 @@ then "CASTER id" lines of 21 numbers (rows, scale, bounds) as export_caster_matr
 count surface lines "n x y z ... fan nx ny nz d", then "ICASTER id" lines of 21 numbers for the instances.
 Interior BSPs: "IBSPFILE id" followed by the "IBSP" block of interior_bsp_lines (detail level 0).
 Water blocks: "WATER x y z sx sy sz shoreDepth tile" per WaterBlock (position, scale, no rotation).
+Terrain: "TILE 0|1", the terrain block's `tile` field (TerrainBlock +0x3a8; the constructor stores 1 at 0x60685a, so a block without the field tiles), written when a mission is given.
 Replicators: "REPL shapeId" and the numbers replicator_line documents, one per fxShapeReplicator / ClientEditShapeReplicator of the casters file;
 the replicator's shape file gets a SHAPE and LSHAPE entry like a caster's.
 Lights: "LIGHT x y z r g b a brightness radius localAmbient useNormals doubleSidedAmbient castsShadows diffuseRestrictZone ambientRestrictZone lightZoneNonZero otherZone(-1 none, 0 root, 1 other)" for each enabled
@@ -29,6 +30,7 @@ sgLightObject / ClientEditLightObject whose datablock has LightOn = 1, StaticLig
 sgLightObject::registerLights, Windows 0x64f4d0, hands to the terrain as type 4 in the relight pass); the mission's Enable must be 1.
 The datablocks come from server/datablocks/light_objects.cs under DATA_ROOT.
 """
+import re
 import sys
 from pathlib import Path
 
@@ -220,6 +222,17 @@ def light_zones(position, interiors):
     return light, other
 
 
+def terrain_tile_line(text):
+    """The TILE line of the scene for the mission text: the terrain block's `tile` field, 1 when the field is absent (0x60685a stores 1 in the constructor).
+
+    Returns None when the mission has no terrain block, so the compare tool keeps its own default (tiled)."""
+    block = re.search(r'new\s+(?:ClientEdit)?TerrainBlock\s*\([^)]*\)\s*\{(.*?)\n\s*\};', text, re.S)
+    if not block:
+        return None
+    field = re.search(r'^\s*tile\s*=\s*"([^"]*)"', block.group(1), re.M)
+    return "TILE %d" % (1 if field is None or field.group(1).strip() not in ("0", "false", "") else 0)
+
+
 def static_point_lights(mission, blocks, interiors=()):
     """The lights of the relight pass as LIGHT lines (see the module docstring); needs the mission text and light_objects.cs."""
     import re
@@ -406,6 +419,9 @@ def main(casters_json, root, out, mission=None):
     for iid, c in interior_ids:
         lines.append("ICASTER %d " % iid + " ".join("%.9g" % v for v in caster_row(c)))
     if mission:
+        tile_line = terrain_tile_line(Path(mission).read_text(errors="replace"))
+        if tile_line:
+            lines.append(tile_line)
         from export_caster_matrices import mission_rotation_rows
         placed = []
         for c in interior_casters(casters_json):

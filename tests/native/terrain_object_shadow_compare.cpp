@@ -13,6 +13,7 @@
 // Replicators: a REPL line of the scene (tools/lighting/export_shadow_scene.py) is one fxShapeReplicator; fxShapeReplicator::CreateShapes (0x4d1c60, create_replicated_shapes)
 //   places its shapes with the terrain, water blocks (fluid::IsFluidAtXY), interiors (their first detail level's tree), and statics (mission TSStatics and shapes placed before, disabled when OV_REPL_STATICS=off) as the surfaces a segment can hit, and each becomes a caster like a mission's TSStatic. OV_REPL = off (none),
 //   interactive (only replicators with Interactions = 1), client (only those with 0) or all (default).
+// Terrain tiling: the scene's TILE line is the mission's terrain `tile` field (default 1); the sloped shadow ray wraps outside the block when it is 1 and is refused outside the block when it is 0 (0x601e50).
 // Environment: OV_LEVEL (default 1), OV_EMPTY (empty-square mask), OV_SPLITS = $pref::sceneLighting::terrainAllowLexelSplits (0 or 1),
 //   OV_DUMP = file for our page. MASK.bin: 512*512 bytes, 1 = lexel within reach of an interior (report only).
 //   OV_LIGHT_MASK = file from tools/lighting/dump_light_mask.py (bit 0 = within the radius of a static point light), report only.
@@ -93,6 +94,7 @@ int main(int argc, char **argv) {
     std::vector<WaterBlockSurface> water_blocks;
     std::vector<std::array<float, 2>> water_shore;  // ShoreDepth, tile of each WATER line
     std::vector<WaterFootprint> water_footprints;
+    bool terrain_tile = true;  // the TILE line; TerrainBlock's constructor stores 1 (0x60685a)
     struct Replicator { int shape; std::int32_t seed{}; std::vector<float> v; };  // 33 settings numbers (seed kept exact), 12 rows, 6 bounds (see replicator_line in export_shadow_scene.py)
     std::vector<Replicator> replicators;
     std::map<int, std::vector<LosHull>> los_shapes;
@@ -178,6 +180,10 @@ int main(int argc, char **argv) {
                         for (int k = 0; k < 4 && (ps >> v); ++k) bsp.planes.push_back(v);
                     }
                 }
+            } else if (word == "TILE") {
+                int t = 1;
+                is >> t;
+                terrain_tile = t != 0;
             } else if (word == "WATER") {
                 WaterBlockSurface w;
                 float shore = 0.0f, tile = 0.0f;
@@ -216,6 +222,7 @@ int main(int argc, char **argv) {
         terrain.empty_squares = in.empty_squares;
         terrain.square_size = static_cast<float>(in.square_size);
         terrain.origin_x = terrain.origin_y = -128.0f * static_cast<float>(static_cast<int>(in.square_size));
+        terrain.tile = terrain_tile;
         // Statics: Container::castRay (0x5ed340, type mask 0x1d reaches every TSStatic through the static bit) takes the segment into each object's space (inverse
         // transform, divided by the scale) and asks TSStatic::castRay (0x4c0d90), the nearest line-of-sight hull entry (TSMesh::castRay 0x6202b0); the nearest object wins.
         struct Aabb { float lo[3], hi[3]; };
@@ -521,6 +528,7 @@ int main(int argc, char **argv) {
         light_terrain.empty_squares = in.empty_squares;
         light_terrain.square_size = static_cast<float>(in.square_size);
         light_terrain.origin_x = light_terrain.origin_y = -128.0f * static_cast<float>(static_cast<int>(in.square_size));
+        light_terrain.tile = terrain_tile;
         std::vector<Box> interior_world_box(interior_casters.size());
         for (std::size_t ci = 0; ci < interior_casters.size(); ++ci) {
             const Caster &c = interior_casters[ci];
