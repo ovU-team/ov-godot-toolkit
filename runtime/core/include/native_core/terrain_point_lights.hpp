@@ -49,9 +49,11 @@ bool point_light_diffuse(const TerrainPointLight &light, const ShadowPoint &posi
 /// Container::castRay (0x5ed340) with type mask 0x40000000 against the statics' line-of-sight meshes (TSStatic::castRay 0x4c0d90).
 using ShadowRayTest = std::function<bool(const ShadowPoint &start, const ShadowPoint &end)>;
 
-/// Windows 0x648ea0 for one light: for every lexel of the map in the light's box, take the terrain height and normal at the lexel's corner
-/// (0x603b80), ask the model, keep the lexel when a colour channel exceeds 1/255 (0x7903f0), drop it when the light casts shadows and the
-/// ray from the light to the point 0.5 m towards the light is blocked, and add the colour to the map.
+/// Windows 0x648ea0 for one light: computes column/row bounds [c0, c1) and [r0, r1) by truncating (position +/- radius - origin) / lexel
+/// toward zero (_ftol2 0x6e5b70) and clamping to [0, 511]; iterates with strict `<` and recomputes each row's sample y before incrementing
+/// `row`, so row == r0 and row == r0 + 1 both sample `r0 * lexel` while subsequent rows sample `(row - 1) * lexel`. For each sample, takes the
+/// terrain height and normal at the corner (0x603b80), asks the model, keeps the lexel when a colour channel exceeds 1/255 (0x7903f0), drops it
+/// when the light casts shadows and the ray from the light to the point 0.5 m towards the light is blocked, and adds the colour to the map.
 /// `heights` are the 256 x 256 words of the block, `square_size` its metres per square, `origin` the world position of the block's corner.
 /// `empty_squares` (optional, 65536 bytes) skips lexels in empty squares, whose normal the original leaves stale.
 /// `ray` may be empty: lights that cast shadows are then treated as unshadowed.

@@ -88,13 +88,15 @@ void accumulate_point_light(const TerrainPointLight &light, const std::uint16_t 
                             const ShadowRayTest &ray, TerrainLightMap &map) {
     if (map.size() != static_cast<std::size_t>(page) * page * 4) map.assign(static_cast<std::size_t>(page) * page * 4, 0.0f);
     const float lexel = static_cast<float>(square_size) * 0.5f;
-    const int c0 = std::max(0, static_cast<int>(std::floor((light.position.x - light.radius - origin_x) / lexel)));
-    const int c1 = std::min(page - 1, static_cast<int>(std::ceil((light.position.x + light.radius - origin_x) / lexel)));
-    const int r0 = std::max(0, static_cast<int>(std::floor((light.position.y - light.radius - origin_y) / lexel)));
-    const int r1 = std::min(page - 1, static_cast<int>(std::ceil((light.position.y + light.radius - origin_y) / lexel)));
-    for (int row = r0; row <= r1; ++row)
-        for (int col = c0; col <= c1; ++col) {
-            const float local_x = static_cast<float>(col) * lexel, local_y = static_cast<float>(row) * lexel;
+    // 0x648ea0 truncates bounds via _ftol2 (0x6e5b70), clamps to [0, 511], iterates with strict `<`, and updates sample y before ++row (lagging by 1 row after r0).
+    const int c0 = std::max(0, static_cast<int>((light.position.x - light.radius - origin_x) / lexel));
+    const int c1 = std::min(page - 1, static_cast<int>((light.position.x + light.radius - origin_x) / lexel));
+    const int r0 = std::max(0, static_cast<int>((light.position.y - light.radius - origin_y) / lexel));
+    const int r1 = std::min(page - 1, static_cast<int>((light.position.y + light.radius - origin_y) / lexel));
+    for (int row = r0; row < r1; ++row) {
+        const int sample_row = row == r0 ? r0 : row - 1;
+        for (int col = c0; col < c1; ++col) {
+            const float local_x = static_cast<float>(col) * lexel, local_y = static_cast<float>(sample_row) * lexel;
             float normal[3], height;
             if (!height_and_normal(heights, empty_squares, square_size, local_x, local_y, normal, height)) continue;
             const ShadowPoint point{origin_x + local_x, origin_y + local_y, height};
@@ -111,6 +113,7 @@ void accumulate_point_light(const TerrainPointLight &light, const std::uint16_t 
             pixel[2] += colour[2];
             pixel[3] += colour[3];
         }
+    }
 }
 
 void filter_point_light_map(TerrainLightMap &map) {
