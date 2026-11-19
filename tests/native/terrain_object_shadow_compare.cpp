@@ -512,6 +512,26 @@ int main(int argc, char **argv) {
                 }
             }
         }
+        TerrainSurface light_terrain;
+        light_terrain.heights = heights.data();
+        light_terrain.empty_squares = in.empty_squares;
+        light_terrain.square_size = static_cast<float>(in.square_size);
+        light_terrain.origin_x = light_terrain.origin_y = -128.0f * static_cast<float>(static_cast<int>(in.square_size));
+        std::vector<Box> interior_world_box(interior_casters.size());
+        for (std::size_t ci = 0; ci < interior_casters.size(); ++ci) {
+            const Caster &c = interior_casters[ci];
+            Box &b = interior_world_box[ci];
+            for (int k = 0; k < 3; ++k) { b.lo[k] = 1e30f; b.hi[k] = -1e30f; }
+            for (int corner = 0; corner < 8; ++corner) {
+                float o[3];
+                for (int k = 0; k < 3; ++k) o[k] = ((corner >> k) & 1 ? c.v[18 + k] : c.v[15 + k]) * c.v[12 + k];
+                for (int r = 0; r < 3; ++r) {
+                    const float w = c.v[r * 4] * o[0] + c.v[r * 4 + 1] * o[1] + c.v[r * 4 + 2] * o[2] + c.v[r * 4 + 3];
+                    b.lo[r] = std::min(b.lo[r], w);
+                    b.hi[r] = std::max(b.hi[r], w);
+                }
+            }
+        }
         const ShadowRayTest ray_test = [&](const ShadowPoint &s, const ShadowPoint &e) {
             const float lo[3] = {std::min(s.x, e.x) - 0.01f, std::min(s.y, e.y) - 0.01f, std::min(s.z, e.z) - 0.01f};
             const float hi[3] = {std::max(s.x, e.x) + 0.01f, std::max(s.y, e.y) + 0.01f, std::max(s.z, e.z) + 0.01f};
@@ -533,17 +553,46 @@ int main(int argc, char **argv) {
                 for (const LosHull &hull : found->second)
                     if (los_hull_ray(hull, ls, le)) return true;
             }
+            // TerrainBlock carries 0x40000000 too (0x60681f in its constructor): the ray meets the terrain as TerrainBlock::castRay (0x603230) answers it. OV_LIGHT_TERRAIN=off leaves it out.
+            if (!(std::getenv("OV_LIGHT_TERRAIN") && std::string(std::getenv("OV_LIGHT_TERRAIN")) == "off")) {
+                const float a[3] = {s.x, s.y, s.z}, b[3] = {e.x, e.y, e.z};
+                if (light_terrain.segment_hits(a, b)) return true;
+            }
+            // InteriorInstances carry type bit 0x40000000 as well (their constructor 0x591e91), so the same Container::castRay reaches Interior::castRay (0x588a10).
+            if (std::getenv("OV_LIGHT_INTERIORS") == nullptr || std::string(std::getenv("OV_LIGHT_INTERIORS")) != "off") {
+                for (std::size_t ii = 0; ii < interior_casters.size(); ++ii) {
+                    const Box &b = interior_world_box[ii];
+                    if (b.hi[0] < lo[0] || b.lo[0] > hi[0] || b.hi[1] < lo[1] || b.lo[1] > hi[1] || b.hi[2] < lo[2] || b.lo[2] > hi[2]) continue;
+                    const auto bit = interior_bsps.find(interior_casters[ii].shape);
+                    if (bit == interior_bsps.end()) continue;
+                    const float *v = interior_casters[ii].v;
+                    const auto local = [&](const ShadowPoint &p, float out[3]) {
+                        const float q[3] = {p.x - v[3], p.y - v[7], p.z - v[11]};
+                        out[0] = (v[0] * q[0] + v[4] * q[1] + v[8] * q[2]) / v[12];
+                        out[1] = (v[1] * q[0] + v[5] * q[1] + v[9] * q[2]) / v[13];
+                        out[2] = (v[2] * q[0] + v[6] * q[1] + v[10] * q[2]) / v[14];
+                    };
+                    float ls[3], le[3];
+                    local(s, ls);
+                    local(e, le);
+                    InteriorRayHit h;
+                    if (interior_cast(bit->second, ls, le, h)) return true;
+                }
+            }
             return false;
         };
         const ShadowRayTest counted = [&](const ShadowPoint &s, const ShadowPoint &e) { ++ray_calls; const bool hit = ray_test(s, e); ray_hits += hit; return hit; };
         TerrainLightMap map(512 * 512 * 4, 0.0f);
+        int light_index = -1;
         for (const SceneLight &l : scene_lights) {
+            ++light_index;
+            if (const char *only = std::getenv("OV_LIGHT_ONLY")) { if (std::atoi(only) != light_index) continue; }  // a diagnostic: one light only
             // light zone: 0 outside, 1 when inside an interior zone; other zone: -1 (assumed, see above).
             const PointLightZoneRule rule = point_light_zone_rule(l.v[13] != 0.0f, l.v[14] != 0.0f, l.v[15] != 0.0f ? 1 : 0, l.v[16] == 0.0f ? 0 : -1);
             if (!rule.diffuse) { ++skipped_by_zone; continue; }
             TerrainPointLight light;
-            light.position = {l.v[0], l.v[1], l.v[2]};
-            for (int k = 0; k < 3; ++k) light.colour[k] = l.v[3 + k] * l.v[7];
+            light.position = {l.v[0] + (std::getenv("OV_LIGHT_DX") ? static_cast<float>(std::atof(std::getenv("OV_LIGHT_DX"))) : 0.0f), l.v[1] + (std::getenv("OV_LIGHT_DY") ? static_cast<float>(std::atof(std::getenv("OV_LIGHT_DY"))) : 0.0f), l.v[2] + (std::getenv("OV_LIGHT_DZ") ? static_cast<float>(std::atof(std::getenv("OV_LIGHT_DZ"))) : 0.0f)};  // OV_LIGHT_DZ: a diagnostic offset of every light's height
+            for (int k = 0; k < 3; ++k) light.colour[k] = l.v[3 + k] * l.v[7] * (std::getenv("OV_LIGHT_SCALE") ? static_cast<float>(std::atof(std::getenv("OV_LIGHT_SCALE"))) : 1.0f);  // OV_LIGHT_SCALE: a diagnostic factor on every colour
             light.colour[3] = l.v[6];
             light.radius = l.v[8];
             light.local_ambient_amount = l.v[9];
