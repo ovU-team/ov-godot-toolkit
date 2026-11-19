@@ -8,9 +8,8 @@
 //
 // Usage: terrain_object_shadow_compare TER SCENE.txt REF.bgr AZ EL COLOR(3) AMBIENT(3) SQUARE [MASK.bin]
 // Interiors: the scene's IFILE / ICASTER lines feed 0x657380 (terrain_interior_shadow) before the statics, as 0x65b550 orders them.
-//   The squares an interior marks come from planes the original keeps in its InteriorProxy (+0x28 / +0x18 vectors, read by 0x65a9f0)
-//   and whose builder is not yet decompiled: OV_INTERIOR=box marks with the box prism of the instance's bounds, a STAND-IN, not the
-//   original's rule; OV_INTERIOR=off leaves interiors out. Default box.
+//   An interior marks squares with 0x65a9f0 over the lists its InteriorProxy holds; nothing read fills them, so they are empty and
+//   every square is marked (see mark_interior_proxy_squares). OV_INTERIOR=off leaves interiors out.
 // Environment: OV_LEVEL (default 1), OV_EMPTY (empty-square mask), OV_SPLITS = $pref::sceneLighting::terrainAllowLexelSplits (0 or 1),
 //   OV_DUMP = file for our page. MASK.bin: 512*512 bytes, 1 = lexel within reach of an interior, 2 = within reach of a static
 //   light (report only).
@@ -144,10 +143,8 @@ int main(int argc, char **argv) {
         if (!use_interiors) break;
         StaticShadowCaster box;
         for (int r = 0; r < 3; ++r) for (int k = 0; k < 4; ++k) box.transform[r][k] = c.v[r * 4 + k];
-        for (int k = 0; k < 3; ++k) { box.scale[k] = c.v[12 + k]; box.box_minimum[k] = c.v[15 + k]; box.box_maximum[k] = c.v[18 + k]; }
-        std::vector<ShadowPlane> planes;
-        if (!static_shadow_planes(box, light, planes)) continue;
-        if (!mark_shadowed_squares(bounds, origin, origin, square, planes, marked.data())) continue;
+        for (int k = 0; k < 3; ++k) box.scale[k] = c.v[12 + k];
+        if (!mark_interior_proxy_squares(bounds, origin, origin, square, {}, {}, marked.data())) continue;
         ++interior_marking;
         const auto it = interior_files.find(c.shape);
         if (it == interior_files.end()) continue;
@@ -206,7 +203,7 @@ int main(int argc, char **argv) {
     std::printf("interiors %zu instances, %ld marking, %ld surface polygons facing the sun\n", interior_casters.size(), interior_marking, interior_polys);
     std::printf("build %.3f s, relight %.3f s\n", build_seconds, relight_seconds);
     std::printf("values exact: before %.6f  after %.6f   lexels exact: before %ld  after %ld of 262144\n", b.values / 786432.0, a.values / 786432.0, b.lexels, a.lexels);
-    long buckets[5] = {};  // marked square, near terrain self-shadow, interior reach, light reach, other
+    long buckets[5] = {};  // (unused), near terrain self-shadow, interior reach, light reach, other
     for (int row = 0; row < 512; ++row) for (int col = 0; col < 512; ++col) {
         const int i = row * 512 + col;
         if (after[i * 3] == ref[i * 3] && after[i * 3 + 1] == ref[i * 3 + 1] && after[i * 3 + 2] == ref[i * 3 + 2]) continue;
@@ -216,10 +213,11 @@ int main(int argc, char **argv) {
             const int rr = row + dr, cc = col + dc;
             if (rr >= 0 && rr < 512 && cc >= 0 && cc < 512 && shadowed[rr * 512 + cc]) { near_self = true; break; }
         }
-        const int bucket = (marked[sq >> 3] >> (sq & 7)) & 1 ? 0 : near_self ? 1 : mask[i] == 1 ? 2 : mask[i] == 2 ? 3 : 4;
+        (void)sq;
+        const int bucket = near_self ? 1 : mask[i] == 1 ? 2 : mask[i] == 2 ? 3 : 4;
         ++buckets[bucket];
     }
-    std::printf("remaining differing lexels %ld: in a marked square %ld, within 2 lexels of terrain self-shadow %ld, interior reach %ld, light reach %ld, unclassified %ld\n",
-                262144 - a.lexels, buckets[0], buckets[1], buckets[2], buckets[3], buckets[4]);
+    std::printf("remaining differing lexels %ld: within 2 lexels of terrain self-shadow %ld, else interior reach %ld, else light reach %ld, else unclassified %ld\n",
+                262144 - a.lexels, buckets[1], buckets[2], buckets[3], buckets[4]);
     return 0;
 }
