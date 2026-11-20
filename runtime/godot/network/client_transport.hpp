@@ -1,5 +1,6 @@
 #pragma once
 
+#include "client_identity.hpp"
 #include "ov_legacy_protocol.hpp"
 
 #include <godot_cpp/classes/e_net_connection.hpp>
@@ -41,6 +42,8 @@ protected:
     String overlay_world;
     String transport_state = "closed";
     String transport_error;
+    /** The product's own version, sent in join and travel (see client_identity.hpp). */
+    String client_version;
     Dictionary pending_auth;
     int64_t world_epoch = 0;
     int64_t next_sequence = 1;
@@ -78,6 +81,11 @@ public:
     bool accept_auth_response(const Dictionary &body);
     bool is_authenticated() const;
     bool accepts_motion_snapshot(const Dictionary &body) const;
+    /** Sets the product version (a semantic version, at most 64 characters) that join and travel report. */
+    bool set_client_version(const String &version);
+    String get_client_version() const;
+    /** The identity fields join and travel add: client_version (when set), format_version, runtime_version. */
+    Dictionary client_identity() const;
     bool join(const String &world_id, const String &poi_id = String());
     bool acknowledge_world_ready(const String &world_id, bool resume_overlay = false);
     bool send_input(const Vector2 &move, const Vector2 &look, bool jump,
