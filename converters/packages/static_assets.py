@@ -724,9 +724,10 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
     +0x280) names one and calls 0x62c2a0 for the shape instance. Only the drawn variant is keyed by
     asset_key(shape, texture): it lands in renderables/<key>/ and variants/<key>.json, never in assets/, so
     the shape's own metadata, source.sha256 and collision are untouched. One extra O(V) export per distinct
-    pair (V = vertices of the shape), nothing at run time. How the original treats an IFL slot under a
-    textureFile is unknown (its IFL updater was not traced); here the slot's flags are kept and its frame list
-    is not applied, which is a proposed deviation until traced.
+    pair (V = vertices of the shape), nothing at run time. 0x62c2a0 replaces every material-list entry that has a
+    name, which includes any IFL frame entries; whether the IFL updater then rewrites the slot is unconfirmed
+    (the updater was not found in the executable). Here the slot's flags are kept and it shows the override
+    as one static texture, which is also what an updater copying those replaced frame entries would show.
     """
     digest=sha(path)
     override_file=texture_override["path"] if texture_override is not None else None

@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 try:
+    from converters.content_names import WORLD
     from converters.packages import static_assets as assets
     from dtslib import (PRIM_INDEXED, PRIM_TRIANGLES, Detail, Material, Mesh, Node, Object, ObjectState,
                         Primitive, Quat16, Shape, write_shape_file)
@@ -102,7 +103,9 @@ class TestInteractiveTextureFile(unittest.TestCase):
                            + "".join(placement(n, i) for i, n in enumerate(placements))
                            + "".join(static_placement(tex, 10 + i) for i, tex in enumerate(statics))
                            + "};\n//--- OBJECT WRITE END ---\n", encoding="utf-8")
-        result = assets.compile_world(mission, Path(temporary.name) / "out")
+        self.project = Path(temporary.name)
+        (self.project / "project.godot").write_text("", encoding="utf-8")
+        result = assets.compile_world(mission, self.project / "generated" / WORLD)
         doc = json.loads(Path(result["records"]).read_text())
         manifest = json.loads(Path(result["manifest"]).read_text())
         self.world_dir = Path(result["records"]).parent
@@ -179,6 +182,35 @@ class TestInteractiveTextureFile(unittest.TestCase):
         self.assertEqual(self.texture_hashes(meta[sha]["materials"]), [self.pngs["crystal_green"], self.pngs["crystal_glow"]])
         table = streaming._world_asset_meta("Hub", self.records, manifest)
         self.assertEqual(list(table), [placed["asset_id"]])
+
+    def test_packaged_world_holds_everything_the_scene_references_for_a_retextured_placement(self):
+        """Protects: the packaged source closure of a world with a retextured placement contains every file
+        the world scene references, directly or through its materials, including the variant mesh and its texture.
+        Truth: the scene's own res:// resource paths and its materials' ext_resource paths; nothing at run time
+        reads variants/<key>.json (the scene, catalog and static collision read assets/ and renderables/ only),
+        so that converter metadata stays outside PACKAGED_WORLD_ASSET_DIRS."""
+        import re
+        from converters.packages import streaming
+        records, _ = self.compile([datablock("DB_5945", REF + "crystal_blue.png")], ["DB_5945"])
+        variant = records[0]["renderable"]["texture_override"]
+        placement = json.loads((self.world_dir / "placement_manifest.json").read_text())
+        packaged = {p.resolve() for p in streaming._package_sources("Hub", self.project, {"artifact_hashes": {}})}
+        scene = self.world_dir / placement["world_scene"]
+        def references(file):
+            for target in re.findall(r'path="([^"]+)"', file.read_text()):
+                yield (self.project / target[6:]) if target.startswith("res://") else (file.parent / target)
+        needed, pending = set(), [scene]
+        while pending:
+            for target in references(pending.pop()):
+                target = target.resolve()
+                if target not in needed:
+                    needed.add(target)
+                    if target.suffix == ".tres": pending.append(target)
+        self.assertIn((self.world_dir / variant["mesh"]["obj"]).resolve(), needed)
+        self.assertTrue(any(p.suffix == ".png" and self.pngs["crystal_blue"] == assets.sha(p) for p in needed))
+        self.assertEqual(sorted(str(p) for p in needed - packaged), [])
+        self.assertTrue((self.world_dir / "variants").is_dir())
+        self.assertFalse(any("variants" in p.parts for p in packaged))
 
     def test_tsstatic_textureFile_retextures_like_the_datablock_field(self):
         """Protects: a TSStatic's own textureFile retextures its shape the same way.

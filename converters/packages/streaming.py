@@ -353,6 +353,8 @@ class ImportProvenanceError(ValueError):
     """A packaged Godot import product cannot be tied to its source and params."""
 
 
+# variants/ (metadata of the retextured mesh variants) is converter output only: the scene, catalog and static
+# collision never read it, and the variant mesh, materials and textures it describes live under renderables/.
 PACKAGED_WORLD_ASSET_DIRS = ("assets", "renderables", "collisions", "interior_assets", "interior_renderables", "interior_lightmaps", "terrain_lightmap", "liquids", "blockers", "sky")
 GODOT_HOST_SIDECARS = (".import", ".uid")
 
