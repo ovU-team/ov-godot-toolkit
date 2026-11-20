@@ -29,7 +29,8 @@ Light install (0x6474f0, the block before the lights are gathered):
   * useCustomAmbientLighting (+0x60) without customAmbientSelfIllumination (+0x61): ambient = diffuse = 0.5 * customAmbientLighting;
   * every other SceneObject class (+0x5c = 1, the default of 0x5f0e30, kept by ShapeBase and InteractiveObject): ambient = diffuse
     = 0.5 * S, directional along the Sun's direction.
-The direction is the Sun's when the object is in the outdoor zone and (0, 0, -1) otherwise; zones are not computed here, so every
+along_sun true means the light's direction is the Sun's; false means (0, 0, -1), the light travelling straight down (an ambient-type light
+is installed through the same path as a directional one, 0x644990, so its diffuse still follows N.L). The direction is the Sun's when the object is in the outdoor zone and (0, 0, -1) otherwise; zones are not computed here, so every
 placement is treated as outdoors (counted under "zone_not_computed" by the caller). The Sun's own global light is installed by
 the client; the diffuse of every light is multiplied by clamp(1 - mean ambient) at install (0x644990), also by the client.
 
@@ -241,7 +242,7 @@ def _static_shape_sun_with_sample(scaled_sample: Vec3, sun_ambient: Vec3) -> dic
     The reading of 0x6474f0 used here gives diffuse = 0.8 * S and ambient = the Sun's ambient; two independent readings of the
     same block disagree, and the choice is being settled separately. This is the only place that assignment is made.
     """
-    return {"ambient": tuple(sun_ambient), "diffuse": scaled_sample, "directional": True, "recipe": "static_shape_sun_lightmap"}
+    return {"ambient": tuple(sun_ambient), "diffuse": scaled_sample, "along_sun": True, "recipe": "static_shape_sun_lightmap"}
 
 
 STATIC_SHAPE_CLASSES = ("ClientEditTSStatic", "TSStatic", "StaticShape")
@@ -251,7 +252,7 @@ def install_light(class_name: str, properties: dict, sample: Vec3 | None, sun_am
     """The light 0x6474f0 builds for one object, before the client's install step; None when the original installs no light.
 
     `sample` is S as 0x5eff40 returns it (see the module text); None when the sample is undefined (no ray hit). Returns
-    {"ambient": rgb, "diffuse": rgb, "directional": bool, "recipe": str}; the client multiplies diffuse by clamp(1 - mean ambient)
+    {"ambient": rgb, "diffuse": rgb, "along_sun": bool, "recipe": str}; the client multiplies diffuse by clamp(1 - mean ambient)
     (0x644990) and adds the Sun's own light. Raises ValueError when the sample is needed and undefined.
     """
     receive_lm = _truthy(properties, "receiveLMLighting", True)
@@ -269,17 +270,17 @@ def install_light(class_name: str, properties: dict, sample: Vec3 | None, sun_am
         if custom and not custom_self:
             colour = _vector(properties, "customAmbientLighting") or (0.0, 0.0, 0.0)
             half = tuple(c * SCENE_OBJECT_SCALE for c in colour)
-            return {"ambient": half, "diffuse": half, "directional": False, "recipe": "custom_ambient"}
+            return {"ambient": half, "diffuse": half, "along_sun": False, "recipe": "custom_ambient"}
         if not receive_sun:
             if not receive_lm:
                 return None
             half = lit(SCENE_OBJECT_SCALE)
-            return {"ambient": half, "diffuse": half, "directional": False, "recipe": "static_shape_no_sun"}
+            return {"ambient": half, "diffuse": half, "along_sun": False, "recipe": "static_shape_no_sun"}
         if not receive_lm:
-            return {"ambient": tuple(sun_ambient), "diffuse": tuple(sun_colour), "directional": True, "recipe": "static_shape_sun"}
+            return {"ambient": tuple(sun_ambient), "diffuse": tuple(sun_colour), "along_sun": True, "recipe": "static_shape_sun"}
         return _static_shape_sun_with_sample(lit(STATIC_SHAPE_SCALE), sun_ambient)
     half = lit(SCENE_OBJECT_SCALE)
-    return {"ambient": half, "diffuse": half, "directional": True, "recipe": "scene_object"}
+    return {"ambient": half, "diffuse": half, "along_sun": True, "recipe": "scene_object"}
 
 
 def needs_sample(class_name: str, properties: dict) -> bool:

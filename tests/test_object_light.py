@@ -72,7 +72,7 @@ class InstallTest(unittest.TestCase):
         makes the returned sample (0, 0, 0), which floors to 0.35 (0.175 after the half)."""
         s = (5 / 31, 5 / 31, 6 / 31)
         a = ol.install_light("ClientEditTSStatic", {"receiveSunLight": 1, "receiveLMLighting": 0}, s, self.AMB, self.SUN)
-        self.assertEqual((a["ambient"], a["diffuse"], a["directional"]), (self.AMB, self.SUN, True))
+        self.assertEqual((a["ambient"], a["diffuse"], a["along_sun"]), (self.AMB, self.SUN, True))
         b = ol.install_light("ClientEditInteractiveObject", {"receiveSunLight": 1, "receiveLMLighting": 1}, s, self.AMB, self.SUN)
         self.assertEqual([round(c, 4) for c in b["diffuse"]], [0.175, 0.175, 0.21])
         self.assertEqual(b["ambient"], b["diffuse"])
