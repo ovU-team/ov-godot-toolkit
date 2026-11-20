@@ -363,6 +363,7 @@ bool OVNativeV2Transport::join(const String &world_id, const String &poi_id) {
     body["session_token"] = session_token;
     body["world_id"] = world_id;
     body["poi_id"] = poi_id;
+    OVClientIdentity::add_to(body, client_version);
     return send_packet("join", body);
 }
 
@@ -496,6 +497,7 @@ bool OVNativeV2Transport::travel(const String &world_id, const String &poi_id) {
     body["world_id"] = world_id;
     body["poi_id"] = poi_id;
     body["after_input_sequence"] = next_sequence - 1;
+    OVClientIdentity::add_to(body, client_version);
     const bool sent = send_packet("travel", body);
     if (sent) {
         world_transition_pending = true;

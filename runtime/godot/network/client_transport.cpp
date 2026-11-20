@@ -70,6 +70,9 @@ void OVClientTransport::_bind_methods() {
     ClassDB::bind_method(D_METHOD("accept_auth_response", "body"), &OVClientTransport::accept_auth_response);
     ClassDB::bind_method(D_METHOD("is_authenticated"), &OVClientTransport::is_authenticated);
     ClassDB::bind_method(D_METHOD("accepts_motion_snapshot", "body"), &OVClientTransport::accepts_motion_snapshot);
+    ClassDB::bind_method(D_METHOD("set_client_version", "version"), &OVClientTransport::set_client_version);
+    ClassDB::bind_method(D_METHOD("get_client_version"), &OVClientTransport::get_client_version);
+    ClassDB::bind_method(D_METHOD("client_identity"), &OVClientTransport::client_identity);
     ClassDB::bind_method(D_METHOD("join", "world_id", "poi_id"), &OVClientTransport::join, DEFVAL(String()));
     ClassDB::bind_method(D_METHOD("acknowledge_world_ready", "world_id", "resume_overlay"), &OVClientTransport::acknowledge_world_ready, DEFVAL(false));
     ClassDB::bind_method(D_METHOD("send_input", "move", "look", "jump", "travel_request", "placement_request", "sprint", "steps"), &OVClientTransport::send_input, DEFVAL(Dictionary()), DEFVAL(Dictionary()), DEFVAL(false), DEFVAL(Array()));
@@ -321,9 +324,23 @@ bool OVClientTransport::accepts_motion_snapshot(const Dictionary &body) const {
     return authenticated && OVLegacyProtocol::motion_identity_error(body, session_epoch, world_epoch).is_empty();
 }
 
+bool OVClientTransport::set_client_version(const String &version) {
+    if (version.length() > 64) return false;
+    client_version = version;
+    return true;
+}
+String OVClientTransport::get_client_version() const { return client_version; }
+Dictionary OVClientTransport::client_identity() const {
+    Dictionary identity;
+    OVClientIdentity::add_to(identity, client_version);
+    return identity;
+}
+
 bool OVClientTransport::join(const String &world_id, const String &poi_id) {
     if (!authenticated || world_id.is_empty()) return false;
-    return send_packet("join", make_dictionary({{"session_id", session_id}, {"session_token", session_token}, {"world_id", world_id}, {"poi_id", poi_id}}));
+    Dictionary body = make_dictionary({{"session_id", session_id}, {"session_token", session_token}, {"world_id", world_id}, {"poi_id", poi_id}});
+    OVClientIdentity::add_to(body, client_version);
+    return send_packet("join", body);
 }
 
 bool OVClientTransport::acknowledge_world_ready(const String &world_id, bool resume_overlay) {
@@ -352,7 +369,9 @@ bool OVClientTransport::send_input(const Vector2 &move, const Vector2 &look, boo
 
 bool OVClientTransport::travel(const String &world_id, const String &poi_id) {
     if (!authenticated || world_id.is_empty()) return false;
-    return send_packet("travel", make_dictionary({{"session_id", session_id}, {"session_token", session_token}, {"world_id", world_id}, {"poi_id", poi_id}}));
+    Dictionary body = make_dictionary({{"session_id", session_id}, {"session_token", session_token}, {"world_id", world_id}, {"poi_id", poi_id}});
+    OVClientIdentity::add_to(body, client_version);
+    return send_packet("travel", body);
 }
 
 bool OVClientTransport::send_chat(const String &text, const String &channel) {
