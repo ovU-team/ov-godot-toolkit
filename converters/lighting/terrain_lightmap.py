@@ -101,6 +101,21 @@ def describe(decoded, cache_name: str, cache_sha256: str, square_size: float, te
     return document, png_rgb(PAGE_SIZE, PAGE_SIZE, expand_page(raw))
 
 
+def write_page(folder, png: bytes):
+    """Write page.png and pin its Godot import to lossless, so every platform decodes the exact 8-bit page.
+
+    The shader samples the page with plain linear filtering, no mip level and no lod bias, so the import
+    keeps no mipmaps (mipmaps/generate=false) and never switches to VRAM compression when a 3D material uses it
+    (compress/mode=0, detect_3d/compress_to=0). Memory is 512 * 512 * 3 = 786,432 bytes (768 KiB) per world as
+    RGB8, O(P) in the P = 262,144 texels; a lossy VRAM import was about 171 KiB with mips.
+    """
+    from pathlib import Path
+    from converters.images.webp_export import write_lossless_webp_import_sidecar
+    page = Path(folder) / "page.png"
+    page.write_bytes(png)
+    return write_lossless_webp_import_sidecar(page, mipmaps=False)
+
+
 def unavailable(reason: str, cache_name: str | None = None) -> dict:
     """The record of a world that has no terrain page. The renderer shows the ground neutral (light factor 1.0 after the x2 scale)."""
     document = {"schema": "ov.terrain-lightmap/v1", "status": "unavailable", "reason": reason,
