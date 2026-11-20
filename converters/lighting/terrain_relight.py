@@ -33,9 +33,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PAGE_BYTES = 512 * 512 * 3
 HEIGHT_WORDS = 256 * 256
-# $pref::sceneLighting::terrainGenerateLevel. The relight port reproduces the original's saved pages at level 1 (measured against
-# the ovNow HubDay cache by tests/native/terrain_relight_compare.cpp); the original's own default when the pref is unset is 0
-# (0x657c80) and whether the shipped client sets it to 1 is not read here, so the level is a parameter, not a rule.
+# $pref::sceneLighting::terrainGenerateLevel as the shipped 2015 client sets it: client/defaultPrefs.cs line 27 assigns 1 (read at
+# 0x657c80, where an unset pref would be 0, and no other script in the client folder touches it). terrainAllowLexelSplits is set
+# nowhere, so it keeps its default 0, which the relight program uses.
 GENERATE_LEVEL = 1
 DRIVER_SOURCES = ("tests/native/terrain_object_shadow_compare.cpp",)
 
@@ -139,7 +139,7 @@ def relight_page(mission: Path, archive: Path, level: int = GENERATE_LEVEL, bina
         _run_tool("export_shadow_scene.py", str(work / "casters.json"), str(archive), str(work / "scene.txt"), str(mission))
         import json
         casters = json.loads((work / "casters.json").read_text())
-        unresolved = len(casters.get("unresolved", []))
+        unresolved = casters.get("unresolved", [])  # {kind, reason, position}: objects whose shadow the relight could not include
         (work / "empty.bin").write_bytes(inputs["empty"])
         command = [str(program), str(ter), str(work / "scene.txt"), "none", repr(inputs["azimuth"]), repr(inputs["elevation"]),
                    *map(repr, inputs["color"]), *map(repr, inputs["ambient"]), repr(inputs["square_size"])]
@@ -154,4 +154,4 @@ def relight_page(mission: Path, archive: Path, level: int = GENERATE_LEVEL, bina
                          {"azimuth": inputs["azimuth"], "elevation": inputs["elevation"], "color": inputs["color"], "ambient": inputs["ambient"],
                           "square_size": inputs["square_size"], "terrain_file": inputs["terrain_file"],
                           "empty_squares": sum(inputs["empty"]), "program": program.name,
-                          "casters": len(casters.get("casters", [])), "unresolved_casters": unresolved})
+                          "casters": len(casters.get("casters", [])), "unresolved_casters": len(unresolved), "unresolved": unresolved})

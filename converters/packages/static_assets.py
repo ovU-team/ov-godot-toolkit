@@ -1371,6 +1371,10 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
         try:
             relit=terrain_relight.relight_page(source,archive)
             lm_terrain=describe_relight(relit,float(terrain["properties"]["squareSize"]),str(terrain["properties"].get("terrainFile")))
+            if relit.inputs["unresolved_casters"]:
+                # The relight ran without these objects' shadows; the page differs from the original's by what they would shade.
+                lm_diagnostics.append({"level":"warning","code":"terrain_relight_unresolved_casters","count":relit.inputs["unresolved_casters"],
+                                       "casters":relit.inputs["unresolved"],"message":f"{relit.inputs['unresolved_casters']} shadow casters could not be resolved and are missing from the relight"})
         except (terrain_relight.RelightUnavailable,ValueError) as error:
             lm_diagnostics.append({"code":"terrain_relight_unavailable","message":str(error)})
     folder=world_dir/"terrain_lightmap"; folder.mkdir(parents=True,exist_ok=True)

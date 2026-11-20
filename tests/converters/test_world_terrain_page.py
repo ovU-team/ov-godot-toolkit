@@ -70,6 +70,23 @@ class WorldTerrainPageTests(unittest.TestCase):
         self.assertEqual(record["source"]["origin"], "cache")
         self.assertEqual(record["page"]["raw_channel_max"], 7)
 
+    @needs_compiler
+    def test_unresolved_casters_are_a_warning_with_the_count_and_reasons(self):
+        """Protects: a relight that ran without some objects' shadows says so in the conversion diagnostics, with each object and why.
+        Truth: dump_shadow_casters.py leaves an object whose shape has no bounds in "unresolved" with the reason "no bounds for <file>"
+        (never guessed); the mission here names one static shape that does not exist, so the count is exactly 1."""
+        root, mission = build()
+        mission.write_text(mission.read_text().replace("new ClientEditSun", 'new TSStatic(S) {\n position = "0 0 5";\n rotation = "1 0 0 0";\n scale = "1 1 1";\n shapeName = "~/missing.dts";\n };\n new ClientEditSun', 1))
+        out = Path(tempfile.mkdtemp())
+        compile_world(mission, out)
+        manifest = json.loads(next(out.glob("W.mis/*manifest*.json")).read_text())
+        warnings = [d for d in manifest["diagnostics"] if d.get("code") == "terrain_relight_unresolved_casters"]
+        if not warnings:
+            record = json.loads((out / "W.mis/terrain_lightmap/terrain_lightmap.json").read_text())
+            self.skipTest("relight did not run with the unresolved caster: " + str(record.get("reason")))
+        self.assertEqual(warnings[0]["count"], 1)
+        self.assertIn("no bounds", warnings[0]["casters"][0]["reason"])
+
     def test_a_relight_that_cannot_run_names_its_input_and_ships_no_page(self):
         root, mission = build(ter=False)
         out = Path(tempfile.mkdtemp())

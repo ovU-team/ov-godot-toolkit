@@ -38,9 +38,10 @@ global uniform bool ovu_layer_off_terrain_blend;
 
 #include "res://addons/ov_toolkit/resources/shaders/source_terrain_blend.gdshaderinc"
 
-// UNB-025 debug layer for the baked ground lighting: true shows the neutral factor instead of the page. The neutral factor is also
-// what an unbound material shows (lightmap_present false) for the moment before the client attaches the world's page; the original
-// has no such state, every terrain block always owns a page, so a world is not complete until its page is bound.
+// UNB-025 debug layer for the baked ground lighting: true shows the neutral factor instead of the page. The neutral factor exists
+// for these two cases only: the debug layer, and an unbound material (lightmap_present false) in the moment before the client
+// attaches the world's page. It is not a lighting path for any world: the original has no pageless ground, every terrain block
+// always owns a page, so a world is not complete until its page is bound.
 global uniform bool ovu_layer_off_terrain_lightmap;
 // The block's lightmap page as raw bytes (no source_color) and whether the world has one.
 uniform sampler2D lightmap_page : filter_linear, repeat_enable;
