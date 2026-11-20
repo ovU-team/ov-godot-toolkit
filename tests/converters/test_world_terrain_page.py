@@ -53,6 +53,23 @@ class WorldTerrainPageTests(unittest.TestCase):
                 self.assertEqual(record["page"]["raw_channel_max"], 28)
                 self.assertTrue((folder / "page.png").is_file())
 
+    def test_a_matching_cache_without_interiors_supplies_the_page_and_nothing_is_relit(self):
+        """Protects: a world whose cache matches ships the cache's page (origin cache) even when the mission has no interiors.
+        Truth: the original loads the saved lighting when chunk 0 equals ~crc32(mission) ^ 19 (0x654550); the page here is
+        hand-built with every byte 7, so the record's largest raw channel is 7, not the 28 the relight would give."""
+        from tests.test_lightmap_decoder import png, u32
+        root, mission = build()
+        identity = ((zlib.crc32(mission.read_bytes()) ^ 0xffffffff) ^ 19) & 0xffffffff
+        rows = (b"\x00" + bytes([7]) * (512 * 3)) * 512
+        cache = u32(19, 2) + u32(0, identity) + u32(2, 0) + png(rows, 512, 512)
+        (root / "data/live_assets/engine/terrain/anything_ter_77.lm").write_bytes(cache)
+        out = Path(tempfile.mkdtemp())
+        compile_world(mission, out)
+        record = json.loads((out / "W.mis/terrain_lightmap/terrain_lightmap.json").read_text())
+        self.assertEqual(record["status"], "available", record)
+        self.assertEqual(record["source"]["origin"], "cache")
+        self.assertEqual(record["page"]["raw_channel_max"], 7)
+
     def test_a_relight_that_cannot_run_names_its_input_and_ships_no_page(self):
         root, mission = build(ter=False)
         out = Path(tempfile.mkdtemp())
