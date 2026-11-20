@@ -10,7 +10,7 @@ const WORLD_NAME_PATTERN := "^[A-Za-z0-9_]+$"
 func _valid_world_name(name: String) -> bool:
 	var pattern := RegEx.create_from_string(WORLD_NAME_PATTERN)
 	return pattern.search(name) != null
-const LIQUID_RUNTIME_PATHS: Array[String] = ["scripts/source_liquids/dts_uv_animation.gd", "scripts/source_liquids/water_block.gdshader"]
+const LIQUID_RUNTIME_PATHS: Array[String] = ["scripts/source_liquids/dts_uv_animation.gd", "scripts/source_liquids/water_block.gdshader", "scripts/source_liquids/water_block_depth_mask.gdshader"]
 const UID_REGISTRY_SCHEMA := "ov.resource-uid-registry/v1"
 
 func _initialize() -> void:
