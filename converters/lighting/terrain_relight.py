@@ -1,4 +1,4 @@
-"""The original's terrain relight for a world that has no matching lighting cache (UNB-057).
+"""The original's terrain relight for a world that has no matching lighting cache.
 
 In the original a terrain block always owns a lightmap page. A world join loads the saved lighting and, when chunk 0 does not equal
 ~crc32(mission bytes) ^ 19, relights the world live and saves the result (lightScene with no mode: 0x46d4cb, 0x654550, 0x65b550,

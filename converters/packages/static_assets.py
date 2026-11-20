@@ -1314,7 +1314,7 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
 
 
 def _discover_lightmap_cache(source: Path, archive: Path|None) -> tuple[Path,str]|None:
-    """Find the original lighting cache made for this mission, by identity (UNB-057).
+    """Find the original lighting cache made for this mission, by identity.
 
     A cache is bound to a mission by chunk 0's identity word, which the original compares with
     `~crc32(mission bytes) ^ 19` (19 is the cache version) to decide whether the saved lighting is current
@@ -1397,7 +1397,7 @@ def _interactive_texture_index(semantics: dict[str, Any]) -> dict[str, str]:
 
 
 def compile_world(source: str|Path, output: str|Path, records_document: dict[str,Any]|None=None, lightmap_cache: tuple[str|Path,str]|bool|None=None, optimise: str="none") -> dict[str,Any]:
-    """UNB-057 lighting cache: None finds the cache made for the mission (chunk 0 identity) in the source root and falls back
+    """Lighting cache: None finds the cache made for the mission (chunk 0 identity) in the source root and falls back
     to the legacy interior scene when it does not bind; a (path, expected SHA-256) pair must bind or raises;
     False turns lightmaps off.
     UNB-222 optimise: the optimisation preset ("none", "classic" or "faithful", see optimisation_passes). "none" adds

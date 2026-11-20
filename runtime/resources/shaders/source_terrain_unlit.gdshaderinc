@@ -1,4 +1,4 @@
-// The terrain surface of every world (UNB-058, UNB-057, UNB-207 terrain): the blended ground layers times the block's lightmap page.
+// The terrain surface of every world: the blended ground layers times the block's lightmap page.
 //
 // The original draws terrain with GL lighting off (0x646260 is called before TerrainRender::renderBlock 0x60f260) and the terrain
 // renderer sets no material, shininess or specular anywhere, so there is no sun, ambient or specular term here. The ground is the
@@ -28,20 +28,20 @@ uniform sampler2D corner_10 : hint_default_black, filter_nearest, repeat_disable
 uniform sampler2D corner_01 : hint_default_black, filter_nearest, repeat_disable;
 uniform sampler2D corner_11 : hint_default_black, filter_nearest, repeat_disable;
 // Raw bytes: the byte arithmetic above must not see sRGB decoding; the result is decoded once at the end.
-// Sampling (UNB-049, UNB-058): the original samples terrain textures trilinearly (OpenGL::textureTrilinear in every
+// Sampling: the original samples terrain textures trilinearly (OpenGL::textureTrilinear in every
 // preset above 1) and adds anisotropy from preset 3 (OpenGL::textureAnisotropy). The anisotropic hint follows the
 // viewport's anisotropic_filtering_level, which the client maps from that preset; at level 0 it is plain trilinear.
 uniform sampler2DArray layers : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform int layer_count = 1;
 uniform vec2 grid_origin = vec2(-1024.0, -1024.0);
 uniform float grid_spacing = 8.0;
-// UNB-025 debug layer: a host project declares this global bool (project.godot [shader_globals], default false).
+// Debug layer: a host project declares this global bool (project.godot [shader_globals], default false).
 // True shows the first layer of each square as it is, the one-layer path, instead of the original blend.
 global uniform bool ovu_layer_off_terrain_blend;
 
 #include "res://addons/ov_toolkit/resources/shaders/source_terrain_blend.gdshaderinc"
 
-// UNB-025 debug layer for the baked ground lighting: true shows the neutral factor instead of the page. The neutral factor exists
+// Debug layer for the baked ground lighting: true shows the neutral factor instead of the page. The neutral factor exists
 // for these two cases only: the debug layer, and an unbound material (lightmap_present false) in the moment before the client
 // attaches the world's page. It is not a lighting path for any world: the original has no pageless ground, every terrain block
 // always owns a page, so a world is not complete until its page is bound.

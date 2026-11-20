@@ -1,4 +1,4 @@
-"""UNB-057 interior lightmap application: mesh serialisation, page restore, cache binding."""
+"""Interior lightmap application: mesh serialisation, page restore, cache binding."""
 from __future__ import annotations
 
 import json
@@ -184,9 +184,9 @@ class DiscoveryTests(unittest.TestCase):
         self.assertIsNone(found)
 
     def test_corpus_identity_table(self):
-        root = os.environ.get("OV_UNB057_ROOT")
+        root = os.environ.get("OV_ORIGINAL_CORPUS_ROOT")
         if not root:
-            self.skipTest("OV_UNB057_ROOT (the recovered ovNow `onverse` folder) is not set; the 2015 corpus is not mounted")
+            self.skipTest("OV_ORIGINAL_CORPUS_ROOT (the recovered ovNow `onverse` folder) is not set; the 2015 corpus is not mounted")
         from converters.packages.static_assets import _discover_lightmap_cache
         base = Path(root)
         table = {"HubDay.builder.mis": "tempBuilder_ter_10017.lm", "HubNight.builder.mis": None, "Hub2012.builder.mis": None}
@@ -243,8 +243,8 @@ class TerrainPageTests(unittest.TestCase):
 FIXTURE = Path(__file__).parents[1] / "fixtures/interior_instance_texels.json"
 
 
-@unittest.skipUnless(os.environ.get("OV_UNB057_ROOT"),
-                     "OV_UNB057_ROOT (the recovered ovNow `onverse` folder) is not set; original-data texels are not checked")
+@unittest.skipUnless(os.environ.get("OV_ORIGINAL_CORPUS_ROOT"),
+                     "OV_ORIGINAL_CORPUS_ROOT (the recovered ovNow `onverse` folder) is not set; original-data texels are not checked")
 class OriginalInstancePageTests(unittest.TestCase):
     """Protects: restored per-placement pages equal base + delta for one Volcano_Island and one HubDay interior.
     Truth: texels decoded by ImageMagick (an independent PNG decoder) from the DIF's and the cache's embedded
@@ -254,7 +254,7 @@ class OriginalInstancePageTests(unittest.TestCase):
         from converters.interiors.dif.reader import read_dif
         from converters.lighting.interior_visual import restore_instance_pages
         from converters.terrain.terrain_materials import parse_world_records
-        root = Path(os.environ["OV_UNB057_ROOT"])
+        root = Path(os.environ["OV_ORIGINAL_CORPUS_ROOT"])
         for name, case in json.loads(FIXTURE.read_text()).items():
             if name.startswith("terrain_"):
                 continue
@@ -277,7 +277,7 @@ class OriginalInstancePageTests(unittest.TestCase):
         from converters.lighting.lightmap import decode_lightmap
         from converters.lighting.terrain_lightmap import expand_page, terrain_chunk
         case = json.loads(FIXTURE.read_text())["terrain_hubday"]
-        decoded = decode_lightmap((Path(os.environ["OV_UNB057_ROOT"]) / "data/live_assets/engine/terrain" / case["lightmap"]).read_bytes())
+        decoded = decode_lightmap((Path(os.environ["OV_ORIGINAL_CORPUS_ROOT"]) / "data/live_assets/engine/terrain" / case["lightmap"]).read_bytes())
         rgb = decoded.artifacts[terrain_chunk(decoded)["pages"][0]["rgb_file"]]
         self.assertEqual(max(rgb), case["max"])
         for texel in case["texels"]:
@@ -287,7 +287,7 @@ class OriginalInstancePageTests(unittest.TestCase):
 
     def test_wrong_order_is_refused(self):
         from converters.terrain.terrain_materials import parse_world_records
-        root = Path(os.environ["OV_UNB057_ROOT"])
+        root = Path(os.environ["OV_ORIGINAL_CORPUS_ROOT"])
         case = json.loads(FIXTURE.read_text())["hubday"]
         lm = (root / "data/live_assets/engine/terrain" / case["lightmap"]).read_bytes()
         records = [r for r in parse_world_records(root / "server/data" / case["mission"])["records"] if "interiorFile" in r.get("properties", {})]

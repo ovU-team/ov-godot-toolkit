@@ -227,12 +227,12 @@ class DecoderTests(unittest.TestCase):
         with self.assertRaises(lm.LightmapError):
             lm.decode_lightmap(cache(interior(u32(0, 1, 0xffffffff) + b"\0\0\0\0")))
 
-    @unittest.skipUnless(os.environ.get("OV_UNB057_ROOT"), "OV_UNB057_ROOT is not set: the 2015 corpus (the Japan_Housing cache, 321 MB decoded) is not mounted")
+    @unittest.skipUnless(os.environ.get("OV_ORIGINAL_CORPUS_ROOT"), "OV_ORIGINAL_CORPUS_ROOT is not set: the 2015 corpus (the Japan_Housing cache, 321 MB decoded) is not mounted")
     def test_japan_housing_cache_decodes(self):
         """Protects: the largest original cache (187 interiors) decodes.
         Truth: the corpus cache whose chunk 0 identity equals ~crc32(Japan_Housing mission) ^ 19."""
         from converters.packages.static_assets import _discover_lightmap_cache
-        base = Path(os.environ["OV_UNB057_ROOT"])
+        base = Path(os.environ["OV_ORIGINAL_CORPUS_ROOT"])
         mission = next((base / "server/data").glob("Japan_Housing*.mis"))
         found = _discover_lightmap_cache(mission, base)
         self.assertIsNotNone(found)
