@@ -24,8 +24,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 from converters.content_names import WORLD, current_path  # noqa: E402
-from converters.terrain.terrain_materials import parse_world_records  # noqa: E402
+from converters.terrain.terrain_materials import decode_ter_v5, parse_world_records  # noqa: E402
 from converters.terrain.liquids import convert_water_block  # noqa: E402
+from converters.interiors.dif.reader import read_dif_bytes  # noqa: E402
 from converters.images.texture_import_sidecar import write_mipmapped_texture_import_sidecar  # noqa: E402
 
 from converters.packages.semantic_records import build_semantics
@@ -1286,7 +1287,7 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
             rid=ids[drawn["mesh"]["obj"]]
             interactive=r.get("class")==INTERACTIVE_CLASS
             group="placed_interactive" if interactive else "placed_static"
-            lines += [f'[node name="{node}" type="{node_class}" parent="." groups=["{group}"]]',f'mesh = ExtResource("{rid}")',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/bounds = {json.dumps(r["bounds"],separators=(",",":")) if r["bounds"] else "null"}',*([f'metadata/datablock = {json.dumps(str(r["properties"].get("dataBlock","")))}'] if interactive else []),'']
+            lines += [f'[node name="{node}" type="{node_class}" parent="." groups=["{group}"]]',f'mesh = ExtResource("{rid}")',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/bounds = {json.dumps(r["bounds"],separators=(",",":")) if r["bounds"] else "null"}',*([f'metadata/object_light = {json.dumps({k:r["object_light"][k] for k in ("ambient","diffuse","directional")},separators=(",",":"))}'] if r.get("object_light") else []),*([f'metadata/datablock = {json.dumps(str(r["properties"].get("dataBlock","")))}'] if interactive else []),'']
             order={slot:i for i,slot in enumerate(drawn["mesh"].get("surface_order",[]))}
             for material in sorted((x for x in drawn.get("materials",[]) if x.get("used_by_surface") and x.get("godot_resource")),key=lambda x:order.get(x["material_slot"],x["material_slot"])):
                 surface_index=order[material["material_slot"]]
@@ -1396,6 +1397,55 @@ def _interactive_texture_index(semantics: dict[str, Any]) -> dict[str, str]:
     return index
 
 
+def _attach_object_lights(records: list[dict[str,Any]], source: Path, archive: Path|None, terrain: dict[str,Any]|None, page_raw: bytes|None,
+                         lm_bound: dict[str,Any], lm_decoded: Any, interior_placements: list[tuple[dict[str,Any],Path]], shape_paths: dict[str,Path],
+                         diagnostics: list[dict[str,Any]]) -> dict[str,Any]:
+    """Give every drawn placement its per-object light (the original's rule, converters/lighting/object_light.py) as r["object_light"].
+
+    Needs the terrain page, the terrain file, the mission's Sun and the shapes' bounds; when one is missing the world carries no
+    object lights and the manifest says why. Cost: O(R) placements plus the interior shells; see object_light_world.compute.
+    """
+    from converters.lighting import object_light as ol, object_light_world as olw, terrain_relight
+    try:
+        if terrain is None or archive is None or page_raw is None: raise terrain_relight.RelightUnavailable("no terrain page, terrain block or source tree")
+        inputs=terrain_relight.read_mission_inputs(source.read_text(errors="replace"))
+        ter=archive/inputs["terrain_file"].removeprefix("~/")
+        samples=decode_ter_v5(ter)["samples"]
+    except (terrain_relight.RelightUnavailable,OSError,ValueError) as error:
+        diagnostics.append({"code":"object_light_unavailable","message":str(error)})
+        return {"status":"unavailable","reason":str(error)}
+    field=ol.TerrainField(samples,inputs["empty"],float(inputs["square_size"]),page_raw)
+    shells=[]
+    for r,path in interior_placements:
+        try:
+            it=read_dif_bytes(path.read_bytes()).detail_levels[0]
+            chunk=lm_bound.get(r["object_id"]); colours=None
+            if chunk is not None and lm_decoded is not None and len(chunk.get("groups",[]))==1 and chunk["group_counts"][0]==len(it.indices):
+                colours=lm_decoded.artifacts[chunk["groups"][0]["normal_file"]]
+            t=r["source_transform"]
+            shell=ol.interior_shell(it.points,it.surfaces,it.indices,colours,(t["position"],t["rotation"][:3],t["rotation"][3],t["scale"]))
+            shell.colours_known=colours is not None
+            shells.append(shell)
+        except (ValueError,OSError,KeyError,IndexError) as error:
+            diagnostics.append({"level":"warning","code":"object_light_interior_skipped","object_id":r["object_id"],"message":str(error)})
+    bounds_cache: dict[str,Any]={}
+    def shape_bounds(record: dict[str,Any]):
+        digest=record["renderable"]["asset_hash"]
+        if digest not in bounds_cache:
+            try: bounds_cache[digest]=tuple(float(v) for v in read_shape_file(shape_paths[digest]).bounds)
+            except Exception: bounds_cache[digest]=None
+        return bounds_cache[digest]
+    lights,stats=olw.compute(records,field=field,shells=shells,sun_ambient=tuple(inputs["ambient"]),sun_colour=tuple(inputs["color"]),shape_bounds=shape_bounds)
+    for r in records:
+        light=lights.get(r.get("object_id"))
+        if light is not None: r["object_light"]=light
+    stats["status"]="available"; stats["interiors_without_colours"]=sum(1 for s in shells if not s.colours_known)
+    if stats["no_ray_hit"] or stats["interior_colours_unavailable"]:
+        diagnostics.append({"level":"warning","code":"object_light_undefined","count":stats["no_ray_hit"]+stats["interior_colours_unavailable"],
+            "message":"the original's sample is uninitialised for these placements (no ray hit) or its interior colours are not reproduced; they carry no object light"})
+    return stats
+
+
 def compile_world(source: str|Path, output: str|Path, records_document: dict[str,Any]|None=None, lightmap_cache: tuple[str|Path,str]|bool|None=None, optimise: str="none") -> dict[str,Any]:
     """Lighting cache: None finds the cache made for the mission (chunk 0 identity) in the source root and falls back
     to the legacy interior scene when it does not bind; a (path, expected SHA-256) pair must bind or raises;
@@ -1422,7 +1472,8 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
     blocker_doc=emit_blockers(doc["records"],world_dir,world)
     blocker_rows={r["object_id"]:r for r in blocker_doc["records"]}
     texture_index=_discover_textures(archive)
-    lm_bound: dict[str,Any]={}; lm_decoded=None; lm_source=None; lm_terrain=None; lm_diagnostics: list[dict[str,Any]]=[]
+    lm_bound: dict[str,Any]={}; lm_decoded=None; lm_source=None; lm_terrain=None; lm_page_raw=None; lm_diagnostics: list[dict[str,Any]]=[]
+    interior_placements: list[tuple[dict[str,Any],Path]]=[]; shape_paths: dict[str,Path]={}
     ordered=[]
     for r in doc["records"]:
         if r["class"] in INTERIOR_CLASSES and "interiorFile" in r.get("properties",{}):
@@ -1438,9 +1489,10 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
             lm_bound,lm_decoded=bind_cache(Path(cache[0]).read_bytes(),cache[1],ordered)
             lm_source={"file":Path(cache[0]).name,"sha256":cache[1],"interior_chunks":len(lm_bound),"discovered":not explicit}
             if terrain is not None and terrain.get("properties",{}).get("squareSize") is not None:
-                from converters.lighting.terrain_lightmap import describe
+                from converters.lighting.terrain_lightmap import describe, terrain_chunk
                 try:
                     lm_terrain=describe(lm_decoded,Path(cache[0]).name,cache[1],float(terrain["properties"]["squareSize"]),str(terrain["properties"].get("terrainFile")))
+                    lm_page_raw=lm_decoded.artifacts[terrain_chunk(lm_decoded)["pages"][0]["rgb_file"]]
                 except ValueError as error:
                     lm_diagnostics.append({"code":"terrain_lightmap_not_emitted","message":str(error)})
         except (ValueError,OSError) as error:
@@ -1454,6 +1506,7 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
         try:
             relit=terrain_relight.relight_page(source,archive)
             lm_terrain=describe_relight(relit,float(terrain["properties"]["squareSize"]),str(terrain["properties"].get("terrainFile")))
+            lm_page_raw=relit.page
             if relit.inputs["unresolved_casters"]:
                 # The relight ran without these objects' shadows; the page differs from the original's by what they would shade.
                 lm_diagnostics.append({"level":"warning","code":"terrain_relight_unresolved_casters","count":relit.inputs["unresolved_casters"],
@@ -1536,7 +1589,7 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
                             r["diagnostics"].append({"level":"info","code":"dif_feature_not_converted","feature":feature,"source_span":r.get("source_span")})
                         if any(abs(float(v)-float(r["transform"]["scale"][0]))>1e-9 for v in r["transform"]["scale"]):
                             r["diagnostics"].append({"level":"warning","code":"interior_non_uniform_scale","source_span":r.get("source_span"),"message":"Godot convex collision under non-uniform scale is approximate."})
-                        r["disposition"]="converted_candidate"; placed_interiors+=1
+                        r["disposition"]="converted_candidate"; placed_interiors+=1; interior_placements.append((r,interior_path))
                         if r["object_id"] in lm_bound:
                             r["interior_lightmaps"]=_instance_lightmaps(r,asset,lm_bound[r["object_id"]],lm_decoded,interior_path,world_dir)
                             if r["interior_lightmaps"]["status"]=="applied": r["interior_renderable"]["scene"]=asset["lightmaps"]["scene"]
@@ -1577,7 +1630,7 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
                     r["asset_id"]=interactive_shape
                 src=safe_asset(ref,archive)
                 if src is None: raise FileNotFoundError("asset reference is missing, unsafe, or outside data/live_assets")
-                digest=sha(src)
+                digest=sha(src); shape_paths.setdefault(digest,src)
                 if digest not in asset_cache:
                     try:
                         asset_cache[digest]=export_dts(src,str(ref),world_dir,texture_index)
@@ -1641,6 +1694,7 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
             r["diagnostics"].append({"level":"warning","code":"unsupported_class_semantics","source_span":r.get("source_span"),"message":"Source metadata retained; no renderable semantics are claimed."})
         records.append(r)
     diagnostics.extend(blocker_doc["diagnostics"])
+    object_light_stats=_attach_object_lights(records,source,archive,terrain,lm_page_raw,lm_bound,lm_decoded,interior_placements,shape_paths,diagnostics)
     records_path=world_dir/"world_object_records.json"
     records_doc={"schema":"ovu.world-object-records.v2","world_id":world,"source":doc["source"],"records":records,"diagnostics":doc.get("diagnostics",[])}
     records_path.write_bytes(canonical(records_doc))
@@ -1651,7 +1705,7 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
     if actual!=placed+placed_liquids: raise AssertionError("scene placement count diverges from converted geometry")
     scene_interiors=scene.read_text(encoding="utf-8").count('groups=["placed_interior"]')
     if scene_interiors!=placed_interiors: raise AssertionError("scene interior placement count diverges from converted interiors")
-    manifest={"schema":SCHEMA,"world_id":world,"source_file":source.name,"source_hash":full_hash,"chunk_key_frame":"floor(source_x/256):floor(source_y/256)=floor(godot_x/256):floor(-godot_z/256)","source_object_count":len(records),"metadata_accounted_count":len(records),"actually_placed_geometry_count":actual,"actually_placed_liquid_count":placed_liquids,"actually_placed_interior_count":placed_interiors,"interior_record_count":sum(r["class"] in INTERIOR_CLASSES for r in records),"renderable_asset_count":sum(1 for a in asset_cache.values() if "error" not in a and not a.get("conversion_blockers")),"interior_asset_count":sum(1 for a in dif_cache.values() if "error" not in a and not a.get("conversion_blockers")),"retained_interior_asset_count":len(interior_cache),"blocked_record_count":sum(r.get("disposition")=="blocked" for r in records),"unsupported_record_count":sum(r.get("disposition")=="unsupported" for r in records),"world_scene":scene.name,"world_scene_sha256":sha(scene),"records_file":records_path.name,"records_sha256":sha(records_path),"diagnostics":diagnostics,"interior_lightmaps":{"terrain_lightmap":("terrain_lightmap/terrain_lightmap.json" if lm_terrain is not None else None),"terrain_origin":(lm_terrain[0]["source"]["origin"] if lm_terrain is not None else None),"cache":lm_source,"applied_count":sum(1 for r in records if (r.get("interior_lightmaps") or {}).get("status")=="applied")},"deduplicated_assets":[{"sha256":k,"status":"blocked" if "error" in v or v.get("conversion_blockers") else "converted","error":v.get("error"),"conversion_blockers":v.get("conversion_blockers",[])} for k,v in sorted(asset_cache.items())],"deduplicated_interiors":[{"sha256":k,"status":"blocked" if "error" in v or v.get("conversion_blockers") else "converted","source_reference":v.get("source",{}).get("reference"),"error":v.get("error"),"conversion_blockers":v.get("conversion_blockers",[]),"skipped_features":v.get("reader",{}).get("skipped_features",[]),"orientation":v.get("mesh",{}).get("orientation"),"collision_shapes":v.get("collision",{}).get("shape_count")} for k,v in sorted(dif_cache.items())],"retained_interior_assets":[v for _,v in sorted(interior_cache.items())],"dif_reader_attribution":"converters/interiors/dif reader ported from HiGuyMB/dif (BSD-3-Clause); see tools/third_party/higuy_dif/NOTICE"}
+    manifest={"schema":SCHEMA,"world_id":world,"source_file":source.name,"source_hash":full_hash,"chunk_key_frame":"floor(source_x/256):floor(source_y/256)=floor(godot_x/256):floor(-godot_z/256)","source_object_count":len(records),"metadata_accounted_count":len(records),"actually_placed_geometry_count":actual,"actually_placed_liquid_count":placed_liquids,"actually_placed_interior_count":placed_interiors,"interior_record_count":sum(r["class"] in INTERIOR_CLASSES for r in records),"renderable_asset_count":sum(1 for a in asset_cache.values() if "error" not in a and not a.get("conversion_blockers")),"interior_asset_count":sum(1 for a in dif_cache.values() if "error" not in a and not a.get("conversion_blockers")),"retained_interior_asset_count":len(interior_cache),"blocked_record_count":sum(r.get("disposition")=="blocked" for r in records),"unsupported_record_count":sum(r.get("disposition")=="unsupported" for r in records),"world_scene":scene.name,"world_scene_sha256":sha(scene),"records_file":records_path.name,"records_sha256":sha(records_path),"diagnostics":diagnostics,"object_lights":object_light_stats,"interior_lightmaps":{"terrain_lightmap":("terrain_lightmap/terrain_lightmap.json" if lm_terrain is not None else None),"terrain_origin":(lm_terrain[0]["source"]["origin"] if lm_terrain is not None else None),"cache":lm_source,"applied_count":sum(1 for r in records if (r.get("interior_lightmaps") or {}).get("status")=="applied")},"deduplicated_assets":[{"sha256":k,"status":"blocked" if "error" in v or v.get("conversion_blockers") else "converted","error":v.get("error"),"conversion_blockers":v.get("conversion_blockers",[])} for k,v in sorted(asset_cache.items())],"deduplicated_interiors":[{"sha256":k,"status":"blocked" if "error" in v or v.get("conversion_blockers") else "converted","source_reference":v.get("source",{}).get("reference"),"error":v.get("error"),"conversion_blockers":v.get("conversion_blockers",[]),"skipped_features":v.get("reader",{}).get("skipped_features",[]),"orientation":v.get("mesh",{}).get("orientation"),"collision_shapes":v.get("collision",{}).get("shape_count")} for k,v in sorted(dif_cache.items())],"retained_interior_assets":[v for _,v in sorted(interior_cache.items())],"dif_reader_attribution":"converters/interiors/dif reader ported from HiGuyMB/dif (BSD-3-Clause); see tools/third_party/higuy_dif/NOTICE"}
     manifest["semantic_records"]={"file":"world_semantics.json","sha256":sha(semantics_path),"schema":semantics["schema"],"counts":semantics["counts"],"error_count":sum(d["level"]=="error" for d in semantics["diagnostics"])}
     manifest["blocker_colliders"]={"records_file":"blockers/blockers.json","records_sha256":sha(world_dir/"blockers/blockers.json"),"scene":blocker_doc["scene"],"scene_sha256":blocker_doc["scene_sha256"],"source_count":blocker_doc["source_count"],"converted_count":blocker_doc["converted_count"],"activation":blocker_doc["activation"]}
     report_path=world_dir/optimisation_passes.REPORT_FILE
