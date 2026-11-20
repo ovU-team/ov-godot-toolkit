@@ -11,7 +11,8 @@ import re
 import unittest
 from pathlib import Path
 
-SHADERS = [Path(__file__).resolve().parents[2] / "runtime" / "resources" / "shaders" / name for name in ("source_terrain.gdshader", "source_terrain_lightmap.gdshader")]
+# The sampling lives in the include both shader files share; each file is checked as written, so a sampler added to one file alone is seen too.
+SHADERS = [Path(__file__).resolve().parents[2] / "runtime" / "resources" / "shaders" / name for name in ("source_terrain.gdshader", "source_terrain_lightmap.gdshader", "source_terrain_unlit.gdshaderinc")]
 
 
 def samplers(text):
