@@ -15,7 +15,7 @@ import sys
 import tempfile
 from typing import Any, Callable, Sequence
 
-EXPECTED_RUNTIME_VERSION = "0.51.0-dev.21"
+EXPECTED_RUNTIME_VERSION = "0.100.0-dev.1"
 EXPECTED_PRECISION = "single"
 EXPECTED_CONSUMERS = ("native-consumer-a", "native-consumer-b")
 CONSUMER_FILES = ("project.godot", "verify.gd", "runtime-pin.json")

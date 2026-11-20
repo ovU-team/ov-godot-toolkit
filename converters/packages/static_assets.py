@@ -1467,7 +1467,9 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
                 reconcile_chunk_key(r)
                 if consumer_root is None:
                     raise ValueError("world asset liquid conversion requires output inside a prepared Godot consumer project")
-                liquid=convert_water_block(r,archive,world_dir,consumer_root)
+                terrain_block=next((x for x in doc["records"] if x["class"]=="ClientEditTerrainBlock"),None)
+                square_size=float(terrain_block["properties"]["squareSize"]) if terrain_block and terrain_block.get("properties",{}).get("squareSize") is not None else None
+                liquid=convert_water_block(r,archive,world_dir,consumer_root,square_size)
                 r["liquid_renderable"]={key:liquid[key] for key in ("schema","material_resource","plane","material_mapping","animation","source_texture")}
                 r["liquid_renderable"]["transform"]=liquid["plane"]["transform"]
                 r["liquid_renderable"]["raw_source_transform"]=r["transform"]

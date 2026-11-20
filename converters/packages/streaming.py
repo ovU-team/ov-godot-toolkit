@@ -356,6 +356,7 @@ class ImportProvenanceError(ValueError):
 # variants/ (metadata of the retextured mesh variants) is converter output only: the scene, catalog and static
 # collision never read it, and the variant mesh, materials and textures it describes live under renderables/.
 PACKAGED_WORLD_ASSET_DIRS = ("assets", "renderables", "collisions", "interior_assets", "interior_renderables", "interior_lightmaps", "terrain_lightmap", "liquids", "blockers", "sky")
+LIQUID_SHADERS = ("water_block.gdshader", "water_block_depth_mask.gdshader")  # classic (UseDepthMask 0) and depth-mask liquid shaders
 GODOT_HOST_SIDECARS = (".import", ".uid")
 
 
@@ -513,7 +514,7 @@ def _package_plan(world: str, root: Path, project_root: Path, manifest7: dict[st
     # Dependency detection only; the record document itself is validated where it is compiled.
     records8 = json.loads((asset_dir / "world_object_records.json").read_text()).get("records", [])
     if any(record.get("liquid_renderable") for record in records8):
-        packaged.append(root / "scripts/source_liquids/water_block.gdshader")
+        packaged.extend(root / "scripts/source_liquids" / name for name in LIQUID_SHADERS)
     if any(record.get("renderable", {}).get("mesh", {}).get("uv_animation") for record in records8):
         packaged.append(root / "scripts/source_liquids/dts_uv_animation.gd")
     products: set[str] = set()
@@ -562,7 +563,7 @@ def _package_sources(world: str, root: Path, manifest7: dict[str, Any]) -> list[
             packaged.append(source)
     records = json.loads((asset_dir / "world_object_records.json").read_text()).get("records", [])
     if any(record.get("liquid_renderable") for record in records):
-        packaged.append(root / "scripts/source_liquids/water_block.gdshader")
+        packaged.extend(root / "scripts/source_liquids" / name for name in LIQUID_SHADERS)
     if any(record.get("renderable", {}).get("mesh", {}).get("uv_animation") for record in records):
         packaged.append(root / "scripts/source_liquids/dts_uv_animation.gd")
     return packaged

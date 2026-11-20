@@ -62,6 +62,8 @@ if(OV_BUILD_EXTENSION)
   add_library(ov_toolkit SHARED runtime/godot/register_types.cpp ${OV_CONTROL_SOURCES} ${OV_ADAPTER_SOURCES} ${OV_NETWORK_SOURCES} ${OV_CONTENT_SOURCES} ${OV_MOTION_SOURCES} ${OV_RENDERING_SOURCES})
   target_include_directories(ov_toolkit PRIVATE "${OV_CONTROLS_DIR}" "${OV_CORE_ADAPTER_DIR}" "${OV_NETWORK_DIR}" "${OV_CONTENT_DIR}" "${OV_MOTION_DIR}" "${OV_RENDERING_DIR}")
   target_link_libraries(ov_toolkit PRIVATE godot-cpp)
+  # The runtime reports this version in join and travel (runtime/godot/network/client_identity.hpp).
+  target_compile_definitions(ov_toolkit PRIVATE OV_RUNTIME_VERSION="${OV_SOFTWARE_VERSION}")
   if(TARGET ov_core)
     target_link_libraries(ov_toolkit PRIVATE ov_core)
   endif()
