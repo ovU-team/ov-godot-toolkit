@@ -99,7 +99,11 @@ def convert_water_block(record: dict[str, Any], archive_root: Path, world_dir: P
     texture_hash, texture_path = _copy_liquid_texture(props.get("surfaceTexture"), archive_root, world_dir, "surface_texture")
     ref = props["surfaceTexture"]
     asset_dir = texture_path.parent
-    shader_path = project_root / "scripts/source_liquids/water_block.gdshader"
+    # Two client shaders: the original's simple path (UseDepthMask 0) and the depth-mask path.
+    # The original's default for a missing UseDepthMask is not established in the research, so a
+    # block without the field takes the depth-mask shader (the shader the client had before).
+    classic = "UseDepthMask" in props and not float(props["UseDepthMask"])
+    shader_path = project_root / ("scripts/source_liquids/" + ("water_block.gdshader" if classic else "water_block_depth_mask.gdshader"))
     material_path = asset_dir / ("material-" + str(record["object_id"]) + ".tres")
     opacity = float(props.get("surfaceOpacity", 1.0))
     clamp_diagnostics = []

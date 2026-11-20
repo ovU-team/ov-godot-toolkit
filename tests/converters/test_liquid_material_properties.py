@@ -75,6 +75,31 @@ class TestLiquidMaterialProperties(unittest.TestCase):
         self.assertIn("shader_parameter/surface_opacity = 1\n", material)
         self.assertIn("surface_opacity_clamped", [d["code"] for d in result["diagnostics"]])
 
+    def test_shader_follows_use_depth_mask(self):
+        """Protects: UseDepthMask 0 points the material at the classic shader, 1 at the depth-mask shader,
+        and a missing field at the depth-mask shader (the original's default is not established).
+        Truth: HubDay river blocks and Volcano_Island lava hold UseDepthMask 0 in the original mission;
+        the oceans hold 1 (85 of 207 blocks use 0)."""
+        for extra, expected in (({"UseDepthMask": 0}, "water_block.gdshader"),
+                                ({"UseDepthMask": 1}, "water_block_depth_mask.gdshader"),
+                                ({}, "water_block_depth_mask.gdshader")):
+            _, material, _ = self._convert(_record(**extra), with_env=False)
+            self.assertIn('path="res://scripts/source_liquids/' + expected + '"', material)
+
+    def test_streaming_package_ships_both_liquid_shaders(self):
+        """Protects: a world with a liquid packages both shaders, so either material resolves in the pack.
+        Truth: the client ships water_block.gdshader and water_block_depth_mask.gdshader (hand-derived)."""
+        import json
+        from converters.packages import streaming
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            asset_dir = root / f"generated/{streaming.WORLD}/w"
+            asset_dir.mkdir(parents=True)
+            (asset_dir / "world_object_records.json").write_text(json.dumps({"records": [{"liquid_renderable": {"schema": "x"}}]}))
+            (asset_dir / "placement_manifest.json").write_text("{}")
+            names = {p.name for p in streaming._package_sources("w", root, {})}
+        self.assertTrue({"water_block.gdshader", "water_block_depth_mask.gdshader"} <= names)
+
 
 if __name__ == "__main__":
     unittest.main()
