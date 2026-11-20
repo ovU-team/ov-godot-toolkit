@@ -10,8 +10,11 @@ import struct
 import zlib
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-MAX_DECODED_BYTES = 256 * 1024 * 1024
 MAX_PAGE_PIXELS = 4096 * 4096
+# The original reads a cache with no size cap, so none is imposed here. Hostile input stays bounded by what the file
+# itself declares and then delivers: each page by its own width * height (at most MAX_PAGE_PIXELS), each interior payload
+# by the group counts it states, and the artifacts of the whole cache by the sum of those declared sizes (decode_lightmap's
+# `allowed`). DEFLATE cannot deliver more than 1032 bytes per compressed byte, so a file of S bytes decodes to O(1032 * S).
 MAX_ITEMS = 1_000_000
 
 
@@ -67,6 +70,38 @@ def inflate_exact(data: bytes, wbits: int, limit: int, label: str) -> bytes:
         if not stream.eof or stream.unused_data:
             raise LightmapError(f"{label}: incomplete stream or trailing compressed data")
         return raw
+    except zlib.error as exc:
+        raise LightmapError(f"{label}: invalid compressed stream: {exc}") from exc
+
+
+def inflate_interior_payload(compressed: bytes, label: str) -> bytes:
+    """Raw DEFLATE of an interior chunk's tail, bounded by the sizes the stream states about itself.
+
+    The tail is flag u32, count u32, count group sizes, then for each group size * 4 bytes of normals and, with the
+    flag, a copy word and (copy 0) another size * 4 bytes of alarm colours (0x65c240). The first 8 + 4 * count bytes
+    are inflated first, the rest is limited to what those sizes allow, so a stream that claims more than it can
+    deliver, or more than the declared groups hold, is refused before it is expanded.
+    Cost: O(R) time and memory for R inflated bytes, R at most 8 + 8 * count + 8 * sum(sizes).
+    """
+    try:
+        stream = zlib.decompressobj(-15)
+        head = stream.decompress(compressed, 8)
+        if len(head) < 8:
+            raise LightmapError(f"{label}: truncated tail header")
+        flag, count = struct.unpack("<II", head)
+        if count > MAX_ITEMS:
+            raise LightmapError(f"{label}: invalid group count {count}")
+        words = stream.decompress(stream.unconsumed_tail, 4 * count) if count else b""  # max_length 0 would mean unbounded
+        if len(words) < 4 * count:
+            raise LightmapError(f"{label}: truncated group sizes")
+        sizes = struct.unpack(f"<{count}I", words)
+        allowed = sum(sizes) * 4 * (2 if flag else 1) + (4 * count if flag else 0)
+        rest = stream.decompress(stream.unconsumed_tail, allowed + 1)
+        if len(rest) > allowed or stream.unconsumed_tail:
+            raise LightmapError(f"{label}: stream holds more than its group counts declare")
+        if not stream.eof or stream.unused_data:
+            raise LightmapError(f"{label}: incomplete stream or trailing compressed data")
+        return head + words + rest
     except zlib.error as exc:
         raise LightmapError(f"{label}: invalid compressed stream: {exc}") from exc
 
@@ -174,7 +209,8 @@ class DecodedLightmap:
 def decode_lightmap(data: bytes, source_name: str = "") -> DecodedLightmap:
     """Decode v19 PNG/raw-DEFLATE; reject unexplained bytes or unsupported variants.
 
-    Limits bound count/decompression allocation. Identity/array/group semantics
+    Limits bound count/decompression allocation by what the file declares (see the module header); there is no fixed
+    total cap. Memory is O(P + G) for P declared page pixels and G declared group bytes. Identity/array/group semantics
     are not inferred from successful byte framing.
     """
     reader = Reader(data)
@@ -187,17 +223,21 @@ def decode_lightmap(data: bytes, source_name: str = "") -> DecodedLightmap:
     artifacts: dict[str, bytes] = {}
     chunks = []
     decoded_bytes = 0
+    allowed = 0  # artifact bytes the file has declared so far (its page areas and payload sizes)
 
     def add_artifact(path: str, payload: bytes) -> str:
         nonlocal decoded_bytes
         decoded_bytes += len(payload)
-        if decoded_bytes > MAX_DECODED_BYTES:
-            reader.fail("total decoded artifact limit exceeded")
+        if decoded_bytes > allowed:
+            reader.fail("decoded artifacts exceed the sizes the file declares")
         artifacts[path] = payload
         return path
 
     def page(ordinal: int, index: int, is_terrain: bool = False) -> dict:
+        nonlocal allowed
         meta, png, rgb = read_png(reader)
+        # png file, rgb8 page, and the terrain page's packed u16 words: 1 + 3 + 2 bytes per declared pixel at most.
+        allowed += len(png) + 5 * meta["width"] * meta["height"]
         prefix = f"chunks/{ordinal:03d}/page-{index:03d}"
         meta["png_file"] = add_artifact(prefix + ".png", png)
         meta["rgb_file"] = add_artifact(prefix + ".rgb8", rgb)
@@ -240,7 +280,9 @@ def decode_lightmap(data: bytes, source_name: str = "") -> DecodedLightmap:
             compressed_size = reader.u32()
             compressed_start = reader.pos
             compressed = reader.take(compressed_size)
-            raw = inflate_exact(compressed, -15, MAX_DECODED_BYTES - decoded_bytes, "interior raw DEFLATE")
+            raw = inflate_interior_payload(compressed, "interior raw DEFLATE")
+            # payload.bin, plus the group files cut from it (normals and alarm copies, at most the payload again twice over).
+            allowed += 3 * len(raw)
             tail = Reader(raw, f"chunk[{ordinal}] decompressed")
             flag = tail.u32()
             if flag not in (0, 1):

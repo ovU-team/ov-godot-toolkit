@@ -203,10 +203,41 @@ class DecoderTests(unittest.TestCase):
                 lm.decode_lightmap(cache(interior(raw)))
 
     def test_resource_limits(self):
-        with patch.object(lm, "MAX_DECODED_BYTES", 4), self.assertRaises(lm.LightmapError):
-            lm.decode_lightmap(cache(interior()))
+        with self.assertRaisesRegex(lm.LightmapError, "declare"):
+            # one declared group of 2 words, but the stream holds 3 words of normals: more than its counts allow
+            lm.decode_lightmap(cache(interior(u32(0, 1, 2) + bytes(12))))
         with self.assertRaisesRegex(lm.LightmapError, "limit"):
             lm.inflate_exact(zlib.compress(b"x"*100), 15, 2, "test")
+
+    def test_no_fixed_total_cap_and_a_large_declared_payload_decodes(self):
+        """Protects: the decoder has no fixed byte cap (the original has none), so a cache with a large declared payload
+        decodes, and its memory follows the sizes the file declares.
+        Truth: the original reader 0x65c240 reads every group the stream declares; the declared size here is hand-built:
+        3 groups of 2,097,152 words = 8 MiB of normals each, 24 MiB payload; a derived bound must pass it at any size
+        (the 321 MB Japan_Housing cache is the corpus case below)."""
+        self.assertFalse(hasattr(lm, "MAX_DECODED_BYTES"))
+        words = 2_097_152
+        raw = u32(0, 3, words, words, words) + bytes(3 * words * 4)
+        decoded = lm.decode_lightmap(cache(interior(raw)))
+        self.assertEqual([g["count"] for g in decoded.inventory["chunks"][0]["groups"]], [words] * 3)
+
+    def test_declared_counts_the_stream_cannot_deliver_are_refused(self):
+        """Protects: a hostile stream that claims huge groups but delivers a few bytes is refused without allocating them.
+        Truth: DEFLATE's end-of-stream marker; the claim is 0xffffffff words in one group, the delivery is 4 bytes."""
+        with self.assertRaises(lm.LightmapError):
+            lm.decode_lightmap(cache(interior(u32(0, 1, 0xffffffff) + b"\0\0\0\0")))
+
+    @unittest.skipUnless(os.environ.get("OV_UNB057_ROOT"), "OV_UNB057_ROOT is not set: the 2015 corpus (the Japan_Housing cache, 321 MB decoded) is not mounted")
+    def test_japan_housing_cache_decodes(self):
+        """Protects: the largest original cache (187 interiors) decodes.
+        Truth: the corpus cache whose chunk 0 identity equals ~crc32(Japan_Housing mission) ^ 19."""
+        from converters.packages.static_assets import _discover_lightmap_cache
+        base = Path(os.environ["OV_UNB057_ROOT"])
+        mission = next((base / "server/data").glob("Japan_Housing*.mis"))
+        found = _discover_lightmap_cache(mission, base)
+        self.assertIsNotNone(found)
+        decoded = lm.decode_lightmap(found[0].read_bytes())
+        self.assertEqual(sum(1 for c in decoded.inventory["chunks"] if c["kind"] == "interior"), 187)
 
     def test_cli_new_directory_artifacts_and_source_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:
