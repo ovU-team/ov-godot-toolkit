@@ -17,6 +17,7 @@
 // Environment: OV_LEVEL (default 1), OV_EMPTY (empty-square mask), OV_SPLITS = $pref::sceneLighting::terrainAllowLexelSplits (0 or 1),
 //   OV_DUMP = file for our page. MASK.bin: 512*512 bytes, 1 = lexel within reach of an interior (report only).
 //   OV_LIGHT_MASK = file from tools/lighting/dump_light_mask.py (bit 0 = within the radius of a static point light), report only.
+#include "los_pose.hpp"
 #include "replicator_order.hpp"
 #include "replicator_seed.hpp"
 #include "native_core/interior_ray.hpp"
@@ -98,6 +99,8 @@ int main(int argc, char **argv) {
     struct Replicator { int shape; std::int32_t seed{}; std::vector<float> v; };  // 33 settings numbers (seed kept exact), 12 rows, 6 bounds (see replicator_line in export_shadow_scene.py)
     std::vector<Replicator> replicators;
     std::map<int, std::vector<LosHull>> los_shapes;
+    std::map<int, std::map<int, LosAnimation>> los_anims;  // shape id -> mesh index -> its "root" sequence (LANIM lines)
+    std::string world;                                     // the WORLD line: seeds the phases of animated meshes
     std::vector<SceneLight> scene_lights;
     std::map<int, std::vector<InteriorShadowSurface>> interior_files;
     std::map<int, InteriorBsp> interior_bsps;
@@ -149,6 +152,12 @@ int main(int argc, char **argv) {
                     }
                     list.push_back(build_los_hull(tri));
                 }
+            } else if (word == "WORLD") {
+                is >> world;
+            } else if (word == "LANIM") {
+                int id = 0, mesh = 0;
+                LosAnimation a = read_los_animation(is, f, id, mesh);
+                los_anims[id][mesh] = std::move(a);
             } else if (word == "LIGHT") {
                 SceneLight l;
                 for (float &v : l.v) { if (!(is >> v)) break; }
@@ -243,6 +252,11 @@ int main(int argc, char **argv) {
         std::vector<Aabb> ray_boxes, interior_boxes;
         for (const Caster &c : casters) ray_boxes.push_back(box_of(c));
         for (const Caster &c : interior_casters) interior_boxes.push_back(box_of(c));
+        // Phase of each caster's "root" sequence (los_phase): mission statics by their index in the scene, replicated shapes when created.
+        // OV_LOS_POSE=off poses every line-of-sight mesh at its rest pose (the behaviour before the animated pose, a diagnostic).
+        std::vector<double> phases;
+        for (std::size_t ci = 0; ci < casters.size(); ++ci) phases.push_back(los_phase(world, 0, static_cast<int>(ci), 0));
+        const bool pose_los = !(std::getenv("OV_LOS_POSE") && std::string(std::getenv("OV_LOS_POSE")) == "off");
         const auto cast_statics = [&](const float start[3], const float end[3], double &best_t, ReplicatorRayHit &hit) {
             bool found = false;
             for (std::size_t ci = 0; ci < casters.size(); ++ci) {
@@ -265,9 +279,16 @@ int main(int argc, char **argv) {
                 bool got = false;
                 LosHullHit h;
                 const LosHull *last = nullptr;
-                for (const LosHull &hull : lit->second) {
+                const auto anims = pose_los ? los_anims.find(casters[ci].shape) : los_anims.end();
+                for (std::size_t mi = 0; mi < lit->second.size(); ++mi) {
+                    const LosHull &hull = lit->second[mi];
+                    const LosAnimation *anim = nullptr;
+                    if (anims != los_anims.end()) {
+                        const auto ait = anims->second.find(static_cast<int>(mi));
+                        if (ait != anims->second.end()) anim = &ait->second;
+                    }
                     LosHullHit one;
-                    if (los_hull_cast(hull, ls, le, one) && one.t <= 1.0) { h = one; got = true; last = &hull; }
+                    if (los_hull_cast_posed(hull, anim, phases[ci], ls, le, one) && one.t <= 1.0) { h = one; got = true; last = &hull; }
                 }
                 if (got && h.t < best_t) {
                     const LosHull &hull = *last;
@@ -397,8 +418,12 @@ int main(int argc, char **argv) {
             for (int row = 0; row < 3; ++row) for (int k = 0; k < 4; ++k) s.transform[row][k] = v[33 + row * 4 + k];
             // Each shape is in the container (0x68ab90) once created, so the next cast can hit it.
             if (const char *sk = std::getenv("OV_REPL_SKIPDRAWS")) s.skip_draws = static_cast<std::uint32_t>(std::atoi(sk));  // a diagnostic
+            int placed_index = 0;
             const auto made = create_replicated_shapes(s, cast, [&](const ReplicatedShape &shape) {
                 Caster c;
+                phases.push_back(los_phase(world, 1, repl_index, placed_index));
+                if (std::getenv("OV_LOS_PHASES") && los_anims.count(r.shape)) std::printf("los phase: replicator %d shape %d scene shape %d phase %.6f\n", repl_index, placed_index, r.shape, phases.back());
+                ++placed_index;
                 c.shape = r.shape;
                 for (int row = 0; row < 3; ++row) for (int k = 0; k < 4; ++k) c.v[row * 4 + k] = shape.transform[row][k];
                 for (int k = 0; k < 3; ++k) { c.v[12 + k] = shape.scale[k]; c.v[15 + k] = v[45 + k]; c.v[18 + k] = v[48 + k]; }
