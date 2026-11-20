@@ -369,8 +369,9 @@ int main(int argc, char **argv) {
         };
         const char *only_env = std::getenv("OV_REPL_ONLY");  // a diagnostic: only the replicator with this index (0 based, in the scene's order)
         int repl_index = 0;
-        // Creation order: StartClientReplication (0x4d2550) walks fxReplicatorSet from first to last (machine code: iterator 0x689370 pushes the first member, 0x688870 advances by 4, loop 0x4d25b0), and RenewShapes (0x4d2420) runs on all client replicators
-        // regardless of Interactions (unconfirmed: that server-side shapes clear ScopeAlways). OV_REPL_ORDER = forward (default, the original's), reverse or server_first (Interactions 1 in order, then the rest reversed); the last two are diagnostics with no basis in the original.
+        // Creation order: the client's replicator set order from the server's ghost-always send order (see replication_order: activateGhosting 0x5e7c30 / 0x5e6010 queue the objects last to first, arrival order 0x5e7e70 -> 0x4d2460),
+        // walked first to last by StartClientReplication (0x4d2550). RenewShapes (0x4d2420) runs on all client replicators regardless of Interactions (unconfirmed: that server-side shapes clear ScopeAlways).
+        // OV_REPL_ORDER unset or "ghost" is that order; "file", "reverse", "server_first" and "list:i,j,k" are diagnostics.
         std::vector<bool> server_side;
         for (const Replicator &r : replicators) server_side.push_back(r.v[32] != 0.0f);
         const std::vector<int> order = replication_order(replicators.size(), std::getenv("OV_REPL_ORDER"), server_side);
