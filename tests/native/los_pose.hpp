@@ -20,7 +20,7 @@
  * poses the nodes (0x616a80) and moves the ray into each piece's node space (0x617260) before the hull test (0x6202b0), so a placement ray sees the
  * mesh in the pose of that moment.
  *
- * Recorded deviation (the maintainer's decision of 2026-11-20): the original's start position comes from a random generator shared by the whole
+ * Recorded deviation (ovU-meta deviations/ "seeded animated-shape phase"): the original's start position comes from a random generator shared by the whole
  * session and the thread also advances in real time before placement, so it varies from run to run. Here the position of each placed shape is one
  * fixed value from los_phase (a seeded generator over the world name and the shape's identity) and the thread does not advance.
  *
