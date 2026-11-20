@@ -196,7 +196,17 @@ Engine-independent C++ checks build without Godot:
 ```bash
 c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/runtime_test.cpp -o runtime_test && ./runtime_test
 c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/ordered_workers_test.cpp -o ordered_workers_test && ./ordered_workers_test
+c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/terrain_relight_test.cpp -o terrain_relight_test && ./terrain_relight_test
+c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/terrain_shadow_squares_test.cpp -o terrain_shadow_squares_test && ./terrain_shadow_squares_test
+c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/terrain_object_shadow_test.cpp -o terrain_object_shadow_test && ./terrain_object_shadow_test
+c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/terrain_interior_shadow_test.cpp -o terrain_interior_shadow_test && ./terrain_interior_shadow_test
+c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/terrain_point_light_test.cpp -o terrain_point_light_test && ./terrain_point_light_test
+c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/native/terrain_los_hull_test.cpp -o terrain_los_hull_test && ./terrain_los_hull_test
 ```
+
+`tests/native/terrain_relight_compare.cpp` measures the terrain sun relight against an original `.lm`
+terrain page (inputs from `tools/lighting/dump_terrain_reference.py` and `dump_object_mask.py`);
+`terrain_relight_bench.cpp` times the page and streamed outputs and counts their heap.
 
 Godot-side native tests (`tests/native*/test_*.gd`) run headless in a project
 that has the packaged `addons/ov_toolkit` and a `project.godot`, for example
