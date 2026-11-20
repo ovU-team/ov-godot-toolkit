@@ -1,0 +1,69 @@
+"""compile_world gives every world a terrain page: the matching cache's, or the original's relight when none matches."""
+import json
+import shutil
+import struct
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+from converters.packages.static_assets import compile_world
+from tests.converters.test_terrain_relight import MISSION
+
+needs_compiler = unittest.skipUnless(shutil.which("c++"), "no C++ compiler on PATH: the relight program cannot be built")
+
+
+def build(ter=True, with_cache=False):
+    root = Path(tempfile.mkdtemp())
+    (root / "data/live_assets/engine/terrain").mkdir(parents=True)
+    (root / "server/datablocks").mkdir(parents=True)
+    (root / "server/datablocks/light_objects.cs").write_text("// no light datablocks\n")
+    if ter:
+        (root / "data/live_assets/engine/terrain/t_ter_1.ter").write_bytes(b"\0" + bytes(131072) + bytes(8))
+    text = MISSION % ("0", "45", "")
+    mission = root / "server/data/W.mis"  # the world id is the file name as the converter derives it
+    mission.parent.mkdir(parents=True)
+    mission.write_text(text)
+    if with_cache:  # a cache made for another mission: chunk 0 identity differs, so it must not bind
+        other = struct.pack("<4I", 19, 1, 0, ((zlib.crc32(b"another mission") ^ 0xffffffff) ^ 19) & 0xffffffff)
+        (root / "data/live_assets/engine/terrain/stale_ter_1.lm").write_bytes(other)
+    return root, mission
+
+
+class WorldTerrainPageTests(unittest.TestCase):
+    """Protects: a world with no matching cache ships a terrain page made by the original's relight, and says it did; a world whose
+    relight cannot run names the missing input and ships no page (nothing stands in for it).
+    Truth: the original relights and saves when chunk 0 differs from ~crc32(mission) ^ 19 (0x654550, 0x65b550, 0x657c80); the flat
+    ground under a 45 degree sun with ambient 0.2 packs to 5-bit 28 in every channel (hand-derived in test_terrain_relight.py), so the
+    page's largest raw channel is 28.
+    """
+    @needs_compiler
+    def test_no_matching_cache_is_relit(self):
+        for with_cache in (False, True):
+            with self.subTest(stale_cache_present=with_cache):
+                root, mission = build(with_cache=with_cache)
+                out = Path(tempfile.mkdtemp())
+                compile_world(mission, out)
+                folder = out / "W.mis/terrain_lightmap"
+                record = json.loads((folder / "terrain_lightmap.json").read_text())
+                if record.get("status") == "unavailable" and "dtslib" in record.get("reason", ""):
+                    self.skipTest("dtslib is not importable: " + record["reason"])
+                self.assertEqual(record["status"], "available", record)
+                self.assertEqual(record["source"]["origin"], "relight")
+                self.assertEqual(record["page"]["raw_channel_max"], 28)
+                self.assertTrue((folder / "page.png").is_file())
+
+    def test_a_relight_that_cannot_run_names_its_input_and_ships_no_page(self):
+        root, mission = build(ter=False)
+        out = Path(tempfile.mkdtemp())
+        compile_world(mission, out)
+        folder = out / "W.mis/terrain_lightmap"
+        record = json.loads((folder / "terrain_lightmap.json").read_text())
+        self.assertEqual(record["status"], "unavailable")
+        self.assertIn("t_ter_1.ter", record["reason"])
+        self.assertNotIn("fallback", record)
+        self.assertFalse((folder / "page.png").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

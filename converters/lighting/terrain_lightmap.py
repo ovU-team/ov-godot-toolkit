@@ -74,19 +74,41 @@ def terrain_chunk(decoded) -> dict:
 
 
 def describe(decoded, cache_name: str, cache_sha256: str, square_size: float, terrain_file: str) -> tuple[dict, bytes]:
+    """The record and PNG of the terrain page a matching cache holds (origin "cache")."""
     from converters.lighting.interior_lightmaps import png_rgb
     chunk = terrain_chunk(decoded)
     page = chunk["pages"][0]
     raw = decoded.artifacts[page["rgb_file"]]
     if (page["width"], page["height"]) != (PAGE_SIZE, PAGE_SIZE) or len(raw) != PAGE_SIZE * PAGE_SIZE * 3:
         raise ValueError("terrain page is not 512 x 512 RGB8")
+    source = {"origin": "cache", "cache": cache_name, "sha256": cache_sha256, "chunk": chunk["ordinal"], "span": chunk["span"],
+              "terrain_file": terrain_file}
+    return _document(source, raw, page["rgb_sha256"], square_size), png_rgb(PAGE_SIZE, PAGE_SIZE, expand_page(raw))
+
+
+def describe_relight(relit, square_size: float, terrain_file: str) -> tuple[dict, bytes]:
+    """The record and PNG of a page the original's relight produced for a world with no matching cache (origin "relight").
+
+    `relit` is a terrain_relight.RelightResult; its page holds B, G, R bytes of 5-bit values exactly as a cache's terrain chunk does.
+    """
+    import hashlib
+    from converters.lighting.interior_lightmaps import png_rgb
+    raw = relit.page
+    if len(raw) != PAGE_SIZE * PAGE_SIZE * 3:
+        raise ValueError("terrain page is not 512 x 512 RGB8")
+    source = {"origin": "relight", "terrain_file": terrain_file, "generate_level": relit.generate_level, "seconds": round(relit.seconds, 3),
+              "relight": relit.inputs,
+              "reference": "no matching cache: the original relights and saves (lightScene 0x46d4cb, 0x654550, 0x65b550, 0x657c80)"}
+    return _document(source, raw, hashlib.sha256(raw).hexdigest(), square_size), png_rgb(PAGE_SIZE, PAGE_SIZE, expand_page(raw))
+
+
+def _document(source: dict, raw: bytes, raw_sha256: str, square_size: float) -> dict:
     corner = grid_corner(square_size)
     document = {
         "schema": "ov.terrain-lightmap/v1",
-        "source": {"cache": cache_name, "sha256": cache_sha256, "chunk": chunk["ordinal"], "span": chunk["span"],
-                   "terrain_file": terrain_file},
+        "source": source,
         "page": {"file": "page.png", "width": PAGE_SIZE, "height": PAGE_SIZE,
-                 "raw_channel_max": max(raw), "raw_channel_sha256": page["rgb_sha256"],
+                 "raw_channel_max": max(raw), "raw_channel_sha256": raw_sha256,
                  "encoding": "byte = round(c * 255 / 31) for the 5-bit channel value c; c / 31 is the light factor"},
         "mapping": {"square_size": float(square_size), "squares": BLOCK_SQUARES,
                     "source_corner": [corner, corner], "source_extent": BLOCK_SQUARES * float(square_size),
@@ -101,9 +123,9 @@ def describe(decoded, cache_name: str, cache_sha256: str, square_size: float, te
                     "reference": "TerrainRender::renderBlock 0x60f260 (unit 1, COMBINE MODULATE, RGB scale constant 0x753778 = 2.0)",
                     "blend_lumel": "the layers are blended against the constant neutral lumel 15 (0x7bdf written at 0x60e31c)",
                     "texgen": "S = x / (256 * squareSize), T = y / (256 * squareSize), repeating, linear filtering (0x610528-0x6105ac)",
-                    "shader": "runtime/resources/shaders/source_terrain.gdshader"},
+                    "shader": "runtime/resources/shaders/source_terrain_unlit.gdshaderinc"},
     }
-    return document, png_rgb(PAGE_SIZE, PAGE_SIZE, expand_page(raw))
+    return document
 
 
 def write_page(folder, png: bytes):
