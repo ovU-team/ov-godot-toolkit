@@ -23,6 +23,9 @@ count surface lines "n x y z ... fan nx ny nz d", then "ICASTER id" lines of 21 
 Interior BSPs: "IBSPFILE id" followed by the "IBSP" block of interior_bsp_lines (detail level 0).
 Water blocks: "WATER x y z sx sy sz shoreDepth tile" per WaterBlock (position, scale, no rotation).
 Terrain: "TILE 0|1", the terrain block's `tile` field (TerrainBlock +0x3a8; the constructor stores 1 at 0x60685a, so a block without the field tiles), written when a mission is given.
+Animated line-of-sight meshes: "LANIM shapeId meshIndex cyclic duration keys" after the shape's LSHAPE meshes, then one line "dx dy dz" per keyframe: the
+shape-space displacement of that LOS mesh from its rest pose in the "root" sequence (root_translation_deltas); only translation is exported and a shape whose
+"root" rotates or scales a LOS node stops the export (UnsupportedLosAnimation). "WORLD name" (the mission's file name up to its first dot) seeds the per-instance phases of the compare tool.
 Replicators: "REPL shapeId" and the numbers replicator_line documents, one per fxShapeReplicator / ClientEditShapeReplicator of the casters file;
 the replicator's shape file gets a SHAPE and LSHAPE entry like a caster's.
 Lights: "LIGHT x y z r g b a brightness radius localAmbient useNormals doubleSidedAmbient castsShadows diffuseRestrictZone ambientRestrictZone lightZoneNonZero otherZone(-1 none, 0 root, 1 other)" for each enabled
@@ -102,7 +105,11 @@ def collision_triangles(shape):
     return triangles
 
 
-def los_meshes(shape):
+class UnsupportedLosAnimation(ValueError):
+    """A line-of-sight node whose "root" sequence rotates or scales it (or an ancestor); only translation is posed."""
+
+
+def los_mesh_entries(shape):
     """The meshes TSStatic::castRay (Windows 0x4c0d90) tests, as lists of triangles (shape space, node rest transform applied).
 
     TSStatic::onAdd (0x4c18d0) builds the list: for each detail whose lower-case name contains "collision-" at detail index k, the detail
@@ -137,8 +144,56 @@ def los_meshes(shape):
                 else:
                     ts = list(strip_triangles(idx))
                 tris.extend(verts[a] + verts[b] + verts[c] for a, b, c in ts)
-            meshes.append(tris)
+            meshes.append((tris, obj.node_index))
     return meshes
+
+
+def los_meshes(shape):
+    """The line-of-sight meshes of los_mesh_entries, triangles only."""
+    return [tris for tris, _ in los_mesh_entries(shape)]
+
+
+def root_translation_deltas(shape, node_index):
+    """The "root" sequence of a shape as a translation of the mesh carried by `node_index`, or None when the sequence leaves that node alone.
+
+    A ghost TSStatic with a sequence named "root" starts it at a random position and advances it every frame (TSStatic::onAdd 0x4c18d0,
+    thread 0x6335e0 / 0x633720, the position being the global random number 0x86c8a8 times 2^-31; the advance 0x4c1330 -> 0x4c0760). TSStatic::castRay
+    (0x4c0d90) poses the nodes (0x616a80) and moves the ray into each piece's node space (0x617260) before the hull test (0x6202b0).
+
+    Returns (cyclic, duration, deltas): deltas[k] is the shape-space displacement of the node's mesh at keyframe k from its rest (default) pose, the
+    node's own and its ancestors' animated translations applied through the unchanged default rotations. Raises UnsupportedLosAnimation when the sequence
+    animates the rotation or scale of the node or an ancestor, which would need the posed matrix and not a displacement."""
+    sequence = next((q for q in shape.sequences if shape.name(q.name_index).lower() == "root"), None)
+    if sequence is None:
+        return None
+    chain = []
+    node = node_index
+    while node >= 0:
+        chain.append(node)
+        node = shape.nodes[node].parent_index
+    moving = list(sequence.translation_matters.indices())
+    if any(n in sequence.rotation_matters.indices() or n in sequence.scale_matters.indices() for n in chain):
+        raise UnsupportedLosAnimation("root rotates or scales a line-of-sight node (node %d)" % node_index)
+    if not any(n in moving for n in chain):
+        return None
+    keys = sequence.num_keyframes
+    rest = node_world(shape)[node_index]
+    deltas = []
+    for key in range(keys):
+        base = [row[:] for row in rest]
+        override = {n: shape.node_translations[sequence.base_translation + moving.index(n) * keys + key] for n in chain if n in moving}
+        world = []
+        for index, nd in enumerate(shape.nodes):
+            if index not in chain:
+                world.append(None)
+                continue
+            rows = quat_matrix_rows(*shape.default_rotations[index].to_floats())
+            t = override.get(index, shape.default_translations[index])
+            local = [rows[0] + [t[0]], rows[1] + [t[1]], rows[2] + [t[2]]]
+            world.append(matmul(world[nd.parent_index], local) if nd.parent_index >= 0 else local)
+        posed = world[node_index]
+        deltas.append(tuple(posed[r][3] - base[r][3] for r in range(3)))
+    return sequence.is_cyclic(), sequence.duration, deltas
 
 
 def obb_side(interior, plane_word, center, axes, half):
@@ -384,13 +439,23 @@ def main(casters_json, root, out, mission=None):
         lines.extend(" ".join("%.9g" % v for v in t) for t in tris)
     for path, (sid, _) in sorted(shapes.items(), key=lambda kv: kv[1][0]):
         try:
-            meshes = los_meshes(read_shape_file(str(root / path.removeprefix("~/"))))
+            shape = read_shape_file(str(root / path.removeprefix("~/")))
+            entries = los_mesh_entries(shape)
+            animations = [root_translation_deltas(shape, node) if node >= 0 else None for _, node in entries]
+        except UnsupportedLosAnimation:
+            raise
         except Exception:
-            meshes = []
-        lines.append("LSHAPE %d %d" % (sid, len(meshes)))
-        for tris in meshes:
+            entries, animations = [], []
+        lines.append("LSHAPE %d %d" % (sid, len(entries)))
+        for tris, _ in entries:
             lines.append("MESH %d" % len(tris))
             lines.extend(" ".join("%.9g" % v for v in t) for t in tris)
+        for mesh_index, animation in enumerate(animations):
+            if animation is None:
+                continue
+            cyclic, duration, deltas = animation
+            lines.append("LANIM %d %d %d %.9g %d" % (sid, mesh_index, 1 if cyclic else 0, duration, len(deltas)))
+            lines.extend(" ".join("%.9g" % v for v in d) for d in deltas)
     for sid, c in zip(ids, casters):
         lines.append("CASTER %d " % sid + " ".join("%.9g" % v for v in caster_row(c)))
     for sid, r in zip(replicator_ids, replicators):
@@ -419,6 +484,7 @@ def main(casters_json, root, out, mission=None):
     for iid, c in interior_ids:
         lines.append("ICASTER %d " % iid + " ".join("%.9g" % v for v in caster_row(c)))
     if mission:
+        lines.append("WORLD " + Path(mission).name.split(".")[0])
         tile_line = terrain_tile_line(Path(mission).read_text(errors="replace"))
         if tile_line:
             lines.append(tile_line)

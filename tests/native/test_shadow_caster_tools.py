@@ -508,5 +508,57 @@ class TestReplicators(unittest.TestCase):
         self.assertEqual(export_shadow_scene.interior_bsp_lines(Fake()), ["IBSP 13 1 2", "32769 32768 0", "1 0 0 -2.5", "0 0 1 4"])
 
 
+class TestLosAnimation(unittest.TestCase):
+    @staticmethod
+    def shape(rotates=()):
+        import types
+        ident = types.SimpleNamespace(to_floats=lambda: (0.0, 0.0, 0.0, -1.0))
+        ints = lambda *i: types.SimpleNamespace(indices=lambda: list(i))
+        return types.SimpleNamespace(
+            nodes=[types.SimpleNamespace(parent_index=-1), types.SimpleNamespace(parent_index=0)],
+            default_rotations=[ident, ident], default_translations=[(1.0, 0.0, 0.0), (0.0, 2.0, 0.0)],
+            node_translations=[(1.0, 0.0, 0.0), (3.0, 1.0, 0.0), (1.0, 0.0, 0.0)],
+            name=lambda index: "root",
+            sequences=[types.SimpleNamespace(name_index=0, flags=0, num_keyframes=3, duration=2.0, base_translation=0, is_cyclic=lambda: True,
+                                             translation_matters=ints(0), rotation_matters=ints(*rotates), scale_matters=ints())])
+
+    def setUp(self):
+        try:
+            sys.path.insert(0, str(ROOT))
+            from converters.dtslib_loader import require_dtslib
+            require_dtslib()
+        except ImportError as error:
+            self.skipTest("dtslib is not available (missing input: %s)" % str(error)[:60])
+        sys.path.insert(0, str(ROOT / "tools/lighting"))
+
+    def test_root_translation_of_a_parent_moves_the_child_mesh(self):
+        """Protects: the keyframes the exporter writes for an animated line-of-sight mesh (TSShapeInstance poses the node chain, 0x616a80): the shape-space
+        displacement of a mesh from its rest pose, for a node whose ancestor the "root" sequence translates.
+        Truth: hand derivation. The parent rests at (1, 0, 0) and the keys put it at (1, 0, 0), (3, 1, 0), (1, 0, 0); the child rests 2 up on y under an identity
+        rotation, so its mesh moves by the parent's displacement (0, 0, 0), (2, 1, 0), (0, 0, 0); the sequence is cyclic with duration 2."""
+        import export_shadow_scene as s
+        cyclic, duration, deltas = s.root_translation_deltas(self.shape(), 1)
+        self.assertTrue(cyclic)
+        self.assertEqual(duration, 2.0)
+        self.assertEqual([tuple(round(c, 6) for c in d) for d in deltas], [(0.0, 0.0, 0.0), (2.0, 1.0, 0.0), (0.0, 0.0, 0.0)])
+
+    def test_a_rotated_line_of_sight_node_stops_the_export(self):
+        """Protects: that the exporter never writes a translation-only pose for a mesh whose "root" sequence rotates it or an ancestor.
+        Truth: the packet's scope: only translation is posed. Rotating node 0 (the ancestor of node 1) must raise UnsupportedLosAnimation."""
+        import export_shadow_scene as s
+        with self.assertRaises(s.UnsupportedLosAnimation):
+            s.root_translation_deltas(self.shape(rotates=(0,)), 1)
+
+    def test_a_node_the_sequence_does_not_move_has_no_animation(self):
+        """Protects: that static meshes get no LANIM line. Truth: hand derivation; the sequence only translates node 0, so a shape asked about a node
+        outside its chain (a second root node) gets None."""
+        import export_shadow_scene as s
+        shape = self.shape()
+        shape.nodes.append(shape.nodes[0].__class__(parent_index=-1))
+        shape.default_rotations.append(shape.default_rotations[0])
+        shape.default_translations.append((0.0, 0.0, 0.0))
+        self.assertIsNone(s.root_translation_deltas(shape, 2))
+
+
 if __name__ == "__main__":
     unittest.main()
