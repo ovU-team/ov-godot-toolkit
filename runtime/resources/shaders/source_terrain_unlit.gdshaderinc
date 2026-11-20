@@ -2,14 +2,17 @@
 //
 // The original draws terrain with GL lighting off (0x646260 is called before TerrainRender::renderBlock 0x60f260) and the terrain
 // renderer sets no material, shininess or specular anywhere, so there is no sun, ambient or specular term here. The ground is the
-// blended layers modulated by the page on texture unit 1 with RGB scale 2.0 (constant 0x753778), in gamma space:
+// blended layers modulated by the page on texture unit 1 with RGB scale 2.0 (constant 0x753778), in gamma space. That separate
+// lightmap x2 pass is the original's multitexture path (0x645700: sgBlendedTerrainDynamicLighting is 1, ARB_multitexture is present
+// and not disabled, and the card has more than 2 texture units), which ovU follows. The original's fallback, used when those
+// conditions fail, bakes the real lightmap into the blend instead; ovU does not implement it.
 //     final = clamp(2 * lightmap * blended ground)
 // where the lightmap value is the 5-bit channel c / 31. Every terrain block owns a page: a world whose saved lighting does not match
 // its mission is relit live and the result saved (0x654550, 0x65b550, 0x657c80), which the converter reproduces, so no shader path
 // lights the ground another way. The layers were blended against a constant neutral lumel: the lumel map is filled with 0x7bdf
 // (written at 0x60e31c), which unpacks to 15 in every channel, and the blender's lumel multiply is
 // out = min(255, 4 * ((texel * c) >> 6)), about c / 16 per channel. That multiply by 15 is applied to the blended byte below.
-// (Whether the one-layer path of blend_c also multiplies is not established; it is multiplied here as the other paths are.)
+// One-layer squares are multiplied too: cases 0 and 1 of the blender at 0x5f3480 jump to 0x5f3740, the lumel multiply.
 // Texture coordinates are object-linear: S = x / (256 * squareSize), T = y / (256 * squareSize) (planes 0x610528-0x6105ac), one
 // 512 x 512 page per 256-square block (two texels per square), linear filtering, repeating, so each tiled copy of the block repeats
 // the page. The block origin is -128 * squareSize (grid_origin), the corner the converter wrote the page for.

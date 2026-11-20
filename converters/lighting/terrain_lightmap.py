@@ -15,7 +15,8 @@ centred origin the terrain converter uses (TerrainBlock::onAdd 0x08370e3c).
 Orientation is the original's rule, read at its addresses: the renderer's texture
 coordinate generation (planes written at 0x610528-0x6105ac) maps terrain x to u and
 y to v as u = x / (256 * squareSize), v = y / (256 * squareSize), with no offset and
-no flip, and the page is uploaded in row order (0x60e240, 0x66a030). Column therefore
+no flip, and the page is a straight copy in row order: the lightmap texture is created by 0x66a720 (called at 0x60e3dc), bound at
+0x6104af-0x6104dd and filled by the copy at 0x60e240 (0x66a030 uploads the blended ground texture, not the lightmap). Column therefore
 grows with source +x and row with source +y, which is what source_to_page_uv returns
 for a block whose corner is at -128 * squareSize.
 
@@ -115,7 +116,7 @@ def _document(source: dict, raw: bytes, raw_sha256: str, square_size: float) -> 
                     "texel_metres": BLOCK_SQUARES * float(square_size) / PAGE_SIZE,
                     "u": "(source_x - corner) / extent", "v": "(source_y - corner) / extent, v = 0 is the first row",
                     "godot": "godot_x = source_x, godot_z = -source_y",
-                    "orientation_status": "original rule: texgen u = x / (256 * squareSize), v = y / (256 * squareSize), no offset, no flip (0x610528-0x6105ac); page uploaded in row order (0x60e240, 0x66a030)"},
+                    "orientation_status": "original rule: texgen u = x / (256 * squareSize), v = y / (256 * squareSize), no offset, no flip (0x610528-0x6105ac); lightmap texture created by 0x66a720 (0x60e3dc), bound 0x6104af-0x6104dd, filled by the straight copy at 0x60e240"},
         "packing": {"reference": "0x657a00 pack, 0x65b8b0 unpack", "bits_per_channel": 5, "word": "B << 11 | G << 6 | R << 1 | 1; page bytes are B, G, R"},
         "status": "available",
         "combine": {"status": "established",
