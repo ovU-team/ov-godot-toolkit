@@ -122,12 +122,13 @@ class MaterialTextTests(unittest.TestCase):
 
 
 class DiscoveryTests(unittest.TestCase):
-    """Protects: the world pipeline finds the lighting cache named by the mission's terrain id and made for that
-    mission, never a `-raw` dump and never another mission's cache that shares the terrain id.
-    Truth: the recovered ovNow layout (tempBuilder_ter_10017.lm beside tempBuilder_ter_10017-raw.lm; the mission's
-    terrainFile is tempNewBuilder_ter_10017.ter) and the cache bytes: chunk 0 of the HubDay cache holds 0x99954cc2
-    = ~crc32(HubDay.builder.mis) ^ 19, while HubNight.builder.mis would need 0x4ab9f7e9 and Hub2012 0x1d90e254
-    (computed from the ovNow files; the same rule the original uses to decide a cache is stale).
+    """Protects: the world pipeline finds the lighting cache by the mission's identity, whatever terrain number the cache
+    file carries, never a `-raw` dump, never another mission's cache that shares the terrain id, and reads no more than
+    the 16-byte header of the files that do not match.
+    Truth: the original's staleness rule (chunk 0 = ~crc32(mission bytes) ^ 19, 0x654550 / 0x65b550 / 0x657c80) and the
+    cache identity table of the 2015 corpus: HubDay -> tempBuilder_ter_10017.lm, Apartments_Free -> a cache numbered 10034
+    although its mission names another terrain, Ancient_Cultures -> none. The synthetic cases build the identity word
+    from the same rule over made-up mission bytes; the corpus case checks the table itself.
     """
     @staticmethod
     def cache_for(mission_bytes, version=19):
@@ -148,16 +149,21 @@ class DiscoveryTests(unittest.TestCase):
             (folder / name).write_bytes(body)
         return _discover_lightmap_cache(mission, root), folder
 
-    def test_picks_matching_id_and_skips_raw(self):
-        found, folder = self.make(["tempBuilder_ter_10017.lm", "tempBuilder_ter_10017-raw.lm", "tempBuilder_ter_10020.lm"])
+    def test_picks_the_matching_identity_and_skips_raw(self):
+        found, folder = self.make(["tempBuilder_ter_10017.lm", "tempBuilder_ter_10017-raw.lm", "tempBuilder_ter_10020.lm"],
+                                  stale=("tempBuilder_ter_10020.lm",))
         self.assertEqual(found[0], folder / "tempBuilder_ter_10017.lm")
 
-    def test_missing_or_ambiguous_finds_nothing(self):
-        self.assertIsNone(self.make(["tempBuilder_ter_10020.lm"])[0])
+    def test_the_terrain_number_of_the_cache_is_irrelevant(self):
+        # Apartments_Free's cache is numbered 10034 while its mission names another terrain.
+        found, folder = self.make(["tempBuilder_ter_10034.lm"], terrain="tempNewBuilder_ter_10099.ter")
+        self.assertEqual(found[0], folder / "tempBuilder_ter_10034.lm")
+
+    def test_no_matching_identity_or_ambiguous_finds_nothing(self):
+        self.assertIsNone(self.make(["tempBuilder_ter_10017.lm"], stale=("tempBuilder_ter_10017.lm",))[0])
         self.assertIsNone(self.make(["a_ter_10017.lm", "b_ter_10017.lm"])[0])
 
     def test_cache_made_for_another_mission_is_not_bound(self):
-        self.assertIsNone(self.make(["tempBuilder_ter_10017.lm"], stale=("tempBuilder_ter_10017.lm",))[0])
         found, folder = self.make(["a_ter_10017.lm", "b_ter_10017.lm"], stale=("b_ter_10017.lm",))
         self.assertEqual(found[0], folder / "a_ter_10017.lm")
 
@@ -172,16 +178,24 @@ class DiscoveryTests(unittest.TestCase):
         (folder / "t_ter_10017.lm").write_bytes(self.cache_for(text.encode(), version=18))
         self.assertIsNone(_discover_lightmap_cache(root / "m.mis", root))
 
-    def test_original_hubday_binds_and_hubnight_does_not(self):
+    def test_files_shorter_than_a_header_are_skipped_not_decoded(self):
+        found, folder = self.make(["junk_ter_1.lm"], stale=("junk_ter_1.lm",))
+        (folder / "short_ter_2.lm").write_bytes(b"abc")
+        self.assertIsNone(found)
+
+    def test_corpus_identity_table(self):
         root = os.environ.get("OV_UNB057_ROOT")
         if not root:
-            self.skipTest("OV_UNB057_ROOT (the recovered ovNow `onverse` folder) is not set")
+            self.skipTest("OV_UNB057_ROOT (the recovered ovNow `onverse` folder) is not set; the 2015 corpus is not mounted")
         from converters.packages.static_assets import _discover_lightmap_cache
         base = Path(root)
-        hit = _discover_lightmap_cache(base / "server/data/HubDay.builder.mis", base)
-        self.assertEqual(hit[0].name, "tempBuilder_ter_10017.lm")
-        for other in ("HubNight", "Hub2012"):
-            self.assertIsNone(_discover_lightmap_cache(base / f"server/data/{other}.builder.mis", base), other)
+        table = {"HubDay.builder.mis": "tempBuilder_ter_10017.lm", "HubNight.builder.mis": None, "Hub2012.builder.mis": None}
+        for mission, cache in table.items():
+            hit = _discover_lightmap_cache(base / "server/data" / mission, base)
+            self.assertEqual(hit[0].name if hit else None, cache, mission)
+        hit = _discover_lightmap_cache(next((base / "server/data").glob("Apartments_Free*.mis")), base)
+        self.assertIn("_ter_10034", hit[0].name)
+        self.assertIsNone(_discover_lightmap_cache(next((base / "server/data").glob("Ancient_Cultures*.mis")), base))
 
 
 class TerrainPageTests(unittest.TestCase):

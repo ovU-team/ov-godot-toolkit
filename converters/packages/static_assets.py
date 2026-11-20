@@ -1246,28 +1246,29 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
 
 
 def _discover_lightmap_cache(source: Path, archive: Path|None) -> tuple[Path,str]|None:
-    """Find the original lighting cache for the mission's terrain id (UNB-057).
+    """Find the original lighting cache made for this mission, by identity (UNB-057).
 
-    The mission names `..._ter_<id>.ter`; the cache is the sibling
-    `..._ter_<id>.lm` in the same terrain folder (ovNow: tempBuilder_ter_<id>.lm,
-    never the `-raw` dumps). Its SHA-256 is recorded; binding still checks the
-    interior count and every resource CRC. Chunk 0 must also equal
-    `~crc32(mission bytes) ^ 19` (the cache version): missions that share a
-    terrain id (HubDay, HubNight, Hub2012 all use 10017) must not bind another
-    mission's cache.
+    A cache is bound to a mission by chunk 0's identity word, which the original compares with
+    `~crc32(mission bytes) ^ 19` (19 is the cache version) to decide whether the saved lighting is current
+    (0x654550, 0x65b550, 0x657c80); the terrain id in the file name plays no part, so a mission's cache may carry
+    another terrain number (Apartments_Free's is 10034) and missions that share a terrain id (HubDay, HubNight,
+    Hub2012 all name 10017) never bind each other's. Every `*.lm` of the terrain folder is read for its 16-byte
+    header only (never the `-raw` dumps); only the file whose identity matches is decoded, later, by the binder.
+    Its SHA-256 is recorded; binding still checks the interior count and every resource CRC.
+    Two files with the same identity are ambiguous and bind nothing.
+
+    Cost: O(F) header reads for F cache files in the folder (16 bytes each), plus one hash of the matching file.
     """
     if archive is None: return None
-    mission_bytes=source.read_bytes()
-    match=re.search(r'terrainFile\s*=\s*"[^"]*_ter_(\d+)\.ter"',mission_bytes.decode("utf-8",errors="replace"))
-    if not match: return None
     folder=archive/"data/live_assets/engine/terrain"
-    expected=((zlib.crc32(mission_bytes)^0xffffffff)^19)&0xffffffff
+    if not folder.is_dir(): return None
+    expected=((zlib.crc32(source.read_bytes())^0xffffffff)^19)&0xffffffff
     def chunk0_matches(path: Path) -> bool:
         with path.open("rb") as handle: head=handle.read(16)
         if len(head)<16: return False
         version,_count,kind,identity=struct.unpack("<4I",head)
         return version==19 and kind==0 and identity==expected
-    candidates=sorted(p for p in folder.glob(f"*_ter_{match.group(1)}.lm") if not p.name.endswith("-raw.lm") and chunk0_matches(p))
+    candidates=sorted(p for p in folder.glob("*.lm") if not p.name.endswith("-raw.lm") and chunk0_matches(p))
     return (candidates[0],sha(candidates[0])) if len(candidates)==1 else None
 
 
@@ -1314,7 +1315,7 @@ def _interactive_shape_index(semantics: dict[str, Any]) -> dict[str, str]:
 
 
 def compile_world(source: str|Path, output: str|Path, records_document: dict[str,Any]|None=None, lightmap_cache: tuple[str|Path,str]|bool|None=None, optimise: str="none") -> dict[str,Any]:
-    """UNB-057 lighting cache: None finds the mission's terrain-id cache in the source root and falls back
+    """UNB-057 lighting cache: None finds the cache made for the mission (chunk 0 identity) in the source root and falls back
     to the legacy interior scene when it does not bind; a (path, expected SHA-256) pair must bind or raises;
     False turns lightmaps off.
     UNB-222 optimise: the optimisation preset ("none", "classic" or "faithful", see optimisation_passes). "none" adds
