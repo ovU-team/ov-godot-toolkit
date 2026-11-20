@@ -452,7 +452,36 @@ def resolve_torque_texture(index: dict[str, list[Path]], shape_path: Path, mater
     shape_resource=index.resource_path(shape_path) if isinstance(index,TorqueTextureIndex) else None
     if shape_resource is None:
         return {"status":"texture_missing","attempts":attempts,"reason":"shape is outside the indexed Torque mod tree"}
-    current=shape_resource.rsplit("/",1)[0]+"/"+material_name.replace("\\","/")
+    return _walk_torque_texture(index,shape_resource.rsplit("/",1)[0]+"/"+material_name.replace("\\","/"),attempts)
+
+
+def resolve_torque_resource(index: dict[str, list[Path]], reference: str) -> dict[str, Any]:
+    """Resolve a full texture reference such as a datablock or TSStatic `textureFile` the way the client loads it.
+
+    TextureManager::loadTexture (0x66adb0 -> 0x66aad0): the name as given, then each of the bitmap extensions
+    appended, then the immediate parent directory dropped (a/b/c/f.png -> a/b/f.png) and the same tries again,
+    until the name has no second '/'. A leading "~/" is the mod root. Case-insensitive. A missing file returns
+    status "texture_missing"; the original then assigns nothing (0x62c2a0) and logs "Could not locate texture".
+    """
+    attempts: list[str]=[]
+    mod=getattr(index,"mod","")
+    name=str(reference).replace("\\","/")
+    if name.startswith("~/"): name=mod+"/"+name[2:]
+    if not name or not mod: return {"status":"texture_missing","attempts":attempts,"reason":"no indexed Torque mod tree"}
+    return _walk_torque_texture(index,name,attempts)
+
+
+def resolve_torque_texture_file(index: dict[str, list[Path]], reference: str) -> dict[str, Any]:
+    """resolve_torque_resource plus the export limits: a hit that Godot cannot import, or that needs an
+    alpha companion, is reported as unusable (status "texture_unusable") so the shape keeps its own textures."""
+    lookup=resolve_torque_resource(index,reference)
+    if lookup["status"]!="resolved": return lookup
+    if lookup.get("alpha_companion"): return {**lookup,"status":"texture_unusable","reason":"texture_alpha_companion_unsupported"}
+    if lookup["path"].suffix.lower() not in GODOT_IMPORTABLE_IMAGES: return {**lookup,"status":"texture_unusable","reason":"texture_format_not_godot_importable"}
+    return lookup
+
+
+def _walk_torque_texture(index: dict[str, list[Path]], current: str, attempts: list[str]) -> dict[str, Any]:
     while True:
         for ext in TORQUE_BITMAP_EXTENSIONS:
             candidate=current+ext
@@ -607,13 +636,16 @@ def apply_material_passes(asset: dict[str, Any], out_world: Path, passes: tuple)
     if not passes and not had: return []
     rows = optimisation_passes.optimise_materials(materials, passes)
     changed_slots = {row["material_slot"] for row in rows}
-    asset_dir = out_world / "renderables" / asset["source"]["sha256"]
+    override = asset.get("texture_override")
+    asset_key_ = override["asset_key"] if override else asset["source"]["sha256"]
+    meta_file = out_world / ("variants" if override else "assets") / (asset_key_ + ".json")
+    asset_dir = out_world / "renderables" / asset_key_
     for material in materials:
         if not material.get("godot_resource") or not (had or material["material_slot"] in changed_slots): continue
         texture = material["texture"]; options = material.get("render_options") or {}
         _godot_material(out_world / material["godot_resource"], material.get("effective_policy", material["declared_policy"]),
                         (Path("../") / texture["export_path"]).as_posix(), unshaded=bool(options.get("unshaded")), texture_repeat=bool(options.get("texture_repeat", True)))
-    (out_world / "assets" / (asset["source"]["sha256"] + ".json")).write_bytes(canonical(asset))
+    meta_file.write_bytes(canonical(asset))
     triangles = _obj_triangles_by_slot(asset_dir / "mesh.obj") if rows else {}
     for row in rows:
         texture = next(m for m in materials if m["material_slot"] == row["material_slot"])["texture"]
@@ -621,6 +653,7 @@ def apply_material_passes(asset: dict[str, Any], out_world: Path, passes: tuple)
                   "texels": (texture.get("width") or 0) * (texture.get("height") or 0)}
         row["before"].update(counts); row["after"].update(counts)
         row["asset_sha256"] = asset["source"]["sha256"]; row["source_reference"] = asset["source"]["reference"]
+        if override: row["texture_file"] = override["reference"]
     return rows
 
 
@@ -682,20 +715,24 @@ def asset_key(shape_sha256: str, texture_sha256: str | None = None) -> str:
     return hashlib.sha256(f"{shape_sha256}:{texture_sha256}".encode()).hexdigest()
 
 
-def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict[str,list[Path]], texture_override: Path | None=None, texture_override_ref: str | None=None) -> dict[str,Any]:
+def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict[str,list[Path]], texture_override: dict[str,Any] | None=None) -> dict[str,Any]:
     """Export one DTS; texture_index comes from _discover_textures (Torque lookup).
 
-    texture_override replaces the texture of every material slot, keeping each slot's flags, as the 2015
-    client does when an InteractiveObjectData datablock names a textureFile (onNewDataBlock 0x51cbe0 reads
-    +0x274 and calls 0x62c2a0 for the shape instance). The export lands under asset_key(shape, texture), so
-    one mesh serves every placement with the same pair; the cost is one extra O(V) export per distinct pair
-    (V = vertices of the shape) and nothing at run time. An IFL material takes the override as a static
-    texture: the original replaces the slot's texture, so the frame list no longer applies.
+    texture_override is a resolved lookup (resolve_torque_resource, status "resolved") for a textureFile. It
+    replaces the texture of every material slot, keeping each slot's flags, as the 2015 client does when an
+    InteractiveObjectData datablock (onNewDataBlock 0x51cbe0 reads +0x274) or a TSStatic (onAdd 0x4c18d0 reads
+    +0x280) names one and calls 0x62c2a0 for the shape instance. Only the drawn variant is keyed by
+    asset_key(shape, texture): it lands in renderables/<key>/ and variants/<key>.json, never in assets/, so
+    the shape's own metadata, source.sha256 and collision are untouched. One extra O(V) export per distinct
+    pair (V = vertices of the shape), nothing at run time. How the original treats an IFL slot under a
+    textureFile is unknown (its IFL updater was not traced); here the slot's flags are kept and its frame list
+    is not applied, which is a proposed deviation until traced.
     """
     digest=sha(path)
-    key=asset_key(digest,sha(texture_override) if texture_override is not None else None)
+    override_file=texture_override["path"] if texture_override is not None else None
+    key=asset_key(digest,sha(override_file) if override_file is not None else None)
     asset_dir=out_world/"renderables"/key
-    obj_path=asset_dir/"mesh.obj"; mtl_path=asset_dir/"mesh.mtl"; meta_path=out_world/"assets"/(key+".json")
+    obj_path=asset_dir/"mesh.obj"; mtl_path=asset_dir/"mesh.mtl"; meta_path=out_world/("variants" if texture_override is not None else "assets")/(key+".json")
     if meta_path.exists():
         cached=json.loads(meta_path.read_text())
         # Material sidecars are part of the repaired representation; discard
@@ -831,7 +868,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
     # Preserve the complete DTS material table, including currently unused
     # slots: source policy can exist independently of emitted surface usage.
     used_slots=list(range(len(shape.materials)))
-    asset_dir.mkdir(parents=True,exist_ok=True); (out_world/"assets").mkdir(parents=True,exist_ok=True)
+    asset_dir.mkdir(parents=True,exist_ok=True); meta_path.parent.mkdir(parents=True,exist_ok=True)
     mtl=[]; material_diag=[]; textures=[]; materials=[]; conversion_blockers=[]
     for slot in used_slots:
         mat=shape.materials[slot]; name=f"material_{slot}"
@@ -840,7 +877,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         options=_material_render_options(flags)
         ifl=_ifl_animation(shape,path,slot) if flags&MAT_IFL_MATERIAL and texture_override is None else None
         if texture_override is not None:
-            lookup={"status":"resolved","attempts":[],"resource_path":texture_override_ref,"path":texture_override}
+            lookup=texture_override
         elif ifl:
             # Each row names a bitmap loaded like any material texture; the first row is the static frame.
             frame_lookups=[resolve_torque_texture(texture_index,path,row["name"]) for row in ifl[2]]
@@ -980,7 +1017,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
     if not collision_only: _write_obj_import_sidecar(obj_path)
     for frame in (uv_animation or {}).get("frame_meshes", []):
         _write_obj_import_sidecar(out_world / frame["path"])
-    if texture_override is not None: document["texture_override"]={"reference":texture_override_ref,"sha256":sha(texture_override),"asset_key":key}
+    if texture_override is not None: document["texture_override"]={"reference":texture_override["resource_path"],"sha256":sha(override_file),"asset_key":key}
     meta_path.write_bytes(canonical(document))
     return document
 
@@ -1176,16 +1213,21 @@ def _project_relative(world_dir: Path, consumer_root: Path | None, world: str) -
     except ValueError: return Path("generated")/WORLD/world
 
 
+def _drawn(renderable: dict[str, Any]) -> dict[str, Any]:
+    """The mesh and materials a placement draws: its textureFile variant when it has one, else the shape's."""
+    return renderable.get("texture_override") or renderable
+
+
 def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_prefix: Path,
                uv_animation_node_class: str = "MeshInstance3D") -> int:
-    assets=sorted({path for r in records if r.get("renderable") and not r["renderable"].get("collision_only") for path in [r["renderable"]["mesh"]["obj"], *[frame["path"] for frame in (r["renderable"]["mesh"].get("uv_animation") or {}).get("frame_meshes",[])] ]})
+    assets=sorted({path for r in records if r.get("renderable") and not r["renderable"].get("collision_only") for path in [_drawn(r["renderable"])["mesh"]["obj"], *[frame["path"] for frame in (_drawn(r["renderable"])["mesh"].get("uv_animation") or {}).get("frame_meshes",[])] ]})
     ids={p:i+1 for i,p in enumerate(assets)}
     material_paths={}
     for r in records:
         if not r.get("renderable"): continue
-        for item in r["renderable"].get("materials",[]):
+        for item in _drawn(r["renderable"]).get("materials",[]):
             if item.get("used_by_surface") and item.get("godot_resource"):
-                material_paths[(r["renderable"]["mesh"]["obj"],item["material_slot"])]=item["godot_resource"]
+                material_paths[(_drawn(r["renderable"])["mesh"]["obj"],item["material_slot"])]=item["godot_resource"]
     mat_ids={key:len(ids)+i+1 for i,key in enumerate(sorted(material_paths))}
     collision_paths=sorted({r["renderable"]["collision"]["shape_resource"] for r in records if r.get("renderable") and r["renderable"].get("collision",{}).get("status")=="source" and r["renderable"]["collision"].get("shape_resource")})
     collision_ids={p:len(ids)+len(mat_ids)+i+1 for i,p in enumerate(collision_paths)}
@@ -1234,19 +1276,20 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
         tr=r["transform"]; p=tr["position"]; axis=tr["rotation"][:3]; angle=tr["rotation"][3]; s=tr["scale"]
         half=angle*0.5
         qx,qy,qz,qw=(axis[0]*math.sin(half),axis[1]*math.sin(half),axis[2]*math.sin(half),math.cos(half))
-        animation=r["renderable"]["mesh"].get("uv_animation")
+        drawn=_drawn(r["renderable"])
+        animation=drawn["mesh"].get("uv_animation")
         node_class=uv_animation_node_class if animation else "MeshInstance3D"
         node="Static_"+re.sub(r"[^A-Za-z0-9_]","_",r["object_id"])
         collision_only=bool(r["renderable"].get("collision_only"))
         if not collision_only:
-            rid=ids[r["renderable"]["mesh"]["obj"]]
+            rid=ids[drawn["mesh"]["obj"]]
             interactive=r.get("class")==INTERACTIVE_CLASS
             group="placed_interactive" if interactive else "placed_static"
             lines += [f'[node name="{node}" type="{node_class}" parent="." groups=["{group}"]]',f'mesh = ExtResource("{rid}")',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/bounds = {json.dumps(r["bounds"],separators=(",",":")) if r["bounds"] else "null"}',*([f'metadata/datablock = {json.dumps(str(r["properties"].get("dataBlock","")))}'] if interactive else []),'']
-            order={slot:i for i,slot in enumerate(r["renderable"]["mesh"].get("surface_order",[]))}
-            for material in sorted((x for x in r["renderable"].get("materials",[]) if x.get("used_by_surface") and x.get("godot_resource")),key=lambda x:order.get(x["material_slot"],x["material_slot"])):
+            order={slot:i for i,slot in enumerate(drawn["mesh"].get("surface_order",[]))}
+            for material in sorted((x for x in drawn.get("materials",[]) if x.get("used_by_surface") and x.get("godot_resource")),key=lambda x:order.get(x["material_slot"],x["material_slot"])):
                 surface_index=order[material["material_slot"]]
-                lines.insert(len(lines)-1,f'surface_material_override/{surface_index} = ExtResource("{mat_ids[(r["renderable"]["mesh"]["obj"],material["material_slot"])]}")')
+                lines.insert(len(lines)-1,f'surface_material_override/{surface_index} = ExtResource("{mat_ids[(drawn["mesh"]["obj"],material["material_slot"])]}")')
             if animation:
                 frame_resources=", ".join(f'ExtResource("{ids[frame["path"]]}")' for frame in animation["frame_meshes"])
                 lines.insert(len(lines)-1,f'script = ExtResource("{animation_script_id}")')
@@ -1411,7 +1454,7 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
         why="; ".join(d.get("message","") for d in lm_diagnostics if d.get("code") in ("lighting_cache_not_bound","terrain_lightmap_not_emitted")) or ("no lighting cache found for this mission" if cache is None else "the lighting cache was not used (the mission has no interiors to bind it to, or it has no terrain block)")
         (folder/"terrain_lightmap.json").write_bytes(canonical(unavailable(why,Path(cache[0]).name if cache else None)))
         (folder/"page.png").unlink(missing_ok=True)
-    records=[]; diagnostics=list(lm_diagnostics); asset_cache={}; interior_cache={}; dif_cache={}; placed=0; placed_liquids=0; placed_interiors=0
+    records=[]; diagnostics=list(lm_diagnostics); asset_cache={}; variant_cache={}; interior_cache={}; dif_cache={}; placed=0; placed_liquids=0; placed_interiors=0
     for original in doc["records"]:
         r=dict(original); r["properties"]=dict(original.get("properties") or {}); r["diagnostics"]=list(original.get("diagnostics") or [])
         if r.get("source_hash")!=full_hash: raise ValueError("terrain record source hash mismatch")
@@ -1489,18 +1532,22 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
                 message="DIF reference is missing, unsafe, or outside data/live_assets; source-located blocker retained."
                 r["diagnostics"].append({"level":"error","code":"interior_source_missing","source_span":r.get("source_span"),"message":message})
                 diagnostics.append({"code":"interior_source_missing","object_id":r["object_id"],"source_span":r.get("source_span"),"asset_reference":ref})
-        interactive_shape=None; texture_ref=None; texture_file=None
+        interactive_shape=None; texture_ref=None
         if r["class"]==INTERACTIVE_CLASS:
             interactive_shape=shape_by_datablock.get(str(r["properties"].get("dataBlock","")).casefold())
             texture_ref=texture_by_datablock.get(str(r["properties"].get("dataBlock","")).casefold()) if interactive_shape is not None else None
-            if texture_ref is not None:
-                texture_file=safe_asset(texture_ref,archive)
-                if texture_file is not None and texture_file.suffix.lower() not in GODOT_IMPORTABLE_IMAGES: texture_file=None
-                if texture_file is None:
-                    # The original's loader (0x66adb0) behaviour for a missing file is not recovered; the shape keeps its own textures.
-                    r["diagnostics"].append({"level":"warning","code":"interactive_texture_file_unresolved","texture_file":texture_ref,"source_span":r.get("source_span"),"message":"The datablock's textureFile is missing, unsafe or not an importable image; the shape keeps its own textures."})
             if interactive_shape is None:
                 r["diagnostics"].append({"level":"warning","code":"interactive_shape_unresolved","source_span":r.get("source_span"),"message":"The datablock named by dataBlock has no shapeFile in the resolved datablock closure; source metadata retained."})
+        if r["class"] in STATIC_CLASSES:
+            # TSStatic::onAdd (0x4c18d0) reads textureFile (+0x280) and retextures like the datablock field does.
+            texture_ref=next((str(v).strip() for k,v in r["properties"].items() if k.casefold()=="texturefile" and str(v).strip()),None)
+        texture_file=None
+        if texture_ref is not None and (r["class"] in STATIC_CLASSES or interactive_shape is not None):
+            texture_file=resolve_torque_texture_file(texture_index,texture_ref)
+            if texture_file["status"]!="resolved":
+                # 0x62c2a0 assigns nothing when the loader returns null: the shape keeps its own textures; the client logs "Could not locate texture".
+                r["diagnostics"].append({"level":"warning","code":"could_not_locate_texture","texture_file":texture_ref,"reason":texture_file.get("reason") or texture_file["status"],"source_span":r.get("source_span"),"message":"Could not locate texture for textureFile; the shape keeps its own textures."})
+                texture_file=None
         if r["class"] in STATIC_CLASSES or interactive_shape is not None:
             try:
                 r.update(adapt_transform(r))
@@ -1510,14 +1557,12 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
                     # The mission names no shape for the object; the placed asset is the datablock's, and
                     # packaging counts and streams placed assets by asset_id.
                     r["asset_id"]=interactive_shape
-                    # One mesh per (shape, texture) pair: a retextured shape is its own asset.
-                    if texture_file is not None: r["asset_id"]=f"{interactive_shape}?textureFile={texture_ref}"
                 src=safe_asset(ref,archive)
                 if src is None: raise FileNotFoundError("asset reference is missing, unsafe, or outside data/live_assets")
-                digest=asset_key(sha(src),sha(texture_file) if texture_file is not None else None)
+                digest=sha(src)
                 if digest not in asset_cache:
                     try:
-                        asset_cache[digest]=export_dts(src,str(ref),world_dir,texture_index,texture_file,texture_ref)
+                        asset_cache[digest]=export_dts(src,str(ref),world_dir,texture_index)
                         optimisation_rows.extend(apply_material_passes(asset_cache[digest],world_dir,passes))
                     except Exception as e:
                         asset_cache[digest]={"error":str(e),"sha256":digest}
@@ -1534,6 +1579,20 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
                     continue
                 r["renderable"]={"asset_hash":digest,"mesh":asset["mesh"],"bounds":asset["bounds"],"materials":asset.get("materials",[])}
                 if asset.get("collision_only"): r["renderable"]["collision_only"]=True
+                elif texture_file is not None:
+                    # asset_id, asset_hash, bounds and collision stay the shape's; only the drawn mesh and materials are the (shape, texture) variant.
+                    vkey=asset_key(digest,sha(texture_file["path"]))
+                    if vkey not in variant_cache:
+                        try:
+                            variant_cache[vkey]=export_dts(src,str(ref),world_dir,texture_index,texture_file)
+                            optimisation_rows.extend(apply_material_passes(variant_cache[vkey],world_dir,passes))
+                        except Exception as e:
+                            variant_cache[vkey]={"error":str(e)}
+                    variant=variant_cache[vkey]
+                    if "error" in variant or variant.get("conversion_blockers"):
+                        r["diagnostics"].append({"level":"warning","code":"could_not_locate_texture","texture_file":texture_ref,"reason":variant.get("error") or "texture_not_usable","source_span":r.get("source_span"),"message":"Could not use textureFile; the shape keeps its own textures."})
+                    else:
+                        r["renderable"]["texture_override"]={"reference":texture_file["resource_path"],"sha256":sha(texture_file["path"]),"asset_key":vkey,"mesh":variant["mesh"],"materials":variant.get("materials",[])}
                 r["renderable"]["collision"]=asset.get("collision",{})
                 # Bounds are the asset-local unscaled AABB. Collision is explicit
                 # and remains outside this placement conversion.

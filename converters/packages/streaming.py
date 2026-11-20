@@ -121,9 +121,11 @@ def _world_asset_meta(world: str, records: list[dict[str, Any]], placement: dict
     """One entry per converted DTS asset that the world asset converter actually placed.
 
     The world asset converter does not write a placement["assets"] table; its converted assets
-    are the renderable records (asset_id = shapeName reference, renderable.
-    asset_hash = SHA-256 of the DTS bytes, renderable.bounds = unscaled
-    Godot asset-local AABB). The count must equal renderable_asset_count.
+    are the renderable records (asset_id = the shape reference: shapeName, or the datablock's shapeFile for an
+    interactive object; renderable.asset_hash = SHA-256 of the DTS bytes; renderable.bounds = unscaled
+    Godot asset-local AABB). A placement's textureFile never changes these: it travels in
+    renderable.texture_override and only selects the drawn mesh variant in the world scene. The count must
+    equal renderable_asset_count.
     """
     meta: dict[str, dict[str, Any]] = {}
     for record in records:
