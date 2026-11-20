@@ -207,6 +207,8 @@ c++ -std=c++20 -Iruntime/core/include $(find runtime/core -name '*.cpp') tests/n
 `tests/native/terrain_relight_compare.cpp` measures the terrain sun relight against an original `.lm`
 terrain page (inputs from `tools/lighting/dump_terrain_reference.py` and `dump_object_mask.py`);
 `terrain_relight_bench.cpp` times the page and streamed outputs and counts their heap.
+`terrain_object_shadow_compare.cpp` with reference `none` and `OV_PAGE_OUT` set writes the page the original's relight would save
+(sun, object shadows, static point lights); `converters/lighting/terrain_relight.py` runs it for a world with no matching lighting cache.
 
 Godot-side native tests (`tests/native*/test_*.gd`) run headless in a project
 that has the packaged `addons/ov_toolkit` and a `project.godot`, for example

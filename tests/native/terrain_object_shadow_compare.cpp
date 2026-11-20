@@ -6,7 +6,7 @@
 // Truth:    the page bytes of the ovNow cache (tools/lighting/dump_terrain_reference.py), the mission's sun, the .ter heights,
 //           and the casters with their collision meshes (tools/lighting/export_shadow_scene.py).
 //
-// Usage: terrain_object_shadow_compare TER SCENE.txt REF.bgr AZ EL COLOR(3) AMBIENT(3) SQUARE [MASK.bin]
+// Usage: terrain_object_shadow_compare TER SCENE.txt REF.bgr|none AZ EL COLOR(3) AMBIENT(3) SQUARE [MASK.bin]
 // Interiors: the scene's IFILE / ICASTER lines feed 0x657380 (terrain_interior_shadow) before the statics, as 0x65b550 orders them.
 //   An interior marks squares with 0x65a9f0 over the lists its InteriorProxy holds; nothing read fills them, so they are empty and
 //   every square is marked (see mark_interior_proxy_squares). OV_INTERIOR=off leaves interiors out.
@@ -70,7 +70,8 @@ static Totals compare(const std::vector<std::uint8_t> &page, const std::vector<s
 int main(int argc, char **argv) {
     if (argc < 13) { std::fprintf(stderr, "usage: see source\n"); return 2; }
     const auto ter = slurp(argv[1]);
-    const auto ref = slurp(argv[3]);
+    // REF "none": generate only, no reference page (every comparison figure is then against zeros and meaningless).
+    const auto ref = std::string(argv[3]) == "none" ? std::vector<std::uint8_t>(512 * 512 * 3, 0) : slurp(argv[3]);
     if (ter.size() < 1 + 131072 || ref.size() != 512 * 512 * 3) { std::fprintf(stderr, "bad input sizes\n"); return 2; }
     std::vector<std::uint16_t> heights(65536);
     for (int i = 0; i < 65536; ++i) heights[i] = static_cast<std::uint16_t>(ter[1 + i * 2] | (ter[2 + i * 2] << 8));
@@ -525,6 +526,7 @@ int main(int argc, char **argv) {
     // castsShadows rays test statics' LOS hulls (0x4c0d90 / 0x6202b0), terrain (0x603230), and interiors (0x588a10).
     std::vector<std::uint8_t> with_lights(512 * 512 * 3);
     Totals lit;
+    bool lights_applied = false;
     double light_seconds = 0.0;
     int casting = 0, skipped_by_zone = 0;
     long ray_calls = 0, ray_hits = 0;
@@ -643,11 +645,19 @@ int main(int argc, char **argv) {
         in.point_light_map = map.data();
         relight_terrain_page(in, with_lights.data(), shadowed.data());
         in.point_light_map = nullptr;
+        lights_applied = true;
         light_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t2).count();
         lit = compare(with_lights, ref);
         if (const char *dump = std::getenv("OV_LIGHT_DUMP")) std::ofstream(dump, std::ios::binary).write(reinterpret_cast<const char *>(with_lights.data()), static_cast<std::streamsize>(with_lights.size()));
         std::printf("point lights %zu (%d skipped by zone, %d cast shadows): rays %ld, blocked %ld; values exact + lights %.6f; lexels exact %ld; %.3f s\n",
                     scene_lights.size(), skipped_by_zone, casting, ray_calls, ray_hits, lit.values / 786432.0, lit.lexels, light_seconds);
+    }
+    // OV_PAGE_OUT: the page the original's relight would save (sun, object shadows, and point lights when the scene has them),
+    // 512 * 512 * 3 bytes in the cache's B, G, R order. converters/lighting/terrain_relight.py reads it.
+    if (const char *out = std::getenv("OV_PAGE_OUT")) {
+        const std::vector<std::uint8_t> &final_page = lights_applied ? with_lights : after;
+        std::ofstream(out, std::ios::binary).write(reinterpret_cast<const char *>(final_page.data()), static_cast<std::streamsize>(final_page.size()));
+        std::printf("relight page: build %.3f s, sun and object shadows %.3f s, point lights %.3f s\n", build_seconds, relight_seconds, light_seconds);
     }
     std::printf("casters %zu, marking squares %ld, volumes %zu (%ld triangles facing the sun), tree nodes %zu; splits %d\n", casters.size(), marking, bsp.volume_count(), polys, bsp.node_count(), splits ? 1 : 0);
     std::printf("interiors %zu instances, %ld marking, %ld surface polygons facing the sun\n", interior_casters.size(), interior_marking, interior_polys);

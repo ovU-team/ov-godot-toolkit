@@ -47,6 +47,11 @@ func _initialize() -> void:
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
 	root.add_child(world_env)
+	# A directional light straight onto the quad (light travels -Z, the quad faces +Z): a lit shader (sun, specular) would add it
+	# on top of the ambient light above; the original's terrain is drawn with lighting off, so nothing may change.
+	var sun := DirectionalLight3D.new()
+	sun.light_energy = 1.0
+	root.add_child(sun)
 	var camera := Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 4.0

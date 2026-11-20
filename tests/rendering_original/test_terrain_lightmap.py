@@ -29,8 +29,8 @@ def render() -> dict[tuple[str, str], tuple[int, int, int]]:
 @unittest.skipUnless(shutil.which("godot"), "godot executable not on PATH; the ground lightmap is not measured")
 class TerrainLightmapTests(unittest.TestCase):
     """Protects: the terrain shader samples the block's lightmap with world-space texgen (two texels per square, x to the
-    page column, y to the page row, repeating every 256 squares), multiplies it by 2 on the blended ground, falls back to
-    the neutral factor without a page, and honours the debug layer.
+    page column, y to the page row, repeating every 256 squares), multiplies it by 2 on the blended ground, shows the
+    neutral factor only while no page is bound (the original has no pageless ground), and honours the debug layer.
     Truth: TerrainRender::renderBlock 0x60f260 (unit 1, MODULATE, RGB scale 2.0 at 0x753778); texgen S = x / (256 * squareSize),
     T = y / (256 * squareSize) gives texel x = floor(square_x * 2), y = floor(square_y * 2): square (3.25, 5.75) is texel (6, 11),
     (5.75, 3.25) is (11, 6), (200.75, 10.25) is (401, 20); 259.25 wraps to 3.25 and 261.75 to 5.75. The ground is layer 160 times the
@@ -62,7 +62,7 @@ class TerrainLightmapTests(unittest.TestCase):
         # c 24 is neither neutral nor clamped: 2 * 24 / 31 * 148 = 229.
         self.close("ON", "x_then_y", round(2 * 24 / 31 * BLENDED))
 
-    def test_no_page_is_neutral_not_black(self):
+    def test_unbound_page_is_neutral_not_black(self):
         self.close("ON", "no_page", BLENDED)
 
     def test_debug_layer_off_shows_neutral(self):

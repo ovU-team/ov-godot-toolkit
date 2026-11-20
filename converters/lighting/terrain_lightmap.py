@@ -12,9 +12,13 @@ invertible.
 The page covers the whole 256 x 256 square terrain block (two texels per
 square). Its source-space corner is -128 * squareSize on both axes, the same
 centred origin the terrain converter uses (TerrainBlock::onAdd 0x08370e3c).
-Orientation (row index grows with source +y, column with source +x) was chosen
-as the best of the 8 axis flips against the placed objects, not read from an
-address; the data file says so.
+Orientation is the original's rule, read at its addresses: the renderer's texture
+coordinate generation (planes written at 0x610528-0x6105ac) maps terrain x to u and
+y to v as u = x / (256 * squareSize), v = y / (256 * squareSize), with no offset and
+no flip, and the page is a straight copy in row order: the lightmap texture is created by 0x66a720 (called at 0x60e3dc), bound at
+0x6104af-0x6104dd and filled by the copy at 0x60e240 (0x66a030 uploads the blended ground texture, not the lightmap). Column therefore
+grows with source +x and row with source +y, which is what source_to_page_uv returns
+for a block whose corner is at -128 * squareSize.
 
 How the renderer combines the page with the terrain layers is recorded under
 "combine": TerrainRender::renderBlock 0x60f260 puts the page on texture unit 1
@@ -22,9 +26,11 @@ with a COMBINE MODULATE and RGB scale 2.0 (constant 0x753778) and world-space
 object-linear texture coordinates. The shader that does it is
 runtime/resources/shaders/source_terrain.gdshader.
 
-One record per world: terrain_lightmap.json is written whether or not a page
-exists. Without a page its status is "unavailable" and it names the reason, so
-the client can log why the ground renders neutral.
+Every terrain block owns a page in the original: a world whose cache does not match
+its mission is relit and the result saved (0x654550, 0x65b550, 0x657c80). One record
+per world: terrain_lightmap.json is written whether the page came from the cache or
+from the relight. Status "unavailable" is only for a world whose relight could not run
+for a named missing input; it never stands for a neutral ground.
 """
 from __future__ import annotations
 
@@ -69,36 +75,58 @@ def terrain_chunk(decoded) -> dict:
 
 
 def describe(decoded, cache_name: str, cache_sha256: str, square_size: float, terrain_file: str) -> tuple[dict, bytes]:
+    """The record and PNG of the terrain page a matching cache holds (origin "cache")."""
     from converters.lighting.interior_lightmaps import png_rgb
     chunk = terrain_chunk(decoded)
     page = chunk["pages"][0]
     raw = decoded.artifacts[page["rgb_file"]]
     if (page["width"], page["height"]) != (PAGE_SIZE, PAGE_SIZE) or len(raw) != PAGE_SIZE * PAGE_SIZE * 3:
         raise ValueError("terrain page is not 512 x 512 RGB8")
+    source = {"origin": "cache", "cache": cache_name, "sha256": cache_sha256, "chunk": chunk["ordinal"], "span": chunk["span"],
+              "terrain_file": terrain_file}
+    return _document(source, raw, page["rgb_sha256"], square_size), png_rgb(PAGE_SIZE, PAGE_SIZE, expand_page(raw))
+
+
+def describe_relight(relit, square_size: float, terrain_file: str) -> tuple[dict, bytes]:
+    """The record and PNG of a page the original's relight produced for a world with no matching cache (origin "relight").
+
+    `relit` is a terrain_relight.RelightResult; its page holds B, G, R bytes of 5-bit values exactly as a cache's terrain chunk does.
+    """
+    import hashlib
+    from converters.lighting.interior_lightmaps import png_rgb
+    raw = relit.page
+    if len(raw) != PAGE_SIZE * PAGE_SIZE * 3:
+        raise ValueError("terrain page is not 512 x 512 RGB8")
+    source = {"origin": "relight", "terrain_file": terrain_file, "generate_level": relit.generate_level, "seconds": round(relit.seconds, 3),
+              "relight": relit.inputs,
+              "reference": "no matching cache: the original relights and saves (lightScene 0x46d4cb, 0x654550, 0x65b550, 0x657c80)"}
+    return _document(source, raw, hashlib.sha256(raw).hexdigest(), square_size), png_rgb(PAGE_SIZE, PAGE_SIZE, expand_page(raw))
+
+
+def _document(source: dict, raw: bytes, raw_sha256: str, square_size: float) -> dict:
     corner = grid_corner(square_size)
     document = {
         "schema": "ov.terrain-lightmap/v1",
-        "source": {"cache": cache_name, "sha256": cache_sha256, "chunk": chunk["ordinal"], "span": chunk["span"],
-                   "terrain_file": terrain_file},
+        "source": source,
         "page": {"file": "page.png", "width": PAGE_SIZE, "height": PAGE_SIZE,
-                 "raw_channel_max": max(raw), "raw_channel_sha256": page["rgb_sha256"],
+                 "raw_channel_max": max(raw), "raw_channel_sha256": raw_sha256,
                  "encoding": "byte = round(c * 255 / 31) for the 5-bit channel value c; c / 31 is the light factor"},
         "mapping": {"square_size": float(square_size), "squares": BLOCK_SQUARES,
                     "source_corner": [corner, corner], "source_extent": BLOCK_SQUARES * float(square_size),
                     "texel_metres": BLOCK_SQUARES * float(square_size) / PAGE_SIZE,
                     "u": "(source_x - corner) / extent", "v": "(source_y - corner) / extent, v = 0 is the first row",
                     "godot": "godot_x = source_x, godot_z = -source_y",
-                    "orientation_status": "empirical: best of 8 axis flips against placed objects; not read from an address"},
+                    "orientation_status": "original rule: texgen u = x / (256 * squareSize), v = y / (256 * squareSize), no offset, no flip (0x610528-0x6105ac); lightmap texture created by 0x66a720 (0x60e3dc), bound 0x6104af-0x6104dd, filled by the straight copy at 0x60e240"},
         "packing": {"reference": "0x657a00 pack, 0x65b8b0 unpack", "bits_per_channel": 5, "word": "B << 11 | G << 6 | R << 1 | 1; page bytes are B, G, R"},
         "status": "available",
         "combine": {"status": "established",
                     "formula": "final = clamp(2 * lightmap * blended ground) in gamma space; lightmap = c / 31 per channel; no sun or ambient on terrain",
                     "reference": "TerrainRender::renderBlock 0x60f260 (unit 1, COMBINE MODULATE, RGB scale constant 0x753778 = 2.0)",
                     "blend_lumel": "the layers are blended against the constant neutral lumel 15 (0x7bdf written at 0x60e31c)",
-                    "texgen": "S = x / (256 * squareSize), T = y / (256 * squareSize), repeating, linear filtering",
-                    "shader": "runtime/resources/shaders/source_terrain.gdshader"},
+                    "texgen": "S = x / (256 * squareSize), T = y / (256 * squareSize), repeating, linear filtering (0x610528-0x6105ac)",
+                    "shader": "runtime/resources/shaders/source_terrain_unlit.gdshaderinc"},
     }
-    return document, png_rgb(PAGE_SIZE, PAGE_SIZE, expand_page(raw))
+    return document
 
 
 def write_page(folder, png: bytes):
@@ -117,9 +145,12 @@ def write_page(folder, png: bytes):
 
 
 def unavailable(reason: str, cache_name: str | None = None) -> dict:
-    """The record of a world that has no terrain page. The renderer shows the ground neutral (light factor 1.0 after the x2 scale)."""
-    document = {"schema": "ov.terrain-lightmap/v1", "status": "unavailable", "reason": reason,
-                "fallback": "neutral: lightmap factor 1.0 after the x2 scale, ground shows its blended colour"}
+    """The record of a world whose terrain page could not be produced; `reason` names the missing input.
+
+    The original has no such state (a block always owns a page), so nothing stands in for the page: the consumer must
+    report the world as incomplete.
+    """
+    document = {"schema": "ov.terrain-lightmap/v1", "status": "unavailable", "reason": reason}
     if cache_name:
         document["source"] = {"cache": cache_name}
     return document
