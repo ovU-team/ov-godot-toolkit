@@ -672,10 +672,30 @@ def _write_obj_import_sidecar(path: Path) -> Path:
     return sidecar
 
 
-def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict[str,list[Path]]) -> dict[str,Any]:
-    """Export one DTS; texture_index comes from _discover_textures (Torque lookup)."""
-    digest=sha(path); asset_dir=out_world/"renderables"/digest
-    obj_path=asset_dir/"mesh.obj"; mtl_path=asset_dir/"mesh.mtl"; meta_path=out_world/"assets"/(digest+".json")
+def asset_key(shape_sha256: str, texture_sha256: str | None = None) -> str:
+    """Identity of one exported renderable: the shape alone, or a (shape, retexture) pair.
+
+    A shape without an override keeps its own SHA-256 (existing output paths do not move); a retextured
+    shape is a different mesh export, so the pair is hashed into a new 64-hex key.
+    """
+    if texture_sha256 is None: return shape_sha256
+    return hashlib.sha256(f"{shape_sha256}:{texture_sha256}".encode()).hexdigest()
+
+
+def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict[str,list[Path]], texture_override: Path | None=None, texture_override_ref: str | None=None) -> dict[str,Any]:
+    """Export one DTS; texture_index comes from _discover_textures (Torque lookup).
+
+    texture_override replaces the texture of every material slot, keeping each slot's flags, as the 2015
+    client does when an InteractiveObjectData datablock names a textureFile (onNewDataBlock 0x51cbe0 reads
+    +0x274 and calls 0x62c2a0 for the shape instance). The export lands under asset_key(shape, texture), so
+    one mesh serves every placement with the same pair; the cost is one extra O(V) export per distinct pair
+    (V = vertices of the shape) and nothing at run time. An IFL material takes the override as a static
+    texture: the original replaces the slot's texture, so the frame list no longer applies.
+    """
+    digest=sha(path)
+    key=asset_key(digest,sha(texture_override) if texture_override is not None else None)
+    asset_dir=out_world/"renderables"/key
+    obj_path=asset_dir/"mesh.obj"; mtl_path=asset_dir/"mesh.mtl"; meta_path=out_world/"assets"/(key+".json")
     if meta_path.exists():
         cached=json.loads(meta_path.read_text())
         # Material sidecars are part of the repaired representation; discard
@@ -818,14 +838,17 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         mtl.extend([f"newmtl {name}","Ka 0.200000 0.200000 0.200000","Kd 0.800000 0.800000 0.800000","Ks 0.000000 0.000000 0.000000","d 1.0","illum 2"])
         flags=int(mat.flags); policy,basis,confidence,policy_diags=_material_policy(flags)
         options=_material_render_options(flags)
-        ifl=_ifl_animation(shape,path,slot) if flags&MAT_IFL_MATERIAL else None
-        if ifl:
+        ifl=_ifl_animation(shape,path,slot) if flags&MAT_IFL_MATERIAL and texture_override is None else None
+        if texture_override is not None:
+            lookup={"status":"resolved","attempts":[],"resource_path":texture_override_ref,"path":texture_override}
+        elif ifl:
             # Each row names a bitmap loaded like any material texture; the first row is the static frame.
             frame_lookups=[resolve_torque_texture(texture_index,path,row["name"]) for row in ifl[2]]
             lookup=frame_lookups[0]
         else:
             lookup=resolve_torque_texture(texture_index,path,"" if flags&MAT_IFL_MATERIAL else str(mat.basename))
         lookup_record={"status":lookup["status"],"resource_path":lookup.get("resource_path"),"attempt_count":len(lookup["attempts"]),"rule":"MaterialList::loadMaterial %s/%s + TextureManager::loadTexture parent walk, extensions ['',.jpg,.png,.gif,.bmp], case-insensitive"}
+        if texture_override is not None: lookup_record["rule"]="datablock textureFile replaces every material slot (InteractiveObjectData onNewDataBlock 0x51cbe0 -> 0x62c2a0); slot flags kept"
         texture=None
         tex=lookup.get("path") if lookup["status"]=="resolved" else None
         unsupported_reason=None
@@ -957,6 +980,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
     if not collision_only: _write_obj_import_sidecar(obj_path)
     for frame in (uv_animation or {}).get("frame_meshes", []):
         _write_obj_import_sidecar(out_world / frame["path"])
+    if texture_override is not None: document["texture_override"]={"reference":texture_override_ref,"sha256":sha(texture_override),"asset_key":key}
     meta_path.write_bytes(canonical(document))
     return document
 
@@ -1313,6 +1337,20 @@ def _interactive_shape_index(semantics: dict[str, Any]) -> dict[str, str]:
     return index
 
 
+def _interactive_texture_index(semantics: dict[str, Any]) -> dict[str, str]:
+    """Map each resolved datablock name (case-folded) to its effective `textureFile`.
+
+    InteractiveObjectData::initPersistFields (0x51c590) reads textureFile into +0x274; an empty value means
+    the shape keeps its own textures, so it is not listed. Inheritance comes from the closure's effective fields.
+    """
+    index: dict[str, str] = {}
+    for block in semantics.get("datablock_closure", {}).get("datablocks", []):
+        texture = ((block.get("effective_fields") or {}).get("texturefile") or "").strip()
+        if texture:
+            index[str(block["name"]).casefold()] = texture
+    return index
+
+
 def compile_world(source: str|Path, output: str|Path, records_document: dict[str,Any]|None=None, lightmap_cache: tuple[str|Path,str]|bool|None=None, optimise: str="none") -> dict[str,Any]:
     """UNB-057 lighting cache: None finds the mission's terrain-id cache in the source root and falls back
     to the legacy interior scene when it does not bind; a (path, expected SHA-256) pair must bind or raises;
@@ -1335,6 +1373,7 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
     semantics_path=world_dir/"world_semantics.json"
     semantics_path.write_bytes(canonical(semantics))
     shape_by_datablock=_interactive_shape_index(semantics)
+    texture_by_datablock=_interactive_texture_index(semantics)
     blocker_doc=emit_blockers(doc["records"],world_dir,world)
     blocker_rows={r["object_id"]:r for r in blocker_doc["records"]}
     texture_index=_discover_textures(archive)
@@ -1450,9 +1489,16 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
                 message="DIF reference is missing, unsafe, or outside data/live_assets; source-located blocker retained."
                 r["diagnostics"].append({"level":"error","code":"interior_source_missing","source_span":r.get("source_span"),"message":message})
                 diagnostics.append({"code":"interior_source_missing","object_id":r["object_id"],"source_span":r.get("source_span"),"asset_reference":ref})
-        interactive_shape=None
+        interactive_shape=None; texture_ref=None; texture_file=None
         if r["class"]==INTERACTIVE_CLASS:
             interactive_shape=shape_by_datablock.get(str(r["properties"].get("dataBlock","")).casefold())
+            texture_ref=texture_by_datablock.get(str(r["properties"].get("dataBlock","")).casefold()) if interactive_shape is not None else None
+            if texture_ref is not None:
+                texture_file=safe_asset(texture_ref,archive)
+                if texture_file is not None and texture_file.suffix.lower() not in GODOT_IMPORTABLE_IMAGES: texture_file=None
+                if texture_file is None:
+                    # The original's loader (0x66adb0) behaviour for a missing file is not recovered; the shape keeps its own textures.
+                    r["diagnostics"].append({"level":"warning","code":"interactive_texture_file_unresolved","texture_file":texture_ref,"source_span":r.get("source_span"),"message":"The datablock's textureFile is missing, unsafe or not an importable image; the shape keeps its own textures."})
             if interactive_shape is None:
                 r["diagnostics"].append({"level":"warning","code":"interactive_shape_unresolved","source_span":r.get("source_span"),"message":"The datablock named by dataBlock has no shapeFile in the resolved datablock closure; source metadata retained."})
         if r["class"] in STATIC_CLASSES or interactive_shape is not None:
@@ -1464,12 +1510,14 @@ def compile_world(source: str|Path, output: str|Path, records_document: dict[str
                     # The mission names no shape for the object; the placed asset is the datablock's, and
                     # packaging counts and streams placed assets by asset_id.
                     r["asset_id"]=interactive_shape
+                    # One mesh per (shape, texture) pair: a retextured shape is its own asset.
+                    if texture_file is not None: r["asset_id"]=f"{interactive_shape}?textureFile={texture_ref}"
                 src=safe_asset(ref,archive)
                 if src is None: raise FileNotFoundError("asset reference is missing, unsafe, or outside data/live_assets")
-                digest=sha(src)
+                digest=asset_key(sha(src),sha(texture_file) if texture_file is not None else None)
                 if digest not in asset_cache:
                     try:
-                        asset_cache[digest]=export_dts(src,str(ref),world_dir,texture_index)
+                        asset_cache[digest]=export_dts(src,str(ref),world_dir,texture_index,texture_file,texture_ref)
                         optimisation_rows.extend(apply_material_passes(asset_cache[digest],world_dir,passes))
                     except Exception as e:
                         asset_cache[digest]={"error":str(e),"sha256":digest}
