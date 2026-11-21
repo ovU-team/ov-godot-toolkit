@@ -134,43 +134,21 @@ Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const
                 const native_core::Vec3 target = native_core::original_run_target_recorded(move.x, move.y, yaw, p, actor_diagnostics).velocity;
                 intent = Vector3(target.x, target.y, target.z);
             }
-            Vector3 velocity = state["velocity"], planar(velocity.x, 0.0, velocity.z);
-            Vector3 acceleration(intent.x - planar.x, 0.0, intent.z - planar.z);
-            const double demand = acceleration.length();
-            double acceleration_limit = p.run_acceleration() * duration;
-            if (!bool(rooted[id])) { acceleration *= p.air_control; acceleration_limit *= p.air_acceleration_scale; }
-            Vector3 applied = acceleration.limit_length(acceleration_limit);
-            planar += applied;
-            Vector3 before_drag = planar;
-            double horizontal_speed = planar.length();
-            if (horizontal_speed > p.resist_speed) {
-                double capped = std::min(horizontal_speed, p.max_resist_speed);
-                planar *= (capped - p.resist_factor * duration * (capped - p.resist_speed)) / horizontal_speed;
-            }
-            double vy = state.get("vertical_velocity", 0.0);
-            double gravity_change = 0.0;
-            if (bool(command.get("jump", false)) && bool(rooted[id]) && vy <= 0.0) {
-                vy = command.get("jump_velocity", p.jump_velocity); launched[id] = true; static_ground[id] = false;
-            } else if (bool(static_ground[id])) vy = 0.0;
-            else {
-                double before_gravity = vy;
-                vy = std::max(vy - double(command.get("gravity", p.gravity)) * duration, -double(command.get("max_fall_speed", INFINITY)));
-                gravity_change = vy - before_gravity;
-            }
-            double before_resist = vy;
-            if (vy > p.resist_speed) { vy = std::min(vy, p.max_resist_speed); vy -= p.resist_factor * duration * (vy - p.resist_speed); }
-            cache[id] = Vector3(planar.x, vy, planar.z);
-            if (actor_diagnostics) {
-                auto &d = *actor_diagnostics;
-                d.input_intent.record(diagnostic_vector(intent)); d.run_demand.record(demand);
-                d.run_clamped.record(acceleration.length() > acceleration_limit); d.rooted.record(bool(rooted[id]));
-                d.acceleration_limit.record(acceleration_limit); d.run_acceleration_limit.record(acceleration_limit / duration);
-                d.run_acceleration.record(diagnostic_vector(applied) / duration);
-                d.air_control.record(bool(rooted[id]) ? native_core::Vec3{} : diagnostic_vector(applied) / duration);
-                d.planar_drag.record(diagnostic_vector(planar - before_drag) / duration);
-                d.gravity.record(gravity_change / duration); d.vertical_drag.record((vy - before_resist) / duration);
-                d.jump_launched.record(bool(launched[id])); d.prepared_velocity.record(diagnostic_vector(cache[id]));
-            }
+            // Debug overrides (client console 'gravity') live here only; the core sees plain parameters.
+            native_core::MovementParameters actor_p = p;
+            actor_p.gravity = command.get("gravity", p.gravity);
+            actor_p.jump_velocity = command.get("jump_velocity", p.jump_velocity);
+            actor_p.max_fall_speed = command.get("max_fall_speed", INFINITY);
+            const Vector3 velocity = state["velocity"];
+            native_core::MovementState core_state;
+            core_state.velocity = {velocity.x, velocity.y, velocity.z};
+            core_state.vertical_velocity = state.get("vertical_velocity", 0.0);
+            const native_core::PreparedMotion prepared_motion = native_core::prepare_motion_recorded(
+                core_state, {intent.x, intent.y, intent.z}, bool(command.get("jump", false)), duration,
+                bool(rooted[id]), bool(static_ground[id]), actor_p, actor_diagnostics);
+            launched[id] = prepared_motion.launched;
+            if (prepared_motion.launched) static_ground[id] = false;
+            cache[id] = Vector3(prepared_motion.velocity.x, prepared_motion.velocity.y, prepared_motion.velocity.z);
         }
         requests[id] = cache.get(id, Vector3());
     }
