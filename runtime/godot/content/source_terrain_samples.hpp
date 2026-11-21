@@ -1,5 +1,7 @@
 #pragma once
 
+#include "native_core/terrain_samples.hpp"
+
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
@@ -22,14 +24,15 @@ class OVSourceTerrainSamples : public RefCounted {
     double spacing = 0.0;
     bool bound = false;
     bool tiled = false;
+    native_core::TerrainSamples core;
 
 protected:
     static void _bind_methods();
 
 public:
-    static constexpr int64_t SPLIT45 = 1;
-    static constexpr int64_t EMPTY = 2;
-    static constexpr int64_t MAX_CANVAS_SAMPLES = 16 * 1024 * 1024;
+    static constexpr int64_t SPLIT45 = native_core::TERRAIN_SPLIT45;
+    static constexpr int64_t EMPTY = native_core::TERRAIN_EMPTY;
+    static constexpr int64_t MAX_CANVAS_SAMPLES = native_core::TERRAIN_MAX_CANVAS_SAMPLES;
 
     /** Extract a source grid from a byte-encoded float32 canvas and prepare its level-0 flags.
      *
