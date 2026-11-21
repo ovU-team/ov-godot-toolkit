@@ -798,7 +798,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
             detail["status"]="empty"
     verts: list[list[float]]=[]; norms: list[list[float]]=[]; uvs: list[list[float]]=[]; faces=[]; material_slots=[]
     mesh_uv_frames: list[dict[str, Any]]=[]
-    repaired_normals=0
+    zero_normals=0
     for ref in render_mesh_refs:
         oi=ref["object_index"]; obj=shape.objects[oi]; mi=ref["mesh_index"]
         if not ref["mesh_present"]: continue
@@ -824,22 +824,18 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         # (0x838fd8d..0x838fda1; slot 0x8529fb8 is bound to "glFrontFace" at
         # 0x83e6d9c), so the stored strip order is clockwise seen from the
         # outside and the outward face normal is (c-a)x(b-a).
-        face_normals=[[0.0,0.0,0.0] for _ in vs]
-        for _,tris in surfaces:
-            for a,b,c in tris:
-                pa,pb,pc=verts[base+a],verts[base+b],verts[base+c]
-                u=[pc[k]-pa[k] for k in range(3)]; w=[pb[k]-pa[k] for k in range(3)]
-                cr=[u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]]
-                for i in (a,b,c):
-                    for k in range(3): face_normals[i][k]+=cr[k]
-        for i,n in enumerate(ns):
+        for n in ns:
             p=_rotate(node_q,[float(c) for c in n]); p=[p[0],p[2],-p[1]]
             length=math.sqrt(sum(x*x for x in p))
             if not math.isfinite(length) or length<1e-6:
-                # Zero/non-finite source normals cannot be lit; derive the
-                # outward area-weighted normal from adjacent triangles.
-                p=face_normals[i]; length=math.sqrt(sum(x*x for x in p)); repaired_normals+=1
-                if length<1e-12: p=[0.0,1.0,0.0]; length=1.0
+                # Kept as a zero normal. The 2015 client submits the stored float
+                # normals (glNormalPointer from 0x61f7b0; the encoded table is used
+                # only under mesh flag 0x10000000, which no corpus shape reaches)
+                # and nothing replaces a zero one (loader 0x622a00, skin update
+                # 0x620580 renormalises only when length^2 > 0.01). Card planes such
+                # as tree leaves store all-zero normals; the client lights them with
+                # no directional term (OriginalShapeLighting).
+                zero_normals+=1; norms.append([0.0,0.0,0.0]); continue
             norms.append([x/length for x in p])
         per_frame=[]
         for frame_index in range(frame_count):
@@ -1015,7 +1011,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         collision_doc["status"]="unsupported"
         collision_doc["diagnostics"].append({"code":"collision_detail_absent","message":"No explicit Collision-* detail exists in source DTS."})
     if collision_only and collision_status!="source": raise ValueError("DTS contains no supported static renderable geometry")
-    document={"collision_only":collision_only,"schema":"ovu.renderable.v2","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"mesh":{"obj":"" if collision_only else str(obj_path.relative_to(out_world)),"mtl":"" if collision_only else str(mtl_path.relative_to(out_world)),"sha256":None if collision_only else sha(obj_path),"material_slots":surface_slots,"surface_order":surface_order,"vertex_count":len(verts),"triangle_count":len(faces),"has_normals":True,"has_uvs":bool(uvs),"uv_animation":uv_animation,"orientation":{"torque_front_face":"GL_CW","godot_front_face":"clockwise","obj_face_order":"a,c,b (Godot OBJ importer swaps corners 0 and 1)","normal_agreement_triangles":agreement,"triangle_count":len(faces),"repaired_zero_normals":repaired_normals}},"representation":RENDERABLE_REPRESENTATION,"bounds":bounds,"textures":textures,"materials":materials,"conversion_blockers":conversion_blockers,"collision":collision_doc,"diagnostics":material_diag}
+    document={"collision_only":collision_only,"schema":"ovu.renderable.v2","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"mesh":{"obj":"" if collision_only else str(obj_path.relative_to(out_world)),"mtl":"" if collision_only else str(mtl_path.relative_to(out_world)),"sha256":None if collision_only else sha(obj_path),"material_slots":surface_slots,"surface_order":surface_order,"vertex_count":len(verts),"triangle_count":len(faces),"has_normals":True,"has_uvs":bool(uvs),"uv_animation":uv_animation,"orientation":{"torque_front_face":"GL_CW","godot_front_face":"clockwise","obj_face_order":"a,c,b (Godot OBJ importer swaps corners 0 and 1)","normal_agreement_triangles":agreement,"triangle_count":len(faces),"zero_normals":zero_normals}},"representation":RENDERABLE_REPRESENTATION,"bounds":bounds,"textures":textures,"materials":materials,"conversion_blockers":conversion_blockers,"collision":collision_doc,"diagnostics":material_diag}
     if not collision_only: _write_obj_import_sidecar(obj_path)
     for frame in (uv_animation or {}).get("frame_meshes", []):
         _write_obj_import_sidecar(out_world / frame["path"])
