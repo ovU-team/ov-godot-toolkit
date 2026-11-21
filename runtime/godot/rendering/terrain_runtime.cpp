@@ -123,6 +123,12 @@ Ref<ShaderMaterial> OVTerrainRuntime::build_source_material(const Dictionary &me
     if (array->create_from_images(images) != OK) { UtilityFunctions::push_warning("Terrain layer array could not be built; source surface left unlit by layers"); status="missing"; return material; }
     material->set_shader_parameter("layers",array);
     material->set_shader_parameter("layer_count",int(textures.size()));
+    // TerrainBlock.detailTexture (every corpus mission names ground_hi.jpg): the source terrain shader draws the original's detail pass with it
+    // (renderBlock 0x60f260). The converter saves it lossless with mipmaps; no texture, or one that does not load, leaves the ground as it is.
+    const Dictionary detail=as_dict(metadata.get("detail_texture",Dictionary()));
+    if(bool(detail.get("exists",false))){Ref<Texture2D> detail_texture=ResourceLoader::get_singleton()->load(terrain_resource_path.get_base_dir().path_join(get_string(detail,"resource_path")));
+        if(detail_texture.is_valid()){material->set_shader_parameter("detail_texture",detail_texture);material->set_shader_parameter("detail_present",true);}
+        else UtilityFunctions::push_warning("Terrain detail texture could not be loaded; the detail pass is skipped");}
     const Dictionary adapt = as_dict(metadata.get("origin_adaptation",Dictionary()));
     const Array grid_origin = as_array(adapt.get("source_grid_origin",Array::make(-1024.0,-1024.0)));
     material->set_shader_parameter("grid_origin",Vector2(grid_origin[0],grid_origin[1]));
