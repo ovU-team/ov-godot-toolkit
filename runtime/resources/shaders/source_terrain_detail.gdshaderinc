@@ -23,7 +23,7 @@ float ov_detail_range(float square_size, float k) {
 	return 0.015625 * square_size * k - floor(square_size * 0.5);
 }
 
-/** @brief The vertex alpha a in 0..1, quantised to a byte like the original. A range <= 0 has no near ground: a = 0. */
+/** @brief The vertex alpha a in 0..1, quantised to a byte like the original. A range <= 0 has no near ground: a = 0 (what the original does there is not traced). */
 float ov_detail_alpha(float distance_to_camera, float range, float haze) {
 	if (range <= 0.0) {
 		return 0.0;
