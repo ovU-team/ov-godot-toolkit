@@ -168,6 +168,9 @@ struct QueryResult {
     std::string error;
     Vec3 position{};
     bool grounded{};
+    /// Contact normal of the surface hit, when the query reports one.
+    bool has_normal{};
+    Vec3 normal{};
 };
 
 /// Query receives origin, displacement, and grounded state. It must be

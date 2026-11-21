@@ -5,6 +5,8 @@
 #include "motion_support.hpp"
 #include "player_contacts.hpp"
 
+#include <native_core/post_solve.hpp>
+
 #include <godot_cpp/core/class_db.hpp>
 
 #include <algorithm>
@@ -157,59 +159,58 @@ Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const
     Callable certify(cert.ptr(), "certify");
     Dictionary solved = OVPlayerContacts::advance_recorded(origins, requests, seconds, event_limit, certify, diagnostics);
     if (!bool(solved.get("ok", false))) return solved;
-    Dictionary positions = solved["positions"], probe_normals;
+    Dictionary positions = solved["positions"], probe_normals, velocities = solved["velocities"], ascent_blocked = solved.get("ascent_blocked", Dictionary());
+    Dictionary last_query; bool last_invalid = false;
+    std::vector<native_core::PostSolveActor> actors;
     for (int i = 0; i < ids.size(); ++i) {
         String id = ids[i]; Callable query; valid_callable(queries, id, query);
-        Vector3 position = positions[id];
-        Array args; args.push_back(position); args.push_back(Vector3(0, -std::min(0.001, std::max(0.0, double(position.y))), 0)); args.push_back(false);
-        Variant raw = query.callv(args); if (raw.get_type() != Variant::DICTIONARY) return motion_error("static_query_invalid");
-        Dictionary probe = raw; if (probe_failed(probe)) return probe;
-        Vector3 probe_position = probe.get("position", position); Vector3 requested = requests[id], actual = Dictionary(solved["velocities"])[id];
-        static_ground[id] = bool(probe.get("grounded", false)) && std::abs(double(probe_position.y) - position.y) <= 0.002 && (requested.y <= 0.0 || actual.y <= 0.0);
+        native_core::PostSolveActor actor;
+        actor.id = diagnostic_string(id);
+        const Vector3 position = positions[id], requested = requests[id], actual = velocities[id];
+        actor.position = {position.x, position.y, position.z};
+        actor.requested = {requested.x, requested.y, requested.z};
+        actor.actual = {actual.x, actual.y, actual.z};
+        actor.ascent_blocked = ascent_blocked.has(id);
+        Dictionary command = commands.get(id, Dictionary());
+        actor.prior_support = diagnostic_string(String(command.get("prior_support", Variant(""))));
+        actor.query = [query, &last_query, &last_invalid](native_core::Vec3 origin, native_core::Vec3 displacement, bool grounded) {
+            Array args; args.push_back(Vector3(origin.x, origin.y, origin.z)); args.push_back(Vector3(displacement.x, displacement.y, displacement.z)); args.push_back(grounded);
+            Variant raw = query.callv(args);
+            native_core::QueryResult out;
+            last_invalid = raw.get_type() != Variant::DICTIONARY;
+            if (last_invalid) { out.error = "static_query_invalid"; return out; }
+            Dictionary probe = raw; last_query = probe;
+            out.ok = bool(probe.get("ok", false)); out.error = diagnostic_string(String(probe.get("error", "")));
+            const Vector3 hit = probe.get("position", Vector3(origin.x, origin.y, origin.z));
+            out.position = {hit.x, hit.y, hit.z}; out.grounded = bool(probe.get("grounded", false));
+            if (probe.get("normal", Variant()).get_type() == Variant::VECTOR3) { const Vector3 n = probe["normal"]; out.has_normal = true; out.normal = {n.x, n.y, n.z}; }
+            return out;
+        };
+        actors.push_back(std::move(actor));
+    }
+    const native_core::PostSolveResult post = native_core::post_solve(actors);
+    if (!post.ok) return last_invalid ? motion_error("static_query_invalid") : last_query;
+    Dictionary next_states, support_ids;
+    for (int i = 0; i < ids.size(); ++i) {
+        String id = ids[i]; Dictionary old = state_values(states[id]);
+        const native_core::PostSolveActorResult &r = post.actors[i];
+        const Vector3 position = positions[id], requested = requests[id];
+        static_ground[id] = r.static_grounded;
+        const String support = String::utf8(r.support.c_str());
+        Ref<OVMotionState> next; next.instantiate(); next->set_position(position);
+        next->set_velocity((position - Vector3(origins[id])) / seconds);
+        next->set_static_grounded(r.static_grounded); next->set_player_grounded(r.player_grounded);
+        next->set_grounded(r.grounded); next->set_ceiling(r.ceiling); next->set_vertical_velocity(r.vertical_velocity);
+        if (r.ascent_cancelled) { Vector3 launch_velocity = cache[id]; launch_velocity.y = 0.0; cache[id] = launch_velocity; }
         if (diagnostics) {
             auto &d = diagnostics->actor(diagnostic_string(id));
-            d.ground_probe_origin.record(diagnostic_vector(position)); d.ground_probe_end.record(diagnostic_vector(position + Vector3(args[1])));
-            d.ground_probe_hit.record(diagnostic_vector(probe_position)); d.static_grounded.record(bool(static_ground[id]));
-            if (probe.get("normal", Variant()).get_type() == Variant::VECTOR3) {
-                probe_normals[id] = probe["normal"]; d.contact_normal.record(diagnostic_vector(probe["normal"]));
-            }
+            d.ground_probe_origin.record(diagnostic_vector(position)); d.ground_probe_end.record({r.probe_end.x, r.probe_end.y, r.probe_end.z});
+            d.ground_probe_hit.record({r.probe_hit.x, r.probe_hit.y, r.probe_hit.z}); d.static_grounded.record(r.static_grounded);
+            if (r.has_normal) { probe_normals[id] = Vector3(r.normal.x, r.normal.y, r.normal.z); d.contact_normal.record({r.normal.x, r.normal.y, r.normal.z}); }
             d.requested_motion.record(diagnostic_vector(requested * seconds));
             d.clipped_motion.record(diagnostic_vector(position - Vector3(origins[id])));
             d.static_collisions.present = true; d.player_contacts.present = true; d.segments.present = true;
         }
-    }
-    rooted = rooted_states(positions, static_ground);
-    Dictionary next_states, support_ids;
-    for (int i = 0; i < ids.size(); ++i) {
-        String id = ids[i]; Dictionary old = state_values(states[id]);
-        Ref<OVMotionState> next; next.instantiate(); next->set_position(positions[id]);
-        next->set_velocity((Vector3(next->get_position()) - Vector3(origins[id])) / seconds);
-        next->set_static_grounded(static_ground[id]);
-        Dictionary candidates;
-        for (int j = 0; j < ids.size(); ++j) { String other = ids[j]; if (other != id && bool(rooted[other])) candidates[other] = positions[other]; }
-        Dictionary command = commands.get(id, Dictionary());
-        String support = OVPlayerContacts::select_support(next->get_position(), candidates, command.get("prior_support", Variant("")));
-        Vector3 requested = requests[id], actual = Dictionary(solved["velocities"])[id];
-        next->set_player_grounded(!support.is_empty() && actual.y <= 0.0);
-        next->set_grounded(next->is_static_grounded() || next->is_player_grounded());
-        bool ascent_cancelled = Dictionary(solved.get("ascent_blocked", Dictionary())).has(id) || (requested.y > 0.0 && actual.y < requested.y);
-        if (ascent_cancelled) {
-            for (int j = 0; j < ids.size(); ++j) {
-                String other = ids[j]; if (other == id) continue;
-                Dictionary local_candidate; local_candidate[id] = next->get_position();
-                if (!OVPlayerContacts::select_support(positions[other], local_candidate, "").is_empty()) next->set_ceiling(true);
-            }
-            Callable query; valid_callable(queries, id, query);
-            Array args; args.push_back(next->get_position()); args.push_back(Vector3(0, 0.001, 0)); args.push_back(false);
-            Variant raw = query.callv(args); if (raw.get_type() != Variant::DICTIONARY) return motion_error("static_query_invalid");
-            Dictionary head = raw;
-            if (!bool(head.get("ok", false))) {
-                if (String(head.get("error", "")) != "static_object_collision") return head;
-                next->set_ceiling(true);
-            } else next->set_ceiling(next->is_ceiling() || Vector3(head.get("position", next->get_position())).y < next->get_position().y + 0.001 - 0.00001);
-        }
-        next->set_vertical_velocity(next->is_grounded() || next->is_ceiling() ? 0.0 : actual.y);
-        if (ascent_cancelled) { Vector3 launch_velocity = cache[id]; launch_velocity.y = 0.0; cache[id] = launch_velocity; }
         next->set_contact_time(old.get("contact_time", 0.0)); next->set_support_session_id(next->is_player_grounded() ? support : String());
         next_states[id] = next; support_ids[id] = next->is_player_grounded() ? support : String();
         if (diagnostics) {
