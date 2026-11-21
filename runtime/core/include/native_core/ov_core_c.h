@@ -1,0 +1,92 @@
+#pragma once
+/**
+ * @file ov_core_c.h
+ * @brief Plain C interface to the movement core, with no C++ types, so any
+ * host (Godot adapter, tests, other languages) can step actors.
+ *
+ * Units: metres and seconds, Godot axes (forward at yaw 0 is -Z). All doubles.
+ * Ownership: the caller owns every array and the query's user pointer; the core
+ * keeps nothing between calls.
+ */
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Result codes of ov_move_step(). */
+enum {
+    OV_OK = 0,
+    OV_ERR_ARGUMENT = 1,        /**< Null pointer or n == 0. */
+    OV_ERR_SECONDS = 2,         /**< seconds not finite or not > 0. */
+    OV_ERR_STATE = 3,           /**< Non-finite actor state or input. */
+    OV_ERR_QUERY = 4,           /**< The static query failed with an unexpected error. */
+    OV_ERR_UNSUPPORTED = 5      /**< n > 1: player contacts are not in the core yet. */
+};
+
+/** Error codes a static query may report in ov_query_result.error. */
+enum {
+    OV_QUERY_NONE = 0,
+    OV_QUERY_STATIC_OBJECT_COLLISION = 1,
+    OV_QUERY_TERRAIN_STEP_EXCEEDED = 2,
+    OV_QUERY_INVALID = 3
+};
+
+/** Movement parameters; defaults are the 2015 client PlayerData defaults (0x48c2e0). */
+typedef struct ov_movement_parameters {
+    double run_force, mass, max_forward_speed, max_backward_speed, max_side_speed;
+    double air_control, air_acceleration_scale, gravity, jump_velocity, max_fall_speed;
+    double resist_speed, max_resist_speed, resist_factor;
+} ov_movement_parameters;
+
+/** One actor's state; updated in place by ov_move_step(). */
+typedef struct ov_actor_state {
+    double position[3];
+    double velocity[3];          /**< Measured displacement velocity, m/s. */
+    double vertical_velocity;
+    int grounded, static_grounded, player_grounded, ceiling;
+} ov_actor_state;
+
+/** One actor's input for a tick: raw move (x strafe right, y forward), yaw about +Y, jump. */
+typedef struct ov_actor_input {
+    double move_x, move_y, yaw;
+    int jump;
+} ov_actor_input;
+
+/** What a static query reports; error is an OV_QUERY_* code when ok is 0. */
+typedef struct ov_query_result {
+    int ok;
+    int error;
+    double position[3];
+    int grounded;
+    int has_normal;
+    double normal[3];
+} ov_query_result;
+
+/**
+ * Non-mutating static-world query: sweep from origin by displacement.
+ * Returns 0 when out was filled, non-zero when the query itself could not run.
+ */
+typedef int (*ov_static_query_fn)(void *user, const double origin[3], const double displacement[3],
+                                  int grounded, ov_query_result *out);
+
+/** Core version, "major.minor.patch". */
+const char *ov_core_version(void);
+
+/** Fills out with the original client defaults. */
+void ov_movement_parameters_default(ov_movement_parameters *out);
+
+/**
+ * Advances one actor by one tick in the Godot adapter's order: ground probe,
+ * prepare_motion, static motion solve, post_solve. Player-to-player contacts
+ * are solved only in the Godot adapter today, so n must be 1 (OV_ERR_UNSUPPORTED
+ * otherwise) and no other actor can block or support the actor.
+ * Cost: O(1) core work plus a constant number of query calls (at most 6) per actor.
+ * On any error the actors are left unchanged.
+ */
+int ov_move_step(const ov_movement_parameters *parameters, ov_actor_state *actors, size_t n,
+                 const ov_actor_input *inputs, double seconds, ov_static_query_fn query, void *user);
+
+#ifdef __cplusplus
+}
+#endif
