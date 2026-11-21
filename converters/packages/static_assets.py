@@ -796,7 +796,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
             # Only authored null slots (or no meshes): Torque's collision
             # detail adds no polygons, so the part is skipped, not blocking.
             detail["status"]="empty"
-    verts: list[list[float]]=[]; norms: list[list[float]]=[]; uvs: list[list[float]]=[]; faces=[]; material_slots=[]
+    verts: list[list[float]]=[]; norms: list[list[float]]=[]; zero_normal_flags: list[bool]=[]; uvs: list[list[float]]=[]; faces=[]; material_slots=[]
     mesh_uv_frames: list[dict[str, Any]]=[]
     zero_normals=0
     for ref in render_mesh_refs:
@@ -835,8 +835,8 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
                 # 0x620580 renormalises only when length^2 > 0.01). Card planes such
                 # as tree leaves store all-zero normals; the client lights them with
                 # no directional term (OriginalShapeLighting).
-                zero_normals+=1; norms.append([0.0,0.0,0.0]); continue
-            norms.append([x/length for x in p])
+                zero_normals+=1; norms.append([0.0,0.0,0.0]); zero_normal_flags.append(True); continue
+            norms.append([x/length for x in p]); zero_normal_flags.append(False)
         per_frame=[]
         for frame_index in range(frame_count):
             begin=frame_index*len(vs)
@@ -941,7 +941,11 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         mtl.append("")
     def write_obj(destination: Path, uv_values: list[list[float]]) -> None:
         obj=["# deterministic conversion","mtllib mesh.mtl"]
-        for x,y,z in verts: obj.append(f"v {x:.9g} {y:.9g} {z:.9g}")
+        # Godot stores vertex normals in octahedral form, which cannot hold a zero vector (a zero normal reads back as (0, 0, -1)), so the
+        # fact "this vertex's stored normal is zero" travels in the vertex colour the OBJ importer reads: 0 0 0 for a zero stored normal
+        # (the 2015 client submits it unchanged: glNormalPointer from 0x61f7b0, no loader step replaces it: 0x622a00, 0x620580), 1 1 1
+        # otherwise. The shape shader treats COLOR.r < 0.5 as "no directional term" (OriginalShapeLighting).
+        for (x,y,z),flag in zip(verts,zero_normal_flags): obj.append(f"v {x:.9g} {y:.9g} {z:.9g} "+("0 0 0" if flag else "1 1 1"))
         for u,v in uv_values: obj.append(f"vt {u:.9g} {v:.9g}")
         for x,y,z in norms: obj.append(f"vn {x:.9g} {y:.9g} {z:.9g}")
         last=None
