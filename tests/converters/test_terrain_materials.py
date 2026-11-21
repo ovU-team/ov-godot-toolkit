@@ -172,6 +172,38 @@ class TestTerrainMaterials(unittest.TestCase):
                 manifest = json.loads(Path(a["manifest"]).read_text())
                 self.assertEqual(manifest["capabilities"]["control_map"], "terrain3d_uint32_bitcast_rf_readback")
 
+    def test_detail_texture_is_carried_unchanged_with_mipmaps(self):
+        """Protects: the mission's detailTexture (ground_hi.jpg in every corpus mission) reaches the converted terrain resource as the
+        original file's bytes, 512 x 512, with an import sidecar that keeps the stored bytes (lossless) and generates mipmaps,
+        which is what the terrain detail pass samples.
+        Truth: the mission text names ~/data/live_assets/textures/terrain/details/ground_hi.jpg; the file's own JPEG header
+        (start-of-frame marker) gives 512 x 512 with 3 components; TerrainBlock.detailTexture at +0x33c, loaded mipmapped by the 2015 client."""
+        for name in ("Hub2012.builder.mis", "Volcano_Island.builder.mis"):
+            mission_text = (self.mis / name).read_text(errors="replace")
+            self.assertIn("detailTexture = \"~/data/live_assets/textures/terrain/details/ground_hi.jpg\"", mission_text)
+            with tempfile.TemporaryDirectory() as out, tempfile.TemporaryDirectory() as consumer:
+                (Path(consumer) / "project.godot").write_text("config_version=5\n")
+                (Path(consumer) / "world/rendering").mkdir(parents=True)
+                (Path(consumer) / "world/rendering/terrain_runtime.gd").write_text("extends OVTerrainRuntime\n")
+                a = convert_world(self.mis / name, Path(out), archive_root=self.fixture, project_root=Path(consumer))
+                doc = json.loads(Path(a["records"]).read_text())
+                terrain = next(r for r in doc["records"] if r["class"] == "ClientEditTerrainBlock")
+                resource = json.loads((Path(a["world_dir"]) / terrain["terrain"]["resource"]).read_text())
+                detail = resource["detail_texture"]
+                self.assertTrue(detail["exists"])
+                self.assertEqual(detail["source_reference"], "~/data/live_assets/textures/terrain/details/ground_hi.jpg")
+                terrain_dir = Path(a["world_dir"]) / "terrain" / terrain["object_id"]
+                converted = (terrain_dir / detail["resource_path"]).read_bytes()
+                self.assertEqual(converted, (self.fixture / "data/live_assets/textures/terrain/details/ground_hi.jpg").read_bytes())
+                position = 2
+                while converted[position] != 0xFF or converted[position + 1] not in (0xC0, 0xC1, 0xC2):
+                    position += 2 + struct.unpack(">H", converted[position + 2:position + 4])[0]
+                height, width, components = struct.unpack(">HHB", converted[position + 5:position + 10])
+                self.assertEqual((width, height, components), (512, 512, 3))
+                sidecar = (terrain_dir / detail["import_sidecar"]).read_text()
+                self.assertIn("mipmaps/generate=true\n", sidecar)
+                self.assertIn("compress/mode=0\n", sidecar)
+
     def test_source_footprint_row_inversion_and_explicit_padding_holes(self):
         # A ramp exposes row order and edge replication without relying on
         # either recovered world's particular terrain shape.
