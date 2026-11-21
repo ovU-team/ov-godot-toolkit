@@ -61,6 +61,8 @@ typedef struct ov_query_result {
     int grounded;
     int has_normal;
     double normal[3];
+    int has_floor;               /**< Non-zero when floor_y is set: floor height under the swept footprint. */
+    double floor_y;
 } ov_query_result;
 
 /**
@@ -78,7 +80,9 @@ void ov_movement_parameters_default(ov_movement_parameters *out);
 
 /**
  * Advances one actor by one tick in the Godot adapter's order: ground probe,
- * prepare_motion, static motion solve, post_solve. Player-to-player contacts
+ * prepare_motion, static certification (floor clamp, landing event, slide
+ * retries, reachability; certify_static_motion) with the tick split at each
+ * event, post_solve. Player-to-player contacts
  * are solved only in the Godot adapter today, so n must be 1 (OV_ERR_UNSUPPORTED
  * otherwise) and no other actor can block or support the actor.
  * Cost: O(1) core work plus a constant number of query calls (at most 6) per actor.

@@ -1,5 +1,17 @@
 /*
- * Protects: the C interface runs prepare -> static solve -> post_solve, so a
+ * Protects (second case, floor clamp): a falling actor that would cross y = 0 within one
+ *   step is stopped at the floor by the static certifier instead of passing through it.
+ * Truth: hand-derived. Original floor rule: OVMotionCertifier::certify
+ *   (runtime/godot/motion/motion_certifier.cpp:20-94 before this move, now
+ *   runtime/core/src/static_certifier.cpp "from.y + motion.y < 0.0"): the sweep is cut to
+ *   motion.y = -from.y and the event time is -from.y / velocity.y. From y = 0.01 at rest in
+ *   the air, one 0.032 s tick: vy = -20 * 0.032 = -0.64 m/s, free fall -0.02048 m (below
+ *   the floor), clamped sweep -0.01 m, event at 0.01 / 0.64 = 0.015625 s, rest at y = 0.
+ *   The query is open air (no floor of its own), so only the clamp keeps y at 0.
+ * Fails when the clamp block ("from.y + motion.y < 0.0") is removed: the sweep is
+ *   -0.02048 and the actor ends at y = -0.01048 (shown below).
+ *
+ * Protects (first case): the C interface runs prepare -> static solve -> post_solve, so a
  *   walking actor reaches the original ground run speed.
  * Truth: tests/native/run_speed_test.cpp "forward_from_rest_sequence" (original
  *   Player::updateMove 0x49437d..0x494b2b): from rest at 1.28 m/s per 0.032 s
@@ -26,7 +38,39 @@ static int flat_ground(void *user, const double o[3], const double d[3], int gro
     return 0;
 }
 
+/* Open air: no floor of its own; records the y displacement of every sweep (not probes). */
+typedef struct { int calls; double sweep_y[8]; } air_log;
+static int open_air(void *user, const double o[3], const double d[3], int grounded,
+                    ov_query_result *out) {
+    air_log *log = (air_log *)user; (void)grounded;
+    if (log->calls < 8) log->sweep_y[log->calls] = d[1];
+    log->calls++;
+    out->ok = 1; out->error = OV_QUERY_NONE;
+    for (int i = 0; i < 3; ++i) out->position[i] = o[i] + d[i];
+    out->grounded = out->position[1] <= 0.0;
+    out->has_normal = 0;
+    return 0;
+}
+
+static int fall_onto_floor(void) {
+    ov_movement_parameters p;
+    ov_movement_parameters_default(&p);
+    ov_actor_state actor = {{0, 0.01, 0}, {0, 0, 0}, 0.0, 0, 0, 0, 0};
+    const ov_actor_input input = {0.0, 0.0, 0.0, 0};
+    air_log log = {0, {0}};
+    int rc = ov_move_step(&p, &actor, 1, &input, 0.032, open_air, &log);
+    if (rc != OV_OK) { fprintf(stderr, "FAILED fall returned %d\n", rc); return 1; }
+    /* call 0 is the ground probe (-0.001); call 1 is the first certified sweep: -from.y = -0.01 */
+    if (fabs(log.sweep_y[1] + 0.01) > 1e-12 || fabs(actor.position[1]) > 1e-12) {
+        fprintf(stderr, "FAILED fall: first sweep y %g (expected -0.01), rest y %g (expected 0)\n",
+                log.sweep_y[1], actor.position[1]);
+        return 1;
+    }
+    return 0;
+}
+
 int main(void) {
+    if (fall_onto_floor()) return 1;
     ov_movement_parameters p;
     ov_movement_parameters_default(&p);
 #ifdef OV_TEST_SKIP_PREPARE

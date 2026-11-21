@@ -3,6 +3,7 @@
 #include "native_core/motion_diagnostics.hpp"
 #include "native_core/post_solve.hpp"
 #include "native_core/runtime.hpp"
+#include "native_core/static_certifier.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -67,6 +68,7 @@ int ov_move_step(const ov_movement_parameters *parameters, ov_actor_state *actor
         out.ok = r.ok != 0; out.error = error_name(r.error);
         out.position = vec(r.position); out.grounded = r.grounded != 0;
         if (r.has_normal) { out.has_normal = true; out.normal = vec(r.normal); }
+        if (r.has_floor) { out.has_floor = true; out.floor_y = r.floor_y; }
         return out;
     };
 
@@ -89,8 +91,24 @@ int ov_move_step(const ov_movement_parameters *parameters, ov_actor_state *actor
                                                           static_ground, p, nullptr);
     if (motion.launched) static_ground = false;
 
-    const QueryResult solved = resolve_static_motion(origin, motion.velocity * seconds, static_ground, core_query);
-    if (!solved.ok) return query_failed ? OV_ERR_QUERY : OV_ERR_QUERY;
+    // Certify the tick like the Godot adapter: a floor or landing event ends a segment and the
+    // rest of the tick runs from the event position. Each event ends one segment, so the
+    // loop is bounded; the floor clamp leaves no event once the actor rests at y = 0.
+    constexpr int max_segments = 8;
+    Vec3 position = origin;
+    double remaining = seconds;
+    bool settled = false;
+    for (int segment = 0; segment < max_segments && !settled; ++segment) {
+        const CertifyResult cert = certify_static_motion({{"", position, motion.velocity, static_ground, core_query}}, remaining);
+        if (!cert.ok) return OV_ERR_QUERY;
+        if (cert.event) {
+            const QueryResult moved = core_query(position, motion.velocity * cert.seconds, static_ground);
+            if (!moved.ok) return OV_ERR_QUERY;
+            position = moved.position; static_ground = moved.grounded; remaining -= cert.seconds;
+        } else { position = cert.targets[0]; settled = true; }
+    }
+    if (!settled) return OV_ERR_QUERY;
+    QueryResult solved; solved.ok = true; solved.position = position;
 
     PostSolveActor post;
     post.position = solved.position;

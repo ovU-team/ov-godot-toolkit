@@ -171,6 +171,10 @@ struct QueryResult {
     /// Contact normal of the surface hit, when the query reports one.
     bool has_normal{};
     Vec3 normal{};
+    /// Floor height under the swept footprint, when the query reports one.
+    bool has_floor{};
+    double floor_y{};
+    std::string collider; ///< Collider identity, empty when unknown (diagnostics only).
 };
 
 /// Query receives origin, displacement, and grounded state. It must be
