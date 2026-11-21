@@ -237,10 +237,10 @@ def _vector(properties: dict, name: str) -> Vec3 | None:
 
 
 def _static_shape_sun_with_sample(scaled_sample: Vec3, sun_ambient: Vec3) -> dict:
-    """PENDING: which of ambient and diffuse takes 0.8 * S when receiveLMLighting is set on a sun-lit static shape.
+    """Sun-lit static shape (+0x5c = 0, receiveSunLight) with receiveLMLighting: diffuse = 0.8 * floored S, ambient = the Sun's ambient.
 
-    The reading of 0x6474f0 used here gives diffuse = 0.8 * S and ambient = the Sun's ambient; two independent readings of the
-    same block disagree, and the choice is being settled separately. This is the only place that assignment is made.
+    0x6478f2-0x647941 sets the ambient from the Sun's light (+0x2c of the Sun record's light) and 0x647965-0x647a3e sets the
+    diffuse to 0.8 (double at 0x75cc80) times the floored sample. Without receiveLMLighting the diffuse is the Sun's colour.
     """
     return {"ambient": tuple(sun_ambient), "diffuse": scaled_sample, "along_sun": True, "recipe": "static_shape_sun_lightmap"}
 

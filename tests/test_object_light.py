@@ -4,6 +4,7 @@ The page fixtures below hold the original's own saved texels (HubDay's lighting 
 order) at the positions the sample ray reads; the expected values were worked out by hand from those texels (see each test), not by the converter.
 """
 import math
+import os
 import unittest
 
 from converters.lighting import object_light as ol
@@ -84,12 +85,45 @@ class InstallTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             ol.install_light("ClientEditInteractiveObject", {}, None, self.AMB, self.SUN)  # no ray hit: the original's sample is uninitialised
 
-    def test_lightmap_sun_shape_pending_assignment_keeps_x08_of_floored_sample(self):
-        """Protects: the 0.8 * S term of a sun-lit static shape with receiveLMLighting on exists and uses the floored sample (which of
-        ambient and diffuse carries it is pending, so only its value is asserted). Truth: 0x75cc80 = 0.8; hand: (0.35, 0.35, 0.42) * 0.8."""
+    def test_lightmap_sun_shape_takes_diffuse_from_sample_and_ambient_from_sun(self):
+        """Protects: a sun-lit static shape with receiveLMLighting on gets diffuse 0.8 * floored S and the Sun's ambient.
+        Truth: 0x6478f2-0x647941 (ambient = Sun light +0x2c) and 0x647965-0x647a3e (diffuse = 0x75cc80 = 0.8 times S);
+        hand: (5/31, 5/31, 6/31) floors to (0.35, 0.35, 0.42), times 0.8 = (0.28, 0.28, 0.336)."""
         light = ol.install_light("TSStatic", {}, (5 / 31, 5 / 31, 6 / 31), self.AMB, self.SUN)
-        values = [round(c, 4) for c in light["diffuse"]]
-        self.assertEqual(values, [0.28, 0.28, 0.336])
+        self.assertEqual([round(c, 4) for c in light["diffuse"]], [0.28, 0.28, 0.336])
+        self.assertEqual(light["ambient"], self.AMB)
+        self.assertTrue(light["along_sun"])
+
+    def test_custom_ambient_from_enchanted_forest_records(self):
+        """Protects: a placement with useCustomAmbientLighting on and customAmbientSelfIllumination off installs ambient = diffuse =
+        0.5 * customAmbientLighting, straight down, whatever S is. Truth: 0x6474f0 custom branch (+0x60, +0x61, colour +0x64..+0x70,
+        0x753710 = 0.5); the fields are copied from Enchanted_Forest.builder.mis (tree_forest_fungus.dts at -202.3638 614.93909
+        787.57367: customAmbientLighting 0.109804 0.180392 0 1, receiveSunLight 1, receiveLMLighting 0); hand: half = (0.054902, 0.090196, 0).
+        Also reads the mission itself when OV_ORIGINAL_CORPUS_ROOT is set (skipped otherwise: the 2015 corpus is not mounted)."""
+        props = {"receiveSunLight": 1, "receiveLMLighting": 0, "useCustomAmbientLighting": 1, "customAmbientSelfIllumination": 0,
+                 "customAmbientLighting": [0.109804, 0.180392, 0.0, 1.0]}
+        light = ol.install_light("ClientEditTSStatic", props, None, self.AMB, self.SUN)
+        self.assertEqual(light["recipe"], "custom_ambient")
+        for got in (light["ambient"], light["diffuse"]):
+            for a, b in zip(got, (0.054902, 0.090196, 0.0)):
+                self.assertAlmostEqual(a, b, places=6)
+        self.assertFalse(light["along_sun"])
+        self.assertFalse(ol.needs_sample("ClientEditTSStatic", props))
+        props["customAmbientSelfIllumination"] = 1
+        self.assertEqual(ol.install_light("ClientEditTSStatic", props, None, self.AMB, self.SUN)["recipe"], "static_shape_sun")
+
+    @unittest.skipUnless(os.environ.get("OV_ORIGINAL_CORPUS_ROOT"), "OV_ORIGINAL_CORPUS_ROOT is not set: the 2015 corpus is not mounted")
+    def test_custom_ambient_read_from_the_mission_file(self):
+        """Protects: the converter's record parser hands install_light the mission's own custom ambient fields.
+        Truth: the Enchanted_Forest mission file (24 placements with useCustomAmbientLighting 1; first one's value copied by hand above)."""
+        from pathlib import Path
+        from converters.terrain.terrain_materials import parse_world_records
+        mission = Path(os.environ["OV_ORIGINAL_CORPUS_ROOT"]) / "server/data/Enchanted_Forest.builder.mis"
+        records = [r for r in parse_world_records(mission)["records"] if str(r["properties"].get("useCustomAmbientLighting")) == "1"]
+        self.assertEqual(len(records), 24)
+        light = ol.install_light(records[0]["class"], records[0]["properties"], None, self.AMB, self.SUN)
+        self.assertEqual(light["recipe"], "custom_ambient")
+        self.assertAlmostEqual(light["ambient"][1], 0.090196, places=6)
 
 
 class InteriorHitTest(unittest.TestCase):
