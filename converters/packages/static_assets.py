@@ -38,7 +38,7 @@ require_dtslib()
 from dtslib import PRIM_FAN, PRIM_NO_MATERIAL, PRIM_STRIP, PRIM_TYPE_MASK, read_shape_file  # noqa: E402
 
 SCHEMA = "ovu.static-placement.v2"
-RENDERABLE_REPRESENTATION = "ovu.renderable.v10"
+RENDERABLE_REPRESENTATION = "ovu.renderable.v11"
 SUPPORTED_METADATA = {"ClientEditSky", "ClientEditSun", "ClientEditPOI", "ClientEditPoiPoint", "ClientEditHomeArea", "ClientEditHomePoint"}
 INTERIOR_CLASSES = {"InteriorInstance", "ClientEditInteriorInstance"}
 INTERACTIVE_CLASS = "ClientEditInteractiveObject"
@@ -184,6 +184,21 @@ def _rotate(q: tuple[float, float, float, float], v: list[float]) -> list[float]
     # q*v*q^-1
     t = [2.0*(y*v[2]-z*v[1]), 2.0*(z*v[0]-x*v[2]), 2.0*(x*v[1]-y*v[0])]
     return [v[0]+w*t[0]+(y*t[2]-z*t[1]), v[1]+w*t[1]+(z*t[0]-x*t[2]), v[2]+w*t[2]+(x*t[1]-y*t[0])]
+
+
+MESH_BILLBOARD = 0x80000000
+MESH_BILLBOARD_Z = 0x20000000
+
+
+def _billboard_kind(mesh: Any) -> str | None:
+    """How the 2015 client turns a mesh towards the camera: None, "full" or "z".
+
+    Mesh flags sit at mesh+4: bit 31 is the billboard flag and, with bit 29 also set, the turn is about the object's up axis only
+    (renderers 0x61d920 full, 0x61d9a0 z-axis; tested at 0x61e870 and 0x621460). Bit 29 alone does nothing.
+    """
+    flags = int(mesh.flags)
+    if not flags & MESH_BILLBOARD: return None
+    return "z" if flags & MESH_BILLBOARD_Z else "full"
 
 
 def _node_pose(shape: Any, index: int) -> tuple[list[float], tuple[float, float, float, float]]:
@@ -740,7 +755,9 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         # Material sidecars are part of the repaired representation; discard
         # pre-repair cache entries instead of silently returning stale assets.
         if cached.get("representation")==RENDERABLE_REPRESENTATION and "materials" in cached and "conversion_blockers" in cached and "skipped_empty_details" in cached.get("collision",{}):
-            if not cached.get("collision_only"): _write_obj_import_sidecar(obj_path)
+            if not cached.get("collision_only") and cached["mesh"]["obj"]: _write_obj_import_sidecar(obj_path)
+            for part_doc in cached["mesh"].get("billboard_parts", []):
+                _write_obj_import_sidecar(out_world / part_doc["obj"])
             for frame in (cached["mesh"].get("uv_animation") or {}).get("frame_meshes", []):
                 _write_obj_import_sidecar(out_world / frame["path"])
             return cached
@@ -799,6 +816,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
     verts: list[list[float]]=[]; norms: list[list[float]]=[]; zero_normal_flags: list[bool]=[]; uvs: list[list[float]]=[]; faces=[]; material_slots=[]
     mesh_uv_frames: list[dict[str, Any]]=[]
     zero_normals=0
+    parts: list[dict[str, Any]]=[]; bound_extra: list[list[float]]=[]; billboard_diag: list[dict[str, Any]]=[]
     for ref in render_mesh_refs:
         oi=ref["object_index"]; obj=shape.objects[oi]; mi=ref["mesh_index"]
         if not ref["mesh_present"]: continue
@@ -815,17 +833,27 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         frame_count=int(mesh.num_mat_frames)
         if frame_count < 1 or not ts or len(ts)!=len(vs)*frame_count:
             raise ValueError("DTS mesh UV array does not match vertex count multiplied by num_mat_frames")
-        base=len(verts)
+        # A billboard mesh is its own part: the 2015 client replaces the model-view rotation of its node (0x61d920/0x61d9a0), so its
+        # vertices stay in mesh space and the node's pose becomes the part's transform (pivot and up axis).
+        kind=_billboard_kind(mesh)
+        part=None
+        if kind:
+            part={"object_index":oi,"mesh_index":mi,"kind":kind,"position":[node_pos[0],node_pos[2],-node_pos[1]],"quaternion":[node_q[0],node_q[2],-node_q[1],node_q[3]],"verts":[],"norms":[],"zero":[],"uvs":[],"faces":[],"surface_order":[]}
+        tv,tn,tz,tuv,tf=(part["verts"],part["norms"],part["zero"],part["uvs"],part["faces"]) if part else (verts,norms,zero_normal_flags,uvs,faces)
+        base=len(tv)
         for v in vs:
-            p=[float(c) for c in v]; p=[a+b for a,b in zip(_rotate(node_q,p),node_pos)]
-            verts.append([p[0],p[2],-p[1]])
+            p=[float(c) for c in v]
+            baked=[a+b for a,b in zip(_rotate(node_q,p),node_pos)]
+            if part: bound_extra.append([baked[0],baked[2],-baked[1]])
+            else: p=baked
+            tv.append([p[0],p[2],-p[1]])
         surfaces=_triangles(mesh,len(vs))
         # Torque draws TS meshes with glFrontFace(GL_CW) and GL_CULL_FACE
         # (0x838fd8d..0x838fda1; slot 0x8529fb8 is bound to "glFrontFace" at
         # 0x83e6d9c), so the stored strip order is clockwise seen from the
         # outside and the outward face normal is (c-a)x(b-a).
         for n in ns:
-            p=_rotate(node_q,[float(c) for c in n]); p=[p[0],p[2],-p[1]]
+            p=[float(c) for c in n] if part else _rotate(node_q,[float(c) for c in n]); p=[p[0],p[2],-p[1]]
             length=math.sqrt(sum(x*x for x in p))
             if not math.isfinite(length) or length<1e-6:
                 # Kept as a zero normal. The 2015 client submits the stored float
@@ -835,23 +863,29 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
                 # 0x620580 renormalises only when length^2 > 0.01). Card planes such
                 # as tree leaves store all-zero normals; the client lights them with
                 # no directional term (OriginalShapeLighting).
-                zero_normals+=1; norms.append([0.0,0.0,0.0]); zero_normal_flags.append(True); continue
-            norms.append([x/length for x in p]); zero_normal_flags.append(False)
+                zero_normals+=1; tn.append([0.0,0.0,0.0]); tz.append(True); continue
+            tn.append([x/length for x in p]); tz.append(False)
         per_frame=[]
         for frame_index in range(frame_count):
             begin=frame_index*len(vs)
             per_frame.append([[float(uv[0]),1.0-float(uv[1])] for uv in ts[begin:begin+len(vs)]])
-        if frame_count > 1:
+        if frame_count > 1 and part:
+            billboard_diag.append({"code":"billboard_uv_animation_unsupported","object_index":oi,"mesh_index":mi,"message":"A billboard part draws its first UV frame only."})
+        if frame_count > 1 and not part:
             mesh_uv_frames.append({"object_index":oi,"base_vertex":base,"vertex_count":len(vs),"frame_count":frame_count,"uv_frames":per_frame})
-        uvs.extend(per_frame[0])
+        tuv.extend(per_frame[0])
         for slot,tris in surfaces:
             if slot>=len(shape.materials): raise ValueError("DTS surface references missing material slot")
-            for tri in tris: faces.append((slot,(base+tri[0]+1, base+tri[1]+1, base+tri[2]+1)))
-            material_slots.append(slot)
+            for tri in tris: tf.append((slot,(base+tri[0]+1, base+tri[1]+1, base+tri[2]+1)))
+            if part:
+                if slot not in part["surface_order"]: part["surface_order"].append(slot)
+            else: material_slots.append(slot)
+        if part: parts.append(part)
     # A shape with only Collision-* geometry (platform_collision.dts) draws nothing in the
     # original and still collides, so it converts as an invisible static; the check that
     # collision really exists comes with the collision document below.
-    collision_only=not verts or not faces
+    main_empty=not verts or not faces
+    collision_only=main_empty and not parts
     if collision_only and not collision_faces: raise ValueError("DTS contains no supported static renderable geometry")
     agreement=0
     for _,(a,b,c) in faces:
@@ -863,6 +897,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
     for slot,_ in faces:
         if slot not in surface_order: surface_order.append(slot)
     surface_slots=sorted(surface_order)
+    drawn_slots=sorted(set(surface_order)|{s for p in parts for s,_ in p["faces"]})
     # Preserve the complete DTS material table, including currently unused
     # slots: source policy can exist independently of emitted surface usage.
     used_slots=list(range(len(shape.materials)))
@@ -924,7 +959,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
             policy_diags=[*policy_diags,{"code":texture["diagnostic"],"message":texture.get("diagnostic_message", "Texture alpha statistics are unavailable for this PNG encoding.")}]
         for diagnostic in policy_diags:
             material_diag.append({"material_slot":slot,**diagnostic})
-        used=slot in surface_slots
+        used=slot in drawn_slots
         if used and policy=="unresolved":
             conversion_blockers.append({"code":"material_policy_unknown","material_slot":slot,"source_name":mat.name})
         if used and texture is None:
@@ -939,7 +974,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         decoded={"translucent":bool(flags&MAT_TRANSLUCENT),"additive":bool(flags&MAT_ADDITIVE),"subtractive":bool(flags&MAT_SUBTRACTIVE),"self_illuminating":bool(flags&MAT_SELF_ILLUMINATING),"never_env_map":bool(flags&MAT_NEVER_ENV_MAP),"s_wrap":bool(flags&MAT_S_WRAP),"t_wrap":bool(flags&MAT_T_WRAP),"ifl":bool(flags&MAT_IFL_MATERIAL)}
         materials.append({"material_slot":slot,"used_by_surface":used,"source_name":mat.name,"raw_flags":flags,"decoded_intent":decoded,"declared_policy":policy,"policy_basis":basis,"confidence":confidence,"render_options":{k:v for k,v in options.items() if k!="diagnostic"},"texture":texture,"texture_lookup":lookup_record,"godot_resource":resource_ref,"ifl_animation":ifl_record,"diagnostics":policy_diags})
         mtl.append("")
-    def write_obj(destination: Path, uv_values: list[list[float]]) -> None:
+    def write_obj(destination: Path, uv_values: list[list[float]], verts=verts, norms=norms, zero_normal_flags=zero_normal_flags, faces=faces, surface_order=surface_order) -> None:
         obj=["# deterministic conversion","mtllib mesh.mtl"]
         # Godot stores vertex normals in octahedral form, which cannot hold a zero vector (a zero normal reads back as (0, 0, -1)), so the
         # fact "this vertex's stored normal is zero" travels in the vertex colour the OBJ importer reads: 0 0 0 for a zero stored normal
@@ -963,8 +998,13 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
     # A collision-only shape has no visible mesh: an empty OBJ would be packaged and fail Godot's
     # import (a remap without importer/type/path), so none is written.
     if not collision_only:
-        write_obj(obj_path,uvs)
+        if not main_empty: write_obj(obj_path,uvs)
         mtl_path.write_text("\n".join(mtl)+"\n",encoding="utf-8")
+    part_docs=[]
+    for k,part in enumerate(parts):
+        part_path=asset_dir/f"mesh_part_{k:03d}.obj"
+        write_obj(part_path,part["uvs"],part["verts"],part["norms"],part["zero"],part["faces"],part["surface_order"])
+        part_docs.append({"obj":str(part_path.relative_to(out_world)),"sha256":sha(part_path),"kind":part["kind"],"object_index":part["object_index"],"mesh_index":part["mesh_index"],"position":part["position"],"quaternion":part["quaternion"],"surface_order":part["surface_order"],"material_slots":sorted(part["surface_order"]),"vertex_count":len(part["verts"]),"triangle_count":len(part["faces"]),"zero_normals":sum(part["zero"])})
     uv_animation=None
     animated_sequences=[sequence for sequence in shape.sequences if sequence.num_keyframes>0 and any(sequence.mat_frame_matters.test(item["object_index"]) for item in mesh_uv_frames)]
     if animated_sequences:
@@ -997,7 +1037,7 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
             write_obj(frame_path,frame_uvs)
             frame_meshes.append({"path":str(frame_path.relative_to(out_world)),"keyframe":keyframe,"object_material_frames":state_indices,"sha256":sha(frame_path)})
         uv_animation={"sequence_name":shape.name(sequence.name_index),"sequence_flags":int(sequence.flags),"duration_seconds":float(sequence.duration),"keyframe_count":int(sequence.num_keyframes),"frame_duration_seconds":float(sequence.duration)/int(sequence.num_keyframes),"material_frame_objects":sorted(item["object_index"] for item in mesh_uv_frames if sequence.mat_frame_matters.test(item["object_index"])),"uv_frame_counts":{str(item["object_index"]):item["frame_count"] for item in mesh_uv_frames},"frame_meshes":frame_meshes,"mapping_basis":"DTS Sequence.base_object_state + object_union_ordinal*keyframe_count + keyframe -> ObjectState.mat_frame_index; each mesh UV frame is a vertex_count-sized slice of its tverts array"}
-    bound_points=collision_vertices if collision_only else verts
+    bound_points=collision_vertices if collision_only else verts+bound_extra
     bounds={"min":[min(v[i] for v in bound_points) for i in range(3)],"max":[max(v[i] for v in bound_points) for i in range(3)],"coordinate_space":"godot_asset_local"}
     skipped_empty=[d["name"] for d in collision_rows if d.get("status")=="empty"]
     collision_doc={"schema":"ovu.collision.v2","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"coordinate_basis":"source_dts_to_godot_once","detail_ranges":detail_rows,"details":collision_rows,"diagnostics":collision_diagnostics,"skipped_empty_details":skipped_empty}
@@ -1015,8 +1055,9 @@ def export_dts(path: Path, source_ref: str, out_world: Path, texture_index: dict
         collision_doc["status"]="unsupported"
         collision_doc["diagnostics"].append({"code":"collision_detail_absent","message":"No explicit Collision-* detail exists in source DTS."})
     if collision_only and collision_status!="source": raise ValueError("DTS contains no supported static renderable geometry")
-    document={"collision_only":collision_only,"schema":"ovu.renderable.v2","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"mesh":{"obj":"" if collision_only else str(obj_path.relative_to(out_world)),"mtl":"" if collision_only else str(mtl_path.relative_to(out_world)),"sha256":None if collision_only else sha(obj_path),"material_slots":surface_slots,"surface_order":surface_order,"vertex_count":len(verts),"triangle_count":len(faces),"has_normals":True,"has_uvs":bool(uvs),"uv_animation":uv_animation,"orientation":{"torque_front_face":"GL_CW","godot_front_face":"clockwise","obj_face_order":"a,c,b (Godot OBJ importer swaps corners 0 and 1)","normal_agreement_triangles":agreement,"triangle_count":len(faces),"zero_normals":zero_normals}},"representation":RENDERABLE_REPRESENTATION,"bounds":bounds,"textures":textures,"materials":materials,"conversion_blockers":conversion_blockers,"collision":collision_doc,"diagnostics":material_diag}
-    if not collision_only: _write_obj_import_sidecar(obj_path)
+    document={"collision_only":collision_only,"schema":"ovu.renderable.v2","source":{"reference":source_ref,"sha256":digest,"bytes":path.stat().st_size},"mesh":{"obj":"" if collision_only or main_empty else str(obj_path.relative_to(out_world)),"mtl":"" if collision_only else str(mtl_path.relative_to(out_world)),"sha256":None if collision_only or main_empty else sha(obj_path),"billboard_parts":part_docs,"material_slots":surface_slots,"surface_order":surface_order,"vertex_count":len(verts),"triangle_count":len(faces),"has_normals":True,"has_uvs":bool(uvs),"uv_animation":uv_animation,"orientation":{"torque_front_face":"GL_CW","godot_front_face":"clockwise","obj_face_order":"a,c,b (Godot OBJ importer swaps corners 0 and 1)","normal_agreement_triangles":agreement,"triangle_count":len(faces),"zero_normals":zero_normals}},"representation":RENDERABLE_REPRESENTATION,"bounds":bounds,"textures":textures,"materials":materials,"conversion_blockers":conversion_blockers,"collision":collision_doc,"diagnostics":[*material_diag,*billboard_diag]}
+    if not collision_only and not main_empty: _write_obj_import_sidecar(obj_path)
+    for part_doc in part_docs: _write_obj_import_sidecar(out_world / part_doc["obj"])
     for frame in (uv_animation or {}).get("frame_meshes", []):
         _write_obj_import_sidecar(out_world / frame["path"])
     if texture_override is not None: document["texture_override"]={"reference":texture_override["resource_path"],"sha256":sha(override_file),"asset_key":key}
@@ -1222,14 +1263,17 @@ def _drawn(renderable: dict[str, Any]) -> dict[str, Any]:
 
 def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_prefix: Path,
                uv_animation_node_class: str = "MeshInstance3D") -> int:
-    assets=sorted({path for r in records if r.get("renderable") and not r["renderable"].get("collision_only") for path in [_drawn(r["renderable"])["mesh"]["obj"], *[frame["path"] for frame in (_drawn(r["renderable"])["mesh"].get("uv_animation") or {}).get("frame_meshes",[])] ]})
+    assets=sorted({path for r in records if r.get("renderable") and not r["renderable"].get("collision_only") for path in [_drawn(r["renderable"])["mesh"]["obj"], *[frame["path"] for frame in (_drawn(r["renderable"])["mesh"].get("uv_animation") or {}).get("frame_meshes",[])], *[part["obj"] for part in _drawn(r["renderable"])["mesh"].get("billboard_parts",[])] ] if path})
     ids={p:i+1 for i,p in enumerate(assets)}
     material_paths={}
     for r in records:
         if not r.get("renderable"): continue
         for item in _drawn(r["renderable"]).get("materials",[]):
             if item.get("used_by_surface") and item.get("godot_resource"):
-                material_paths[(_drawn(r["renderable"])["mesh"]["obj"],item["material_slot"])]=item["godot_resource"]
+                mesh_doc=_drawn(r["renderable"])["mesh"]
+                if mesh_doc["obj"] and item["material_slot"] in mesh_doc.get("material_slots",[]): material_paths[(mesh_doc["obj"],item["material_slot"])]=item["godot_resource"]
+                for part in mesh_doc.get("billboard_parts",[]):
+                    if item["material_slot"] in part["material_slots"]: material_paths[(part["obj"],item["material_slot"])]=item["godot_resource"]
     mat_ids={key:len(ids)+i+1 for i,key in enumerate(sorted(material_paths))}
     collision_paths=sorted({r["renderable"]["collision"]["shape_resource"] for r in records if r.get("renderable") and r["renderable"].get("collision",{}).get("status")=="source" and r["renderable"]["collision"].get("shape_resource")})
     collision_ids={p:len(ids)+len(mat_ids)+i+1 for i,p in enumerate(collision_paths)}
@@ -1284,12 +1328,12 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
         node="Static_"+re.sub(r"[^A-Za-z0-9_]","_",r["object_id"])
         collision_only=bool(r["renderable"].get("collision_only"))
         if not collision_only:
-            rid=ids[drawn["mesh"]["obj"]]
+            rid=ids.get(drawn["mesh"]["obj"])
             interactive=r.get("class")==INTERACTIVE_CLASS
             group="placed_interactive" if interactive else "placed_static"
-            lines += [f'[node name="{node}" type="{node_class}" parent="." groups=["{group}"]]',f'mesh = ExtResource("{rid}")',f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/bounds = {json.dumps(r["bounds"],separators=(",",":")) if r["bounds"] else "null"}',*([f'metadata/object_light = {json.dumps({k:r["object_light"][k] for k in ("ambient","diffuse","along_sun")},separators=(",",":"))}'] if r.get("object_light") else []),*([f'metadata/datablock = {json.dumps(str(r["properties"].get("dataBlock","")))}'] if interactive else []),'']
+            lines += [f'[node name="{node}" type="{node_class}" parent="." groups=["{group}"]]',*([f'mesh = ExtResource("{rid}")'] if rid else []),f'position = Vector3({p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'scale = Vector3({s[0]:.9g}, {s[1]:.9g}, {s[2]:.9g})',f'metadata/object_id = "{r["object_id"]}"',f'metadata/source_hash = "{r["source_hash"]}"',f'metadata/span_hash = "{r["source_span"].get("sha256", "")}"',f'metadata/bounds = {json.dumps(r["bounds"],separators=(",",":")) if r["bounds"] else "null"}',*([f'metadata/object_light = {json.dumps({k:r["object_light"][k] for k in ("ambient","diffuse","along_sun")},separators=(",",":"))}'] if r.get("object_light") else []),*([f'metadata/datablock = {json.dumps(str(r["properties"].get("dataBlock","")))}'] if interactive else []),'']
             order={slot:i for i,slot in enumerate(drawn["mesh"].get("surface_order",[]))}
-            for material in sorted((x for x in drawn.get("materials",[]) if x.get("used_by_surface") and x.get("godot_resource")),key=lambda x:order.get(x["material_slot"],x["material_slot"])):
+            for material in sorted((x for x in drawn.get("materials",[]) if x.get("used_by_surface") and x.get("godot_resource") and x["material_slot"] in order),key=lambda x:order.get(x["material_slot"],x["material_slot"])):
                 surface_index=order[material["material_slot"]]
                 lines.insert(len(lines)-1,f'surface_material_override/{surface_index} = ExtResource("{mat_ids[(drawn["mesh"]["obj"],material["material_slot"])]}")')
             if animation:
@@ -1298,6 +1342,13 @@ def _scene_for(world: str, records: list[dict[str,Any]], target: Path, resource_
                 lines.insert(len(lines)-1,f'animation_frames = Array[Mesh]([{frame_resources}])')
                 lines.insert(len(lines)-1,f'animation_duration = {float(animation["duration_seconds"]):.9g}')
                 lines.insert(len(lines)-1,f'animation_cyclic = {str(bool(animation["sequence_flags"] & 16)).lower()}')
+        for part_index,part in enumerate([] if collision_only else drawn["mesh"].get("billboard_parts",[])):
+            # One child per billboard mesh: its node's pose is the pivot and the up axis the client turns about (OriginalShapeLighting).
+            part_order={slot:i for i,slot in enumerate(part["surface_order"])}
+            px,py,pz=part["position"]; qx,qy,qz,qw=part["quaternion"]
+            lines += [f'[node name="{node}_Billboard{part_index}" type="MeshInstance3D" parent="{node}"]',f'mesh = ExtResource("{ids[part["obj"]]}")',f'position = Vector3({px:.9g}, {py:.9g}, {pz:.9g})',f'quaternion = Quaternion({qx:.9g}, {qy:.9g}, {qz:.9g}, {qw:.9g})',f'metadata/billboard = "{part["kind"]}"',*([f'metadata/object_light = {json.dumps({k:r["object_light"][k] for k in ("ambient","diffuse","along_sun")},separators=(",",":"))}'] if r.get("object_light") else []),'']
+            for material in sorted((x for x in drawn.get("materials",[]) if x.get("used_by_surface") and x.get("godot_resource") and x["material_slot"] in part_order),key=lambda x:part_order[x["material_slot"]]):
+                lines.insert(len(lines)-1,f'surface_material_override/{part_order[material["material_slot"]]} = ExtResource("{mat_ids[(part["obj"],material["material_slot"])]}")')
         collision=r["renderable"].get("collision",{})
         if collision.get("status")=="source" and collision.get("shape_resource"):
             cid=collision_ids[collision["shape_resource"]]
