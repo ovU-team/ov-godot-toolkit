@@ -21,7 +21,8 @@ enum {
     OV_ERR_SECONDS = 2,         /**< seconds not finite or not > 0. */
     OV_ERR_STATE = 3,           /**< Non-finite actor state or input. */
     OV_ERR_QUERY = 4,           /**< The static query failed with an unexpected error. */
-    OV_ERR_UNSUPPORTED = 5      /**< n > 1: player contacts are not in the core yet. */
+    OV_ERR_UNSUPPORTED = 5,     /**< n > 1: player contacts are not in the core yet. */
+    OV_ERR_NO_FLOOR = 6         /**< Terrain query: point outside the grid, over an empty square, or terrain unbound. */
 };
 
 /** Error codes a static query may report in ov_query_result.error. */
@@ -90,6 +91,39 @@ void ov_movement_parameters_default(ov_movement_parameters *out);
  */
 int ov_move_step(const ov_movement_parameters *parameters, ov_actor_state *actors, size_t n,
                  const ov_actor_input *inputs, double seconds, ov_static_query_fn query, void *user);
+
+/** Opaque terrain height grid (native_core::TerrainSamples). */
+typedef struct ov_terrain ov_terrain;
+
+/** Creates an unbound terrain; NULL on allocation failure. Free with ov_terrain_free(). */
+ov_terrain *ov_terrain_new(void);
+
+/** Frees a terrain; NULL is allowed. */
+void ov_terrain_free(ov_terrain *terrain);
+
+/**
+ * Binds a source height grid once; the arrays are copied, so the caller may free them.
+ * Units: metres. A world point (x, z) maps to grid column (x - origin_x) / spacing and
+ * row (-z - origin_y) / spacing (z is negated: source y runs toward -Z). `heights` is
+ * row-major, width * height float32 samples; `flags` is (width - 1) * (height - 1) bytes
+ * (bit 0 split on the 45 degree diagonal, bit 1 empty square). `tiled` non-zero repeats
+ * the grid with period (dimension - 1) * spacing.
+ * Returns OV_OK, or OV_ERR_ARGUMENT for a NULL pointer, an invalid size/spacing, or a
+ * terrain that is already bound (left unchanged).
+ * Cost: O(S) in the S = width * height + (width - 1) * (height - 1) bytes copied.
+ */
+int ov_terrain_bind(ov_terrain *terrain, const float *heights, int width, int height,
+                    double origin_x, double origin_y, double spacing,
+                    const unsigned char *flags, int tiled);
+
+/**
+ * Ground height at world (x, z) in metres, bilinear on the source triangles
+ * (TerrainBlock::getHeight, Mac 0.7.3 0x227ebc-0x227f28), via native_core::TerrainSamples.
+ * Returns OV_OK and sets *out_height; OV_ERR_NO_FLOOR when the point is outside the
+ * grid, over an empty square or the terrain is unbound (*out_height untouched);
+ * OV_ERR_ARGUMENT for a NULL pointer. Cost: O(1).
+ */
+int ov_terrain_height_at(const ov_terrain *terrain, double x, double z, double *out_height);
 
 #ifdef __cplusplus
 }

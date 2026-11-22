@@ -4,9 +4,12 @@
 #include "native_core/post_solve.hpp"
 #include "native_core/runtime.hpp"
 #include "native_core/static_certifier.hpp"
+#include "native_core/terrain_samples.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <new>
+#include <vector>
 
 using namespace native_core;
 
@@ -124,6 +127,30 @@ int ov_move_step(const ov_movement_parameters *parameters, ov_actor_state *actor
     actor.vertical_velocity = r.vertical_velocity;
     actor.static_grounded = r.static_grounded; actor.player_grounded = r.player_grounded;
     actor.grounded = r.grounded; actor.ceiling = r.ceiling;
+    return OV_OK;
+}
+
+struct ov_terrain { TerrainSamples samples; };
+
+ov_terrain *ov_terrain_new(void) { return new (std::nothrow) ov_terrain(); }
+void ov_terrain_free(ov_terrain *terrain) { delete terrain; }
+
+int ov_terrain_bind(ov_terrain *terrain, const float *heights, int width, int height,
+                    double origin_x, double origin_y, double spacing,
+                    const unsigned char *flags, int tiled) {
+    if (!terrain || !heights || !flags || width < 2 || height < 2) return OV_ERR_ARGUMENT;
+    const size_t w = static_cast<size_t>(width), h = static_cast<size_t>(height);
+    const std::vector<float> hs(heights, heights + w * h);
+    const std::vector<uint8_t> fs(flags, flags + (w - 1) * (h - 1));
+    return terrain->samples.bind(hs, width, height, origin_x, origin_y, spacing, fs, tiled != 0)
+               ? OV_OK : OV_ERR_ARGUMENT;
+}
+
+int ov_terrain_height_at(const ov_terrain *terrain, double x, double z, double *out_height) {
+    if (!terrain || !out_height) return OV_ERR_ARGUMENT;
+    const double y = terrain->samples.height_at(x, z);
+    if (std::isnan(y)) return OV_ERR_NO_FLOOR;
+    *out_height = y;
     return OV_OK;
 }
 
