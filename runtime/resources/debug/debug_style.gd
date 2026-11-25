@@ -27,7 +27,9 @@ const VALUE_MAX_WIDTH: float = 220.0
 ## Multiplier for the panels being built; set by OVDebugShell.
 static var scale: float = 1.0
 
-const BACKGROUND: Color = Color(0, 0, 0, 0.74)
+const BACKGROUND: Color = Color(0.055, 0.067, 0.086, 0.90)
+const BORDER: Color = Color(0.24, 0.32, 0.44, 0.85)
+const INPUT_BG: Color = Color(0.08, 0.10, 0.13, 0.95)
 const TEXT: Color = Color(1, 1, 1)
 const MUTED: Color = Color(0.62, 0.62, 0.62)
 const ABSENT: Color = Color(1.0, 0.45, 0.45)
@@ -89,13 +91,72 @@ static func check(text: String = "") -> CheckBox:
 		created.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 	return created
 
-static func panel() -> PanelContainer:
-	var created: PanelContainer = PanelContainer.new()
+## Applies the shared dark translucent bordered Debug UI style to any PanelContainer.
+static func apply_panel_style(target: PanelContainer, pad: float = PADDING) -> void:
 	var style: StyleBoxFlat = StyleBoxFlat.new()
 	style.bg_color = BACKGROUND
-	style.set_content_margin_all(px(PADDING))
-	created.add_theme_stylebox_override("panel", style)
+	style.set_border_width_all(1)
+	style.border_color = BORDER
+	style.set_corner_radius_all(roundi(px(6.0)))
+	style.set_content_margin_all(px(pad))
+	target.add_theme_stylebox_override("panel", style)
+
+static func panel() -> PanelContainer:
+	var created: PanelContainer = PanelContainer.new()
+	apply_panel_style(created)
 	return created
+
+## Compact dark LineEdit matching Debug UI panels.
+static func line_edit(placeholder: String = "") -> LineEdit:
+	var created: LineEdit = LineEdit.new()
+	created.placeholder_text = placeholder
+	created.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	created.add_theme_font_size_override("font_size", font_size())
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = INPUT_BG
+	style.set_border_width_all(1)
+	style.border_color = BORDER
+	style.set_corner_radius_all(roundi(px(4.0)))
+	style.content_margin_left = px(6.0)
+	style.content_margin_right = px(6.0)
+	style.content_margin_top = px(3.0)
+	style.content_margin_bottom = px(3.0)
+	created.add_theme_stylebox_override("normal", style)
+	created.add_theme_stylebox_override("focus", style)
+	return created
+
+## Draggable window title bar with title label and optional close button.
+static func title_bar(title_text: String, on_close: Callable = Callable()) -> HBoxContainer:
+	var bar: HBoxContainer = line(4)
+	bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	var title: Label = label(title_text, ACCENT)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.add_child(title)
+	if on_close.is_valid():
+		var close_btn: Button = button("×")
+		close_btn.pressed.connect(on_close)
+		bar.add_child(close_btn)
+	return bar
+
+## Makes `window` draggable by `handle`, clamping its position inside the viewport.
+static func make_draggable(window: Control, handle: Control) -> void:
+	handle.mouse_filter = Control.MOUSE_FILTER_STOP
+	var state: Dictionary = {"dragging": false, "offset": Vector2.ZERO}
+	handle.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				state["dragging"] = mb.pressed
+				if mb.pressed:
+					state["offset"] = window.get_global_mouse_position() - window.position
+		elif event is InputEventMouseMotion and bool(state["dragging"]):
+			var vp: Vector2 = window.get_viewport_rect().size if window.get_viewport() != null else Vector2(1280.0, 720.0)
+			var next_pos: Vector2 = window.get_global_mouse_position() - (state["offset"] as Vector2)
+			window.position = Vector2(
+				clampf(next_pos.x, 0.0, maxf(0.0, vp.x - window.size.x)),
+				clampf(next_pos.y, 0.0, maxf(0.0, vp.y - px(28.0))),
+			)
+	)
 
 static func swatch(color: Color) -> ColorRect:
 	var created: ColorRect = ColorRect.new()
