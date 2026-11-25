@@ -114,6 +114,8 @@ void OVNativeV2Transport::_bind_methods() {
     ClassDB::bind_method(D_METHOD("send_heartbeat"), &OVNativeV2Transport::send_heartbeat);
     ClassDB::bind_method(D_METHOD("travel", "world_id", "poi_id"), &OVNativeV2Transport::travel, DEFVAL(String()));
     ClassDB::bind_method(D_METHOD("send_chat", "text", "channel"), &OVNativeV2Transport::send_chat, DEFVAL(String("local")));
+    ClassDB::bind_method(D_METHOD("send_io_command", "object_id", "verb", "value"), &OVNativeV2Transport::send_io_command, DEFVAL(Variant()));
+    ClassDB::bind_method(D_METHOD("send_graph_patch", "graph_id", "base_version", "ops", "object_id"), &OVNativeV2Transport::send_graph_patch, DEFVAL(String()));
     ClassDB::bind_method(D_METHOD("acknowledge_overlay_applied", "world_id", "through_seq"), &OVNativeV2Transport::acknowledge_overlay_applied);
     ClassDB::bind_method(D_METHOD("set_world_position_limit", "limit"), &OVNativeV2Transport::set_world_position_limit);
     ClassDB::bind_method(D_METHOD("enable_motion_checkpoints", "enabled"), &OVNativeV2Transport::enable_motion_checkpoints);
@@ -514,6 +516,33 @@ bool OVNativeV2Transport::send_chat(const String &text, const String &channel) {
     body["channel"] = channel;
     body["text"] = text;
     return send_packet("chat_send", body);
+}
+
+bool OVNativeV2Transport::send_io_command(const String &object_id, const String &verb, const Variant &value) {
+    if (!authenticated || object_id.is_empty() || verb.is_empty()) return false;
+    Dictionary body;
+    body["session_id"] = session_id;
+    body["session_token"] = session_token;
+    body["object_id"] = object_id;
+    body["verb"] = verb;
+    if (value.get_type() != Variant::NIL) {
+        body["value"] = value;
+    }
+    return send_packet("io_command", body);
+}
+
+bool OVNativeV2Transport::send_graph_patch(const String &graph_id, int64_t base_version, const Array &ops, const String &object_id) {
+    if (!authenticated || graph_id.is_empty() || base_version < 0) return false;
+    Dictionary body;
+    body["session_id"] = session_id;
+    body["session_token"] = session_token;
+    body["id"] = graph_id;
+    body["base_version"] = base_version;
+    body["ops"] = ops;
+    if (!object_id.is_empty()) {
+        body["object_id"] = object_id;
+    }
+    return send_packet("graph_patch", body);
 }
 
 bool OVNativeV2Transport::acknowledge_overlay_applied(const String &world_id, int64_t through_seq) {

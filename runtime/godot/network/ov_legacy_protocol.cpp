@@ -15,7 +15,7 @@ constexpr int64_t kMaxPacketBytes = OVLegacyProtocol::MAX_PACKET_BYTES;
 
 bool allowed_type(const String &kind) {
     static const char *types[] = {"auth", "join", "world_ready", "input", "travel",
-                                  "chat_send", "snapshot", "response"};
+                                  "chat_send", "io_command", "graph_patch", "snapshot", "response"};
     for (const char *type : types) {
         if (kind == String(type)) return true;
     }

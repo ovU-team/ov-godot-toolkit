@@ -81,6 +81,8 @@ public:
     virtual bool send_heartbeat();
     bool travel(const String &world_id, const String &poi_id = String());
     bool send_chat(const String &text, const String &channel = "local");
+    bool send_io_command(const String &object_id, const String &verb, const Variant &value = Variant());
+    bool send_graph_patch(const String &graph_id, int64_t base_version, const Array &ops, const String &object_id = String());
     bool acknowledge_overlay_applied(const String &world_id, int64_t through_seq);
     bool set_world_position_limit(double limit);
     void enable_motion_checkpoints(bool enabled);
