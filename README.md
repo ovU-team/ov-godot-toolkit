@@ -18,7 +18,7 @@ Converter output and recovered files go in gitignored folders (`generated/`, `on
 
 ## Quick start
 
-To run the whole game locally, use [ovu-dev](https://github.com/Onverse-Unbounded-Team/ovu-dev);
+To run the whole game locally, use [ovu-dev](https://github.com/ovU-team/ovU-dev);
 it clones this repository beside the client and backend.
 
 Working on the toolkit itself needs Python 3.10+ and Godot 4.7.2 as `godot`:
