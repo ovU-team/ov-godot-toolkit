@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 https://github.com/akippnn and the torque3d-to-godot Contributors.
+Copyright (c) 2026 https://github.com/akippnn and the ov-godot-toolkit contributors.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
