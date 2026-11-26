@@ -20,7 +20,7 @@ constexpr double kFloat32Max = 3.402823e38;
 struct Opcode { const char *name; uint8_t code; };
 constexpr Opcode kOpcodes[] = {{"auth",1},{"join",2},{"world_ready",3},{"travel",4},
     {"chat_send",5},{"action",6},{"response",7},{"roster",8},{"overlay",9},
-    {"world_state",10},{"input",16},{"input_ack",17},{"snapshot_chunk",18}};
+    {"world_state",10},{"io_command",11},{"graph_patch",12},{"input",16},{"input_ack",17},{"snapshot_chunk",18}};
 
 bool is_hot(const String &kind) { return kind == "input" || kind == "input_ack" || kind == "snapshot_chunk"; }
 bool from_server_kind(const String &kind) {

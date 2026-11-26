@@ -984,7 +984,7 @@ Array OVNativeV2Transport::receive_native_packet(const PackedByteArray &bytes, i
     if (kind == "overlay") return receive_overlay(body, now_us);
     if (kind == "response") {
         const String response_kind = body.get("kind", "");
-        static const char *accepted[] = {"join_response", "travel_response", "world_ready_response", "chat_message", "request_rejected", "packet_rejected", "action_response", "placement_response", "transport_error", "reward_committed", "motion_checkpoint"};
+        static const char *accepted[] = {"join_response", "travel_response", "world_ready_response", "chat_message", "request_rejected", "packet_rejected", "action_response", "placement_response", "transport_error", "reward_committed", "motion_checkpoint", "io_effect", "object_state", "io_response", "graph_patch_response", "graph_updated"};
         bool recognized = false;
         for (const char *candidate : accepted) recognized = recognized || response_kind == String(candidate);
         if (!recognized || body.get("body", Variant()).get_type() != Variant::DICTIONARY)

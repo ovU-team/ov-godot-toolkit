@@ -31,6 +31,7 @@ func _initialize() -> void:
 	for move: Array in [[1.0001, 0.0], [1.0, -1.0001], [NAN, 0.0]]:
 		_check(not _input_packet(move).get("ok", false), "codec rejects move %s" % [move])
 	_check_noclip_commands()
+	_check_interaction_and_graph_packets()
 	_check_protocol_version(client)
 	client.close()
 	_check(client.get_transport_state() == "closed", "close returns transport to closed state")
@@ -80,6 +81,62 @@ func _check_protocol_version(client: Object) -> void:
 	var response: PackedByteArray = ClassDB.class_call_static("OVNativeCodec", "encode_packet", "response", {"kind": "ordinary_response", "body": {}}, 0, 0)
 	response[2] = 2
 	_check(client.receive_native_packet(response, 0, 1, 1000003).is_empty() and client.get_last_packet_error() == "protocol_version_mismatch", "transport names a version mismatch")
+
+## Protects: native DTLS codec encodes/decodes `io_command` (opcode 11) and `graph_patch` (opcode 12), and
+## `OVNativeV2Transport.receive_native_packet` admits authoritative `io_effect`, `object_state`, `io_response`,
+## `graph_patch_response`, and `graph_updated` response envelopes with full parity against WebSocket.
+## Truth: opcodes 1..10 and 16..18 are preserved in `ov_native_codec.cpp`, opcodes 11 and 12 carry client-to-server
+## interaction commands and behaviour graph patches, and server responses arrive inside the `response` envelope.
+func _check_interaction_and_graph_packets() -> void:
+	var io_body: Dictionary = {
+		"session_id": "s1",
+		"session_token": "t1",
+		"object_id": "cannon_1",
+		"verb": "ride",
+		"value": 1,
+	}
+	var io_bytes: PackedByteArray = ClassDB.class_call_static("OVNativeCodec", "encode_packet", "io_command", io_body, 0x1234, 2)
+	_check(not io_bytes.is_empty() and io_bytes[3] == 11, "io_command encodes with opcode 11")
+	var io_dec: Dictionary = ClassDB.class_call_static("OVNativeCodec", "decode_packet", io_bytes, false)
+	_check(io_dec.get("ok", false) and io_dec.get("type") == "io_command" and io_dec["body"]["verb"] == "ride" and int(io_dec["body"]["value"]) == 1, "io_command round-trips cleanly")
+	_check(not ClassDB.class_call_static("OVNativeCodec", "decode_packet", io_bytes, true).get("ok", false), "io_command is rejected as a server-originated packet")
+
+	var patch_body: Dictionary = {
+		"session_id": "s1",
+		"session_token": "t1",
+		"id": "pu_1",
+		"object_id": "pu_1",
+		"base_version": 1,
+		"ops": [{"op": "set_var", "name": "powerupData", "value": "SpeedBoostPowerup"}],
+	}
+	var patch_bytes: PackedByteArray = ClassDB.class_call_static("OVNativeCodec", "encode_packet", "graph_patch", patch_body, 0x1234, 2)
+	_check(not patch_bytes.is_empty() and patch_bytes[3] == 12, "graph_patch encodes with opcode 12")
+	var patch_dec: Dictionary = ClassDB.class_call_static("OVNativeCodec", "decode_packet", patch_bytes, false)
+	_check(patch_dec.get("ok", false) and patch_dec.get("type") == "graph_patch" and patch_dec["body"]["id"] == "pu_1", "graph_patch round-trips cleanly")
+
+	# Authenticate a fresh native-v2 transport and verify all 5 interaction/graph server response kinds are admitted.
+	var transport: Object = ClassDB.instantiate("OVNativeV2Transport")
+	var auth_body: Dictionary = {
+		"kind": "auth_response",
+		"body": {
+			"ok": true,
+			"session_id": "s1",
+			"session_token": "t1",
+			"connection_binding": "0000000000001234",
+			"expires_at": int(Time.get_unix_time_from_system()) + 600,
+			"last_input_sequence": 0,
+		},
+	}
+	var auth_bytes: PackedByteArray = ClassDB.class_call_static("OVNativeCodec", "encode_packet", "response", auth_body, 0x1234, 0)
+	var auth_res: Array = transport.receive_native_packet(auth_bytes, 0, 1, 2000000)
+	_check(auth_res.size() == 1 and transport.is_authenticated(), "fixture transport authenticates for interaction response checks")
+
+	for kind: String in ["io_effect", "object_state", "io_response", "graph_patch_response", "graph_updated"]:
+		var env: Dictionary = {"kind": kind, "body": {"ok": true, "object_id": "pu_1"}}
+		var resp_bytes: PackedByteArray = ClassDB.class_call_static("OVNativeCodec", "encode_packet", "response", env, 0x1234, 0)
+		var out: Array = transport.receive_native_packet(resp_bytes, 0, 1, 2000010)
+		_check(out.size() == 1 and out[0]["body"]["kind"] == kind, "native transport admits %s response" % kind)
+	transport.close()
 
 func _input_command(fields: Dictionary) -> Dictionary:
 	var command: Dictionary = {"duration_us": 32000, "move": [0.0, 1.0], "look": [0.25, 0.0], "jump": false, "sprint": false}
