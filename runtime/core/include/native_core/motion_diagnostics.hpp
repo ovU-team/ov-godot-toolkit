@@ -104,8 +104,8 @@ struct ActorMotionDiagnostics {
     Recorded<std::vector<MotionSegment>> segments;
     Recorded<std::vector<std::string>> collision_notifications;  ///< Not sent by the current movement systems.
 
-    Recorded<double> jump_delay;            ///< Not computed by the current movement systems.
-    Recorded<double> edge_grace;            ///< Not computed by the current movement systems.
+    Recorded<double> jump_delay;            ///< JumpState::delay after the tick, ticks of 32 ms.
+    Recorded<double> edge_grace;            ///< JumpState::since_contact after the tick, ticks of 32 ms; a ground jump needs it below jump_skip_contacts_max.
     Recorded<double> landing_recover;       ///< Not computed by the current movement systems.
 };
 

@@ -1,0 +1,150 @@
+#include "native_core/ordered_workers.hpp"
+#include "native_core/runtime.hpp"
+
+#include <cstdio>
+#include <vector>
+
+using namespace native_core;
+
+namespace {
+int failures = 0;
+
+void check(bool ok, const char *label) {
+    if (!ok) {
+        ++failures;
+        std::fprintf(stderr, "FAILED %s\n", label);
+    }
+}
+
+MovementParameters with_count(int jump_count) {
+    MovementParameters p;
+    p.jump_count = jump_count;
+    return p;
+}
+
+/// One tick of the rule; contact counts as both the run and the jump surface.
+bool tick(JumpState &state, bool held, bool contact, const MovementParameters &p) {
+    const JumpStep step = step_jump(state, held, contact, contact, p);
+    state = step.state;
+    return step.launched;
+}
+
+/// Walks on the ground for three ticks without jumping, so the counters are
+/// the settled ground values (delay 0, since_contact 0, presses 0).
+JumpState settled_on_ground(const MovementParameters &p) {
+    JumpState state;
+    for (int i = 0; i < 3; ++i) tick(state, false, true, p);
+    return state;
+}
+} // namespace
+
+int main() {
+    const MovementParameters defaults;
+    check(defaults.jump_delay_ticks == 10 && defaults.jump_skip_contacts_max == 8 && defaults.jump_count == 1,
+          "defaults_are_original");
+
+    // Protects: the edge grace of a ground jump after walking off a ledge.
+    // Truth: hand-derived from canJump (0x48a12f: delay == 0 && since_contact
+    // < 8, limit at 0x48a139) and the airborne count (0x495b28: since_contact
+    // += 1 per airborne tick). On airborne tick k since_contact is k - 1 when
+    // canJump runs, so ticks 1..8 jump and tick 9 does not.
+    for (int k = 1; k <= 9; ++k) {
+        JumpState state = settled_on_ground(defaults);
+        bool launched = false;
+        for (int t = 1; t <= k; ++t) {
+            const bool jumped = tick(state, t == k, false, defaults);
+            if (t < k) check(!jumped, "ledge_no_jump_before_press");
+            launched = jumped;
+        }
+        char label[64];
+        std::snprintf(label, sizeof label, "ledge_airborne_tick_%d_%s", k, k <= 8 ? "allowed" : "refused");
+        check(launched == (k <= 8), label);
+    }
+
+    // Protects: the jump delay while jump is held on the ground.
+    // Truth: hand-derived from the jump (0x4959a5..0x4959cb: delay = 10) and
+    // the contact countdown (0x495ae6: delay -= 1 per contact tick): delay is
+    // 0 again after 10 contact ticks, so with contact every tick and the key
+    // held the jumps land on ticks 0, 11, 22 and 33 (every jump_delay + 1).
+    {
+        JumpState state;
+        std::vector<int> jumps;
+        for (int t = 0; t < 40; ++t)
+            if (tick(state, true, true, defaults)) jumps.push_back(t);
+        check(jumps == std::vector<int>({0, 11, 22, 33}), "held_on_ground_every_11_ticks");
+    }
+
+    // Protects: an N = 2 air jump needs a release and the delay in airborne ticks.
+    // Truth: hand-derived from the multi-jump test (0x48a147..0x48a172:
+    // presses even, since_contact - 8 >= delay, presses < 2N). After the
+    // ground jump delay = 10, since_contact = 8, presses = 1; a release makes
+    // presses 2 (0x495b2e..0x495b3f) and since_contact reaches 8 + 10 when
+    // canJump runs on airborne tick 11, so a press on tick 10 is refused and one
+    // on tick 11 jumps. Held without release, presses stays odd: no air jump.
+    {
+        const MovementParameters p = with_count(2);
+        for (int k : {10, 11}) {
+            JumpState state = settled_on_ground(p);
+            check(tick(state, true, true, p), "n2_ground_jump");
+            bool launched = false;
+            for (int t = 1; t <= k; ++t) launched = tick(state, t == k, false, p);
+            check(launched == (k == 11), k == 10 ? "n2_air_jump_tick_10_refused" : "n2_air_jump_tick_11_allowed");
+        }
+        JumpState held = settled_on_ground(p);
+        tick(held, true, true, p);
+        bool any = false;
+        for (int t = 1; t <= 40; ++t) any = tick(held, true, false, p) || any;
+        check(!any, "n2_no_air_jump_without_release");
+    }
+
+    // Protects: the number of air jumps after walking off a ledge with N jumps.
+    // Truth: hand-derived. Airborne tick 1 sets presses = N (0x494b82, key
+    // up); for N = 2 that is even, for N = 3 the release rule makes it 4. One
+    // jump adds 1 and the next release 1, which reaches 2N for both N = 2 and
+    // N = 3 (presses < 2N fails), and delay stays 10 in the air, so pressing on
+    // every other tick for 60 ticks gives exactly 1 air jump for both.
+    for (int n : {2, 3}) {
+        const MovementParameters p = with_count(n);
+        JumpState state = settled_on_ground(p);
+        int count = 0;
+        for (int t = 1; t <= 60; ++t) count += tick(state, t % 2 == 0, false, p) ? 1 : 0;
+        check(count == 1, n == 2 ? "walk_off_n2_one_air_jump" : "walk_off_n3_one_air_jump");
+    }
+
+    // Protects: prepare_motion() launches by the jump rule and returns the next
+    // counters for the caller to carry; the old "rooted and not rising" gate
+    // is gone. Truth: the held-on-ground count above (ticks 0 and 11) and
+    // canJump (0x48a12f), which allows an airborne jump on tick 1 after leaving
+    // the ground.
+    {
+        MovementState state;
+        std::vector<int> jumps;
+        for (int t = 0; t < 12; ++t) {
+            const PreparedMotion motion = prepare_motion(state, {}, true, 0.032, true, true);
+            if (motion.launched) jumps.push_back(t);
+            state.jump = motion.jump;
+        }
+        check(jumps == std::vector<int>({0, 11}), "prepare_motion_carries_jump_delay");
+        MovementState airborne;
+        const PreparedMotion air = prepare_motion(airborne, {}, true, 0.032, false, false);
+        check(air.launched && air.jump.since_contact == 8 && air.jump.delay == 10, "prepare_motion_edge_grace_jump");
+    }
+
+    // Protects: the grouped interaction step stores the jump counters in the
+    // actor's next state. Truth: a ground jump sets delay 10, since_contact 8
+    // and presses 1 (0x4959a5..0x4959cb).
+    {
+        OrderedWorkers pool(1);
+        std::vector<InteractionActorInput> inputs(1);
+        inputs[0].actor.id = "a";
+        inputs[0].actor.jump = true;
+        const auto results = advance_interaction_groups_ordered(inputs, 0.032, pool, {});
+        check(results.size() == 1 && results[0].ok && results[0].state.jump == JumpState{10, 8, 1, 0} &&
+                  inputs[0].actor.state.jump == JumpState{10, 8, 1, 0},
+              "interaction_groups_carry_jump_state");
+    }
+
+    if (failures) return 1;
+    std::printf("native jump timing checks passed\n");
+    return 0;
+}

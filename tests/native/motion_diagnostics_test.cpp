@@ -38,6 +38,7 @@ std::vector<MovementState> simulate(bool record, std::vector<ActorMotionDiagnost
         state.vertical_velocity = landed ? 0.0 : motion.velocity.y;
         state.position = next;
         state.grounded = state.static_grounded = landed;
+        state.jump = motion.jump;
         trace.push_back(state);
         if (out) out->push_back(diagnostics);
     }
@@ -78,12 +79,21 @@ int main() {
     bool launched = false, dragged = false, ran = false;
     for (const auto &tick : recorded) {
         assert(tick.input_intent.present && tick.prepared_velocity.present);
-        assert(!tick.step_up_probe.present && !tick.jump_delay.present);  // not computed yet
+        assert(!tick.step_up_probe.present);  // not computed yet
+        assert(tick.jump_delay.present && tick.edge_grace.present);
         launched = launched || tick.jump_launched.value;
         dragged = dragged || tick.planar_drag.value.x < 0.0;
         ran = ran || (tick.rooted.value && length(tick.run_acceleration.value) > 0.0);
     }
     assert(launched && dragged && ran);
+
+    // Protects: jump_delay and edge_grace report the jump counters after the tick.
+    // Truth: the ground jump on tick 40 sets delay 10 and since_contact 8
+    // (0x4959a5..0x4959cb); the next, airborne tick adds 1 to since_contact
+    // (0x495b28) and leaves delay at 10.
+    assert(recorded[40].jump_launched.value);
+    assert(recorded[40].jump_delay.value == 10.0 && recorded[40].edge_grace.value == 8.0);
+    assert(recorded[41].jump_delay.value == 10.0 && recorded[41].edge_grace.value == 9.0);
 
     MotionDiagnostics tick;
     tick.actor("a").velocity.record({1.0, 0.0, 0.0});

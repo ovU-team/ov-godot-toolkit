@@ -69,8 +69,33 @@ static int fall_onto_floor(void) {
     return 0;
 }
 
+/*
+ * Protects (third case, jump counters): ov_movement_parameters_default() gives the original
+ *   jump timing and ov_move_step() writes the next jump counters back into the actor state.
+ * Truth: PlayerData jumpDelay default 10 (0x48c329) and the canJump limit 8 (0x48a139); a
+ *   ground jump sets delay 10, since_contact 8 and presses 1 (0x4959a5..0x4959cb).
+ */
+static int jump_counters_carried(void) {
+    ov_movement_parameters p;
+    ov_movement_parameters_default(&p);
+    if (p.jump_delay_ticks != 10 || p.jump_skip_contacts_max != 8 || p.jump_count != 1) {
+        fprintf(stderr, "FAILED jump defaults %d %d %d\n", p.jump_delay_ticks, p.jump_skip_contacts_max, p.jump_count);
+        return 1;
+    }
+    ov_actor_state actor = {{0, 0, 0}, {0, 0, 0}, 0.0, 1, 1, 0, 0};
+    const ov_actor_input input = {0.0, 0.0, 0.0, 1};
+    if (ov_move_step(&p, &actor, 1, &input, 0.032, flat_ground, 0) != OV_OK) return 1;
+    if (actor.jump_delay != 10 || actor.jump_since_contact != 8 || actor.jump_presses != 1 || actor.position[1] <= 0.0) {
+        fprintf(stderr, "FAILED jump counters %d %d %d, y %g\n", actor.jump_delay, actor.jump_since_contact,
+                actor.jump_presses, actor.position[1]);
+        return 1;
+    }
+    return 0;
+}
+
 int main(void) {
     if (fall_onto_floor()) return 1;
+    if (jump_counters_carried()) return 1;
     ov_movement_parameters p;
     ov_movement_parameters_default(&p);
 #ifdef OV_TEST_SKIP_PREPARE

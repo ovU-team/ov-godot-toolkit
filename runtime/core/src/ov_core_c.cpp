@@ -39,7 +39,8 @@ void ov_movement_parameters_default(ov_movement_parameters *out) {
     const MovementParameters p;
     *out = {p.run_force, p.mass, p.max_forward_speed, p.max_backward_speed, p.max_side_speed,
             p.air_control, p.air_acceleration_scale, p.gravity, p.jump_velocity, p.max_fall_speed,
-            p.resist_speed, p.max_resist_speed, p.resist_factor};
+            p.resist_speed, p.max_resist_speed, p.resist_factor,
+            p.jump_delay_ticks, p.jump_skip_contacts_max, p.jump_count};
 }
 
 int ov_move_step(const ov_movement_parameters *parameters, ov_actor_state *actors, size_t n,
@@ -61,6 +62,9 @@ int ov_move_step(const ov_movement_parameters *parameters, ov_actor_state *actor
     p.jump_velocity = parameters->jump_velocity; p.max_fall_speed = parameters->max_fall_speed;
     p.resist_speed = parameters->resist_speed; p.max_resist_speed = parameters->max_resist_speed;
     p.resist_factor = parameters->resist_factor;
+    p.jump_delay_ticks = parameters->jump_delay_ticks;
+    p.jump_skip_contacts_max = parameters->jump_skip_contacts_max;
+    p.jump_count = parameters->jump_count;
 
     bool query_failed = false;
     const StaticQuery core_query = [&](Vec3 origin, Vec3 displacement, bool grounded) {
@@ -90,6 +94,7 @@ int ov_move_step(const ov_movement_parameters *parameters, ov_actor_state *actor
     MovementState state;
     state.velocity = vec(actor.velocity);
     state.vertical_velocity = actor.vertical_velocity;
+    state.jump = {actor.jump_delay, actor.jump_since_contact, actor.jump_presses, actor.jump_contact_timer};
     const PreparedMotion motion = prepare_motion_recorded(state, intent, input.jump != 0, seconds, rooted,
                                                           static_ground, p, nullptr);
     if (motion.launched) static_ground = false;
@@ -127,6 +132,8 @@ int ov_move_step(const ov_movement_parameters *parameters, ov_actor_state *actor
     actor.vertical_velocity = r.vertical_velocity;
     actor.static_grounded = r.static_grounded; actor.player_grounded = r.player_grounded;
     actor.grounded = r.grounded; actor.ceiling = r.ceiling;
+    actor.jump_delay = motion.jump.delay; actor.jump_since_contact = motion.jump.since_contact;
+    actor.jump_presses = motion.jump.presses; actor.jump_contact_timer = motion.jump.contact_timer;
     return OV_OK;
 }
 

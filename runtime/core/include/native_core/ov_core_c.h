@@ -38,6 +38,10 @@ typedef struct ov_movement_parameters {
     double run_force, mass, max_forward_speed, max_backward_speed, max_side_speed;
     double air_control, air_acceleration_scale, gravity, jump_velocity, max_fall_speed;
     double resist_speed, max_resist_speed, resist_factor;
+    /** Jump timing (native_core::MovementParameters): jump_delay_ticks (default 10, PlayerData
+     *  jumpDelay +0x2cc) and jump_skip_contacts_max (default 8, canJump 0x48a139) in ticks of
+     *  32 ms; jump_count is the jumps per airborne run (default 1, values below 1 act as 1). */
+    int jump_delay_ticks, jump_skip_contacts_max, jump_count;
 } ov_movement_parameters;
 
 /** One actor's state; updated in place by ov_move_step(). */
@@ -46,6 +50,9 @@ typedef struct ov_actor_state {
     double velocity[3];          /**< Measured displacement velocity, m/s. */
     double vertical_velocity;
     int grounded, static_grounded, player_grounded, ceiling;
+    /** Jump counters (native_core::JumpState), carried between ticks; zero for a new actor.
+     *  input.jump is read as the jump key held this tick. */
+    int jump_delay, jump_since_contact, jump_presses, jump_contact_timer;
 } ov_actor_state;
 
 /** One actor's input for a tick: raw move (x strafe right, y forward), yaw about +Y, jump. */

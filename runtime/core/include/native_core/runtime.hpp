@@ -67,6 +67,31 @@ private:
     std::array<std::uint64_t, 3> issued_{};
 };
 
+/**
+ * @brief Jump counters of one actor, carried from tick to tick.
+ *
+ * The 2015 client keeps these on the Player and updates them once per 32 ms
+ * tick in Player::updateMove; step_jump() is that update. All counts are
+ * ticks of 32 ms except presses, which counts presses and releases.
+ */
+struct JumpState {
+    /// Ticks before a ground jump is allowed again (mJumpDelay). Set to
+    /// jump_delay_ticks on a jump (0x4959a5..0x4959cb) and every tick in water
+    /// (0x494e22); counts down by one per jump-surface contact tick (0x495ae6).
+    int delay{};
+    /// Airborne ticks since the last jump-surface contact. Set to
+    /// jump_skip_contacts_max on a jump (0x4959cb), 0 on contact (0x495b05),
+    /// +1 per airborne tick (0x495b28).
+    int since_contact{};
+    /// Multi-jump press/release count of the current airborne run: odd while
+    /// the key is held after a jump, even after its release (0x495b2e..0x495b3f);
+    /// 0 on jump-surface contact.
+    int presses{};
+    /// 0 on a run surface (0x4946ea); += jump count per airborne tick (0x494b5a).
+    int contact_timer{};
+    bool operator==(const JumpState &) const = default;
+};
+
 struct MovementState {
     Vec3 position{};          ///< Feet-anchored world position, metres.
     Vec3 velocity{};          ///< Measured displacement velocity, metres/second.
@@ -75,6 +100,7 @@ struct MovementState {
     bool static_grounded{};
     bool player_grounded{};
     bool ceiling{};
+    JumpState jump{};         ///< Jump counters; prepare_motion() returns the next ones.
 };
 
 /// Run values are the 2015 client PlayerData constructor defaults (0x48c2e0);
@@ -93,6 +119,17 @@ struct MovementParameters {
     double resist_speed{38.0};
     double max_resist_speed{80.0};
     double resist_factor{1.0};
+    /// jumpDelay in ticks of 32 ms: PlayerData field +0x2cc, registered in
+    /// PlayerData::initPersistFields (0x4875a2), constructor default 10
+    /// (0x48c329); ovNow datablocks.cs:772 sets 10.
+    int jump_delay_ticks{10};
+    /// Airborne ticks after leaving a jump surface during which a ground jump
+    /// is still allowed, in ticks of 32 ms: the canJump limit 8 (0x48a139),
+    /// also stored into since_contact on a jump (0x4959cb).
+    int jump_skip_contacts_max{8};
+    /// Jumps allowed per airborne run (N), from power-ups; values below 1 act
+    /// as 1, which allows only the ground jump.
+    int jump_count{1};
 
     /// Ground run acceleration limit in m/s^2: runForce / mass, applied per
     /// tick as runForce / mass * TickSec (0x494a9b..0x494aa7).
@@ -150,14 +187,50 @@ NoclipStep noclip_step(Vec3 position, double move_x, double move_y, double yaw,
 struct PreparedMotion {
     Vec3 velocity{};
     bool launched{};
+    JumpState jump{};  ///< Jump counters after this tick; the caller stores them in the next state.
 };
+
+/// Result of one step_jump() tick.
+struct JumpStep {
+    JumpState state{};  ///< Counters after the tick.
+    bool launched{};    ///< The jump rule allowed a jump this tick.
+};
+
+/**
+ * @brief The 2015 client's per-tick jump rule (Player::updateMove), with
+ * N = max(1, jump_count):
+ *
+ * 1. Contact is given: `run_surface` and `jump_surface` (0x4945c2).
+ * 2. On a run surface contact_timer = 0 (0x4946ea); otherwise contact_timer
+ *    += N (0x494b5a) and, when the key is not held and presses == 0,
+ *    presses = N (0x494b82), an original quirk kept as is.
+ * 3. With the key held, canJump(N) passes when delay == 0 and since_contact
+ *    < jump_skip_contacts_max (0x48a12f), or for a multi-jump when presses is
+ *    non-zero and even, since_contact - jump_skip_contacts_max >= delay and
+ *    presses < 2N (0x48a147..0x48a172).
+ * 4. A jump sets delay = jump_delay_ticks, presses += 1 and since_contact =
+ *    jump_skip_contacts_max, with no other counter update that tick
+ *    (0x4959a5..0x4959cb, 0x495ad9).
+ * 5. Otherwise on a jump surface delay counts down to 0, since_contact = 0 and
+ *    presses = 0 (0x495ae6..0x495b05).
+ * 6. Otherwise (airborne) since_contact += 1 (0x495b28) and, when the key is
+ *    not held and presses is odd, presses += 1 (0x495b2e..0x495b3f).
+ *
+ * `held` is the jump key's state this tick. The water, mount, energy and
+ * maxJumpSpeed branches of the original are not modelled: the core has no
+ * such state. Cost: O(1) per actor per tick.
+ */
+JumpStep step_jump(const JumpState &state, bool held, bool run_surface, bool jump_surface,
+                   const MovementParameters &parameters = {});
 
 /// Prepares planar acceleration, air control, drag, jump, gravity and vertical
 /// resistance using world_movement_step.gd constants; output is an immutable
 /// requested velocity until the caller accepts a static/player movement step.
 /// `intent` is the world planar target velocity; for the original ground run
 /// it is original_run_target().velocity. When rooted, the planar change per
-/// call is limited to run_acceleration() * seconds.
+/// call is limited to run_acceleration() * seconds. The jump launches when
+/// step_jump(state.jump, jump, rooted, rooted, parameters) allows it; a rooted
+/// contact counts as both the run and the jump surface. Cost: O(1).
 PreparedMotion prepare_motion(const MovementState &state, Vec3 intent,
                               bool jump, double seconds, bool rooted,
                               bool static_grounded,
