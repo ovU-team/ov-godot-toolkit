@@ -64,19 +64,22 @@ int main() {
         check(limit.launched, "jump_at_exactly_max_is_allowed");
     }
 
-    // Protects: a refused jump skips the whole contact/airborne counter block (no delay countdown, no
-    //   since_contact reset or increment, no release bump) and keeps the walk-off update.
-    // Truth: 0x494c0a jumps to 0x495b47, past 0x495ae2..0x495b45; the walk-off update 0x494b77..0x494b82
-    //   runs before. Max 10, vy 11, key held. On contact {delay 3, since 4, presses 0, timer 0} stays
-    //   {3, 4, 0, 0} (counting down would give delay 2, since 0). Airborne {0, 4, 1, 2} gives only the
-    //   timer + 1 of the walk-off: {0, 4, 1, 3} (the airborne block would make since 5).
+    // Protects: the speed refusal applies only when the key is held and canJump passes; then it skips the
+    //   whole counter block (no delay countdown, no since_contact reset or increment, no release bump) and
+    //   keeps the walk-off update. A held key that canJump refuses runs the block at any speed.
+    // Truth: key held 0x494bbf, canJump 0x494be2 (fn 0x48a0f0) false -> 0x495ae2; only then
+    //   0x494bef..0x494c0a -> 0x495b47, past 0x495ae2..0x495b45; the walk-off update 0x494b77..0x494b82
+    //   runs before. Max 10, vy 11, key held. On contact {delay 3, since 4, presses 0, timer 0}: canJump
+    //   fails (delay 3 != 0, presses 0), so the contact block runs: delay 2, since 0, presses 0 ->
+    //   {2, 0, 0, 0}. Airborne {0, 4, 1, 2}: timer + 1 of the walk-off (presses 1 stays), canJump passes
+    //   (delay 0, since 4 < 8), so the jump is refused: {0, 4, 1, 3} (the airborne block would make since 5).
     {
         MovementParameters p;
         p.max_jump_speed = 10.0;
         MovementState contact = settled(11.0);
         contact.jump = JumpState{3, 4, 0, 0};
         const auto on_contact = prepare_motion(contact, {}, true, tick, true, false, p);
-        check(!on_contact.launched && on_contact.jump == JumpState{3, 4, 0, 0}, "refused_jump_keeps_the_delay_on_contact");
+        check(!on_contact.launched && on_contact.jump == JumpState{2, 0, 0, 0}, "above_max_without_canjump_runs_the_contact_block");
         MovementState air = settled(11.0);
         air.jump = JumpState{0, 4, 1, 2};
         const auto in_air = prepare_motion(air, {}, true, tick, false, false, p);

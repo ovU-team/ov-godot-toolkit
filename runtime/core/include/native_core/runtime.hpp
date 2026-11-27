@@ -137,7 +137,7 @@ struct MovementParameters {
     /// (0x4954dc..0x4954f7): 85 / 9 = 9.444.. m/s, the value jump_velocity had.
     double jump_force{85.0};
     /// minJumpSpeed (same constructor block, 500) and maxJumpSpeed (1000), m/s of vertical
-    /// velocity. A jump is refused above max (0x494bef..0x494c0a); the speed scale is 1 up to
+    /// velocity. A jump that canJump allows is refused above max (0x494bef..0x494c0a); the speed scale is 1 up to
     /// min and falls linearly to 0 at max (0x494c10..0x494c27).
     double min_jump_speed{500.0};
     double max_jump_speed{1000.0};
@@ -247,26 +247,30 @@ struct JumpStep {
  * 2. On a run surface contact_timer = 0 (0x4946ea); otherwise contact_timer
  *    += 1 (0x494b5a) and, when the key is not held and presses == 0,
  *    presses = 1 (0x494b82, the constant 1); the release bump of step 6 then
- *    makes it 2 in the same tick. A refused jump (`refused`, 0x494c0a) ends the tick here:
- *    the counter block of steps 3 to 6 is skipped (0x494c0a -> 0x495b47).
+ *    makes it 2 in the same tick.
  * 3. With the key held, canJump(N) passes when delay == 0 and since_contact
  *    < jump_skip_contacts_max (0x48a12f), or for a multi-jump when presses is
  *    non-zero and even, since_contact - jump_skip_contacts_max >= delay and
  *    presses < 2N (0x48a147..0x48a172).
- * 4. A jump sets delay = jump_delay_ticks, presses += 1 and since_contact =
+ * 4. When the key is held and canJump passes but `above_max_speed` is set (vertical velocity
+ *    above maxJumpSpeed, 0x494bef..0x494c0a), the jump is refused and the tick ends: steps 5
+ *    to 7 are skipped (0x494c0a -> 0x495b47). The speed is tested only after the key
+ *    (0x494bbf) and canJump (0x494be2); when either fails, step 6 or 7 runs whatever the
+ *    speed (0x495ae2).
+ * 5. A jump sets delay = jump_delay_ticks, presses += 1 and since_contact =
  *    jump_skip_contacts_max, with no other counter update that tick
  *    (0x4959a5..0x4959cb, 0x495ad9).
- * 5. Otherwise on a jump surface delay counts down to 0, since_contact = 0 and
+ * 6. Otherwise on a jump surface delay counts down to 0, since_contact = 0 and
  *    presses = 0 (0x495ae6..0x495b05).
- * 6. Otherwise (airborne) since_contact += 1 (0x495b28) and, when the key is
+ * 7. Otherwise (airborne) since_contact += 1 (0x495b28) and, when the key is
  *    not held and presses is odd, presses += 1 (0x495b2e..0x495b3f).
  *
- * `held` is the jump key's state this tick, whether or not the jump is refused. The water,
+ * `held` is the jump key's state this tick. The water,
  * mount and energy branches of the original are not modelled: the core has no such state.
  * Cost: O(1) per actor per tick.
  */
 JumpStep step_jump(const JumpState &state, bool held, bool run_surface, bool jump_surface,
-                   const MovementParameters &parameters = {}, bool refused = false);
+                   const MovementParameters &parameters = {}, bool above_max_speed = false);
 
 /// Prepares planar acceleration, air control, drag, jump, gravity and vertical
 /// resistance using world_movement_step.gd constants; output is an immutable
@@ -280,9 +284,9 @@ JumpStep step_jump(const JumpState &state, bool held, bool run_surface, bool jum
 /// A launch ADDS the jump increment to the tick's gravity term and applies the sum once
 /// (0x494566..0x494591, 0x495bc5..0x495bef); static ground has no special case. The horizontal
 /// jump part joins the planar velocity before horizontal drag, then vertical drag follows
-/// (0x495bc5..0x495bef, 0x495c11..0x495cad, 0x495cb7..0x495d07). A jump is refused when
-/// state.vertical_velocity > max_jump_speed (0x494bef..0x494c0a); step_jump() then skips its counter
-/// block. Ground branch (JumpStep::mid_air false): vertical increment = jump_normal.y * impulse *
+/// (0x495bc5..0x495bef, 0x495c11..0x495cad, 0x495cb7..0x495d07). A jump is refused when the key is
+/// held, canJump passes and state.vertical_velocity > max_jump_speed (0x494bef..0x494c0a); step_jump()
+/// then skips its counter block. A held key that canJump refuses runs the block at any speed. Ground branch (JumpStep::mid_air false): vertical increment = jump_normal.y * impulse *
 /// speed_scale * vertical_factor (0x4954b6..0x4954f7), and moveDir * dot(moveDir, normal) * impulse is
 /// added to the planar velocity only when the dot is positive (0x495953..0x495977), where moveDir is
 /// the unit direction of `intent`; the downward vertical velocity is kept. Mid-air branch

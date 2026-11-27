@@ -15,8 +15,8 @@ const AIR_CONTROL: float = 0.1
 const AIR_ACCELERATION_SCALE: float = 0.3
 const GRAVITY: float = 20.0
 # Original jump impulse (2015 client Player::updateMove): impulse = jumpForce * jumpForceMod / mass
-# (0x4954dc..0x4954f7), PlayerData defaults 0x48c40f..0x48c447 (ovNow datablocks.cs:766-772). A jump is
-# refused above MAX_JUMP_SPEED (0x494bef..0x494c0a); its speed scale is 1 up to MIN_JUMP_SPEED, then
+# (0x4954dc..0x4954f7), PlayerData defaults 0x48c40f..0x48c447 (ovNow datablocks.cs:766-772). A jump that
+# canJump allows is refused above MAX_JUMP_SPEED (0x494bef..0x494c0a); its speed scale is 1 up to MIN_JUMP_SPEED, then
 # falls linearly to 0 at MAX_JUMP_SPEED (0x494c10..0x494c27); the vertical factor is 0.25 * scale_z + 0.75
 # (0x4954b6..0x4954d8). A command overrides them with "jump_force", "min_jump_speed", "max_jump_speed",
 # "jump_force_mod" and "scale_z"; the jump surface normal is the ground probe's, default up.
@@ -74,8 +74,8 @@ static func advance(states: Dictionary, commands: Dictionary, queries: Dictionar
 				acceleration_limit *= AIR_ACCELERATION_SCALE
 			planar += acceleration.limit_length(acceleration_limit)
 			var vy: float = state.vertical_velocity
-			var refused: bool = bool(command["jump"]) and vy > float(command.get("max_jump_speed", MAX_JUMP_SPEED)) # 0x494bef..0x494c0a
-			var jump: Dictionary = jump_tick(state, bool(command["jump"]), bool(rooted[id]), int(command.get("jump_delay_ticks", JUMP_DELAY_TICKS)), int(command.get("jump_skip_contacts_max", JUMP_SKIP_CONTACTS_MAX)), int(command.get("jump_count", JUMP_COUNT)), refused)
+			var above_max_speed: bool = vy > float(command.get("max_jump_speed", MAX_JUMP_SPEED)) # tested only after canJump: 0x494bef..0x494c0a
+			var jump: Dictionary = jump_tick(state, bool(command["jump"]), bool(rooted[id]), int(command.get("jump_delay_ticks", JUMP_DELAY_TICKS)), int(command.get("jump_skip_contacts_max", JUMP_SKIP_CONTACTS_MAX)), int(command.get("jump_count", JUMP_COUNT)), above_max_speed)
 			jump_counters[id] = jump
 			if bool(jump["launched"]):
 				var min_speed: float = float(command.get("min_jump_speed", MIN_JUMP_SPEED))
@@ -196,10 +196,11 @@ static func advance(states: Dictionary, commands: Dictionary, queries: Dictionar
 ## contact (rooted) is both the run and the jump surface; `held` is the jump key
 ## this call. Returns the next counters, whether the jump launches and whether it takes the
 ## mid-air branch. Water, mounts and energy are not modelled. delay_ticks, skip_max and count are the
-## jump parameters (PlayerData jumpDelay, the canJump limit, jumps per airborne run). `refused`
-## (vertical velocity above maxJumpSpeed, 0x494c0a) ends the call after the walk-off update: the counter
-## block is skipped (0x494c0a -> 0x495b47).
-static func jump_tick(state: MovementState, held: bool, contact: bool, delay_ticks: int = JUMP_DELAY_TICKS, skip_max: int = JUMP_SKIP_CONTACTS_MAX, count: int = JUMP_COUNT, refused: bool = false) -> Dictionary:
+## jump parameters (PlayerData jumpDelay, the canJump limit, jumps per airborne run). With the key held
+## and canJump passing (0x494bbf, 0x494be2), `above_max_speed` (vertical velocity above maxJumpSpeed,
+## 0x494bef..0x494c0a) refuses the jump and ends the call: the counter block is skipped
+## (0x494c0a -> 0x495b47). When the key or canJump fails the block runs at any speed (0x495ae2).
+static func jump_tick(state: MovementState, held: bool, contact: bool, delay_ticks: int = JUMP_DELAY_TICKS, skip_max: int = JUMP_SKIP_CONTACTS_MAX, count: int = JUMP_COUNT, above_max_speed: bool = false) -> Dictionary:
 	var jumps: int = maxi(count, 1)
 	var delay: int = state.jump_delay
 	var since_contact: int = state.jump_since_contact
@@ -212,14 +213,15 @@ static func jump_tick(state: MovementState, held: bool, contact: bool, delay_tic
 		contact_timer += 1 # 0x494b5a
 		if presses == 0 and not held:
 			presses = 1 # 0x494b77..0x494b82: the constant 1
-	if refused:
-		return {"launched": false, "mid_air": false, "delay": delay, "since_contact": since_contact, "presses": presses, "contact_timer": contact_timer}
 	var mid_air: bool = presses > 0 and contact_timer != 0 # 0x4955fe, 0x49560a
 	# canJump (0x48a12f): a ground jump inside the edge grace, or an air jump
 	# after a release, once the delay has passed in airborne ticks.
 	var may_ground_jump: bool = delay == 0 and since_contact < skip_max
 	var may_air_jump: bool = presses != 0 and presses % 2 == 0 and presses < 2 * jumps and since_contact - skip_max >= delay
 	var launched: bool = held and (may_ground_jump or may_air_jump)
+	if launched and above_max_speed:
+		# 0x494bef..0x494c0a -> 0x495b47: refused, the counter block 0x495ae2..0x495b45 is skipped.
+		return {"launched": false, "mid_air": false, "delay": delay, "since_contact": since_contact, "presses": presses, "contact_timer": contact_timer}
 	if launched:
 		# 0x4959a5..0x4959cb; no other counter changes on a jump tick.
 		delay = delay_ticks

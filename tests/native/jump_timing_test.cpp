@@ -140,13 +140,18 @@ int main() {
         check(state.contact_timer == 0, "contact_timer_resets_on_a_run_surface");
     }
 
-    // Protects: step_jump reports the mid-air branch only when presses > 0 before the jump adds 1, and a
-    //   refused jump skips the counter block.
-    // Truth: 0x4955fe (count <= 0 takes the ground branch 0x495900), 0x49560a (+0x910 != 0); 0x494c0a -> 0x495b47.
+    // Protects: step_jump reports the mid-air branch only when presses > 0 before the jump adds 1, and the
+    //   speed refusal is tested only after canJump: a held key that canJump refuses runs the counter block
+    //   whatever the speed, and one that canJump allows is refused and skips it.
+    // Truth: 0x4955fe (count <= 0 takes the ground branch 0x495900), 0x49560a (+0x910 != 0); key held
+    //   0x494bbf, canJump 0x494be2 (fn 0x48a0f0) false -> 0x495ae2, only then 0x494bef..0x494c0a -> 0x495b47.
     //   Key held since the ground, walk-off tick: presses stays 0, timer 1: ground branch. Key up on the
     //   walk-off tick: presses 1 (0x494b82) then the release bump 2, but the jump needs the key: with the
-    //   key held on the next tick, presses 2 > 0 and timer 2: mid-air. Refused on contact with delay 3:
-    //   {3, 4, 0, 0} unchanged.
+    //   key held on the next tick, presses 2 > 0 and timer 2: mid-air. Above max on contact with
+    //   {delay 3, since 4, presses 0, timer 0}, key held: timer 0 (0x4946ea); canJump fails (delay 3 != 0,
+    //   presses 0), so the contact block runs: delay 3 - 1 = 2, since 0, presses 0 -> {2, 0, 0, 0}.
+    //   Above max on contact with {0, 4, 0, 0}, key held: canJump passes (delay 0, since 4 < 8), so the
+    //   jump is refused and the block is skipped: {0, 4, 0, 0} unchanged, not launched.
     {
         JumpState held_off = settled_on_ground(defaults);
         const JumpStep ground = step_jump(held_off, true, false, false, defaults);
@@ -155,8 +160,10 @@ int main() {
         tick(released, false, false, defaults);
         const JumpStep air = step_jump(released, true, false, false, defaults);
         check(air.launched && air.mid_air, "after_a_release_the_jump_takes_the_mid_air_branch");
-        const JumpStep refused = step_jump(JumpState{3, 4, 0, 0}, true, true, true, defaults, true);
-        check(!refused.launched && refused.state == JumpState{3, 4, 0, 0}, "refused_jump_keeps_every_counter");
+        const JumpStep blocked = step_jump(JumpState{3, 4, 0, 0}, true, true, true, defaults, true);
+        check(!blocked.launched && blocked.state == JumpState{2, 0, 0, 0}, "above_max_without_canjump_runs_the_contact_block");
+        const JumpStep refused = step_jump(JumpState{0, 4, 0, 0}, true, true, true, defaults, true);
+        check(!refused.launched && refused.state == JumpState{0, 4, 0, 0}, "refused_jump_keeps_every_counter");
     }
 
     // Protects: prepare_motion() launches by the jump rule and returns the next

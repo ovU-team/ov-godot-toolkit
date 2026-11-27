@@ -139,7 +139,7 @@ NoclipStep noclip_step(Vec3 position, double move_x, double move_y, double yaw,
 }
 
 JumpStep step_jump(const JumpState &state, bool held, bool run_surface, bool jump_surface,
-                   const MovementParameters &p, bool refused) {
+                   const MovementParameters &p, bool above_max_speed) {
     JumpStep step{state, false, false};
     JumpState &j = step.state;
     const int n = std::max(1, p.jump_count);
@@ -149,13 +149,16 @@ JumpStep step_jump(const JumpState &state, bool held, bool run_surface, bool jum
         j.contact_timer += 1;                                  // 0x494b5a
         if (!held && j.presses == 0) j.presses = 1;            // 0x494b77..0x494b82: the constant 1
     }
-    if (refused) return step;                                  // 0x494c0a -> 0x495b47: the counter block is skipped
     step.mid_air = j.presses > 0 && j.contact_timer != 0;      // 0x4955fe, then 0x49560a
     const bool ground_jump = j.delay == 0 && j.since_contact < p.jump_skip_contacts_max;  // 0x48a12f
     const bool multi_jump = j.presses != 0 && j.presses % 2 == 0 &&
                             j.since_contact - p.jump_skip_contacts_max >= j.delay &&
                             j.presses < 2 * n;                 // 0x48a147..0x48a172
-    if (held && (ground_jump || multi_jump)) {
+    if (held && (ground_jump || multi_jump)) {             // 0x494bbf, 0x494be2 (canJump 0x48a0f0)
+        if (above_max_speed) {                                 // 0x494bef..0x494c0a -> 0x495b47: refused,
+            step.mid_air = false;                              // the counter block 0x495ae2..0x495b45 is skipped
+            return step;
+        }
         j.delay = p.jump_delay_ticks;                          // 0x4959a5..0x4959cb
         j.presses += 1;
         j.since_contact = p.jump_skip_contacts_max;
@@ -205,8 +208,8 @@ PreparedMotion prepare_motion_recorded(const MovementState &state, Vec3 intent,
     }
 
     double vy = state.vertical_velocity;
-    const bool refused = jump && vy > p.max_jump_speed;        // a jump attempt above max: 0x494bef..0x494c0a
-    const JumpStep jump_step = step_jump(state.jump, jump, rooted, rooted, p, refused);
+    const bool above_max_speed = vy > p.max_jump_speed;        // tested only after canJump: 0x494bef..0x494c0a
+    const JumpStep jump_step = step_jump(state.jump, jump, rooted, rooted, p, above_max_speed);
     const bool launched = jump_step.launched;
     const bool mid_air = launched && jump_step.mid_air;
     const double impulse = p.jump_impulse();

@@ -242,15 +242,23 @@ func _slope(origin: Vector3, motion: Vector3, _grounded: bool) -> Dictionary:
 ## Protects: the original jump impulse rule on the native step and the GDScript reference, which agree
 ## exactly: every ground jump includes the tick's gravity term, a slope jump adds the horizontal part only
 ## into the normal, an edge-grace jump with the key held since the ground keeps a downward vy, a mid-air
-## jump (presses > 0 before the jump) starts from vy 0, and a refused jump keeps every counter.
+## jump (presses > 0 before the jump) starts from vy 0, a held key above maxJumpSpeed that canJump refuses
+## runs the counter block, and one that canJump allows is refused and keeps every counter.
 ## Truth: hand-derived from Player::updateMove 0x494566..0x494591, 0x494bef..0x494c27, 0x4954b6..0x4954f7,
-## 0x4955fe, 0x49560a, 0x495953..0x495977, 0x494c0a -> 0x495b47 (impulse 85 / 9, gravity term
+## 0x4955fe, 0x49560a, 0x495953..0x495977, 0x494bbf, 0x494be2 -> 0x495ae2, 0x494c0a -> 0x495b47 (impulse 85 / 9, gravity term
 ## 20 * 0.032 = 0.64, run step 360 / 9 * 0.032 = 1.28):
 ##   flat from rest: vy = 0 - 0.64 + 85/9.   slope (0.6, 0.8), intent +x: vy -0.64 + 0.8 * 85/9,
 ##   x = 1.28 + 0.6 * 85/9; intent -x: x = -1.28.
 ##   edge grace at y 2, vy -5, counters 0: ground branch, vy = -5 - 0.64 + 85/9.
 ##   mid-air at y 2, vy -5, N = 2, counters {delay 0, since 9, presses 2, timer 3}: vy = 0 - 0.64 + 85/9.
-##   vy 3 with max_jump_speed 2: refused, vy = 3 - 0.64, and the counters {3, 4, 0, 3} result (timer + 1 in the air).
+##   airborne at y 2, vy 3, max_jump_speed 2, counters {delay 3, since 4, presses 0, timer 2}, key held:
+##   timer 3 (presses 0 stays, key held); canJump fails (delay 3 != 0, presses 0), so the airborne block
+##   runs: since 5, no release bump (key held) -> {3, 5, 0, 3}; not launched, vy = 3 - 0.64.
+##   on static ground (static ground needs vy <= 0), vy 0 above max_jump_speed -1, counters {3, 4, 0, 0},
+##   key held: timer 0; canJump fails, so the contact block runs: delay 2, since 0, presses 0 ->
+##   {2, 0, 0, 0}; not launched on static ground, vy = 0.
+##   airborne at y 2, vy 3, max 2, counters {0, 4, 1, 2}, key held: timer 3; canJump passes (delay 0,
+##   since 4 < 8), so the jump is refused and the block skipped -> {0, 4, 1, 3}; vy = 3 - 0.64.
 func _test_jump_impulse(world: Object) -> void:
 	var impulse: float = 85.0 / 9.0
 	var cases: Array[Dictionary] = [
@@ -259,7 +267,9 @@ func _test_jump_impulse(world: Object) -> void:
 		{"name": "flat", "position": Vector3.ZERO, "vy": 0.0, "intent": Vector3(4, 0, 0), "ground": "_ground", "want": Vector3(1.28, -0.64 + impulse, 0.0)},
 		{"name": "edge_grace_falling", "position": Vector3(0, 2, 0), "vy": -5.0, "intent": Vector3.ZERO, "ground": "_ground", "want": Vector3(0.0, -5.0 - 0.64 + impulse, 0.0)},
 		{"name": "mid_air_falling", "position": Vector3(0, 2, 0), "vy": -5.0, "intent": Vector3.ZERO, "ground": "_ground", "jump_count": 2, "since": 9, "presses": 2, "timer": 3, "want": Vector3(0.0, -0.64 + impulse, 0.0)},
-		{"name": "refused", "position": Vector3(0, 2, 0), "vy": 3.0, "intent": Vector3.ZERO, "ground": "_ground", "max_jump_speed": 2.0, "delay": 3, "since": 4, "timer": 2, "want": Vector3(0.0, 3.0 - 0.64, 0.0), "counters": [3, 4, 0, 3]},
+		{"name": "above_max_airborne_no_canjump", "position": Vector3(0, 2, 0), "vy": 3.0, "intent": Vector3.ZERO, "ground": "_ground", "max_jump_speed": 2.0, "delay": 3, "since": 4, "timer": 2, "want": Vector3(0.0, 3.0 - 0.64, 0.0), "counters": [3, 5, 0, 3]},
+		{"name": "above_max_contact_no_canjump", "position": Vector3.ZERO, "vy": 0.0, "intent": Vector3.ZERO, "ground": "_ground", "max_jump_speed": -1.0, "delay": 3, "since": 4, "want": Vector3.ZERO, "counters": [2, 0, 0, 0]},
+		{"name": "refused", "position": Vector3(0, 2, 0), "vy": 3.0, "intent": Vector3.ZERO, "ground": "_ground", "max_jump_speed": 2.0, "since": 4, "presses": 1, "timer": 2, "want": Vector3(0.0, 3.0 - 0.64, 0.0), "counters": [0, 4, 1, 3]},
 	]
 	for item: Dictionary in cases:
 		var state = SourceState.new()
