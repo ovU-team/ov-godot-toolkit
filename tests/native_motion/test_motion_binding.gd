@@ -107,6 +107,7 @@ func _run() -> void:
 	_check(unsupported.get("ok", false), "empty_world_step_completes")
 	_test_world_steps(world)
 	_test_single_mover()
+	_test_air_jump(world)
 	body.free()
 	_check_noclip_step()
 	_finish()
@@ -128,13 +129,15 @@ func _ground(origin: Vector3, motion: Vector3, _grounded: bool) -> Dictionary:
 	return {"ok": true, "position": target, "grounded": grounded}
 
 ## Protects: OVWorldMovementStep.advance matches the GDScript reference step exactly, including
-## the jump rule and the jump counters it writes into the next state, from zeroed counters
-## (an airborne actor gets the edge-grace jump), a running jump delay and a spent grace.
+## the jump rule and the jump counters it writes into the next state, from a new actor's counters
+## (jump_since_contact 15: no jump on its first tick), settled counters (zeros: the edge-grace
+## jump of an airborne actor), a running jump delay and a spent grace.
 ## Truth: tests/reference/motion/world_movement_step.gd, whose jump_tick() is written from the
 ## 2015 rule (Player::updateMove 0x4945c2..0x495b3f, canJump 0x48a12f..0x48a172), not from the
 ## native code.
 func _test_world_steps(world: Object) -> void:
-	var counter_presets: Array[Dictionary] = [{}, {"jump_delay": 3}, {"jump_since_contact": 8, "jump_presses": 1, "jump_contact_timer": 4}]
+	var counter_presets: Array[Dictionary] = [{}, {"jump_since_contact": 0}, {"jump_delay": 3, "jump_since_contact": 0},
+		{"jump_since_contact": 8, "jump_presses": 1, "jump_contact_timer": 4}]
 	for positions: Array in [[Vector3.ZERO], [Vector3(0, 2, 0)], [Vector3.ZERO, Vector3(1, 0, 0)], [Vector3.ZERO, Vector3(0, 1.8, 0)]]:
 		for counters: Dictionary in counter_presets:
 			for jump: bool in [false, true]:
@@ -151,10 +154,8 @@ func _world_step_case(world: Object, positions: Array, counters: Dictionary, jum
 			state.position = positions[index]
 			state.grounded = state.position.y == 0.0
 			state.static_grounded = state.grounded
-			state.jump_delay = int(counters.get("jump_delay", 0))
-			state.jump_since_contact = int(counters.get("jump_since_contact", 0))
-			state.jump_presses = int(counters.get("jump_presses", 0))
-			state.jump_contact_timer = int(counters.get("jump_contact_timer", 0))
+			for field: String in counters:
+				state.set(field, int(counters[field]))
 			original[id] = state
 			var native_state = ClassDB.instantiate("OVMotionState")
 			native_state.restore(state.snapshot())
@@ -172,6 +173,59 @@ func _world_step_case(world: Object, positions: Array, counters: Dictionary, jum
 			_check(original[id].snapshot() == native[id].snapshot(), "world_step_inputs_untouched_" + id)
 		for key: String in ["prepared", "support_ids", "launched", "events", "impact_velocities"]:
 			_check(actual.get(key) == expected.get(key), "world_step_result_exact_" + key)
+
+## Protects: the jump gate of the mid-air jump on both the native step and the GDScript reference:
+## with jump_count 2 a new actor on the ground holding the key does not jump on its first tick
+## (canJump needs since_contact below 8, a new actor has 15), jumps on tick 2, and jumps once more
+## in the air only after releasing the key and 10 more airborne ticks; with jump_count 1 it never
+## jumps in the air. The native and reference states agree on every tick.
+## Truth: hand-derived from canJump (0x48a147..0x48a172: presses non-zero and even, presses below
+## 2 * jump_count, since_contact - 8 >= delay) with the new-actor start of 0x48c994 and the update
+## order of Player::updateMove (release bump 0x495b2e, airborne count 0x495b28, jump 0x4959a5..0x4959cb).
+## Ticks (1-based), key held on 1, 2, then released on 3, held from 4:
+##   tick 1: contact, since 15 is not below 8: no jump; the contact tick sets since 0.
+##   tick 2: delay 0, since 0 below 8: ground jump; delay 10, since 8, presses 1.
+##   tick 3: airborne, key released: no jump (presses odd); since 9, presses 2.
+##   tick 3 + k (k >= 1): since before the check is 8 + k; the air jump needs 8 + k - 8 >= 10,
+##   so k = 10: tick 13 (tick 12 has 9 < 10 and is refused). Then presses 3: no further jump.
+## The jump lasts 2 * (85 / 9) / 20 / 0.032 = 29.5 ticks, so the actor is airborne on tick 13.
+func _test_air_jump(world: Object) -> void:
+	for count: int in [2, 1]:
+		var original: Dictionary = {"a": SourceState.new()}
+		original["a"].grounded = true
+		original["a"].static_grounded = true
+		var native_state: Object = ClassDB.instantiate("OVMotionState")
+		native_state.restore(original["a"].snapshot())
+		var native: Dictionary = {"a": native_state}
+		var expected_ticks: Array[int] = []
+		var actual_ticks: Array[int] = []
+		var airborne_at_13: bool = false
+		for tick: int in range(1, 17):
+			var held: bool = tick != 3
+			var command: Dictionary = {"interval_start": true, "interval_seconds": 0.032, "intent": Vector3.ZERO, "jump": held,
+				"jump_delay_ticks": 10, "jump_skip_contacts_max": 8, "jump_count": count}
+			var commands: Dictionary = {"a": command}
+			var queries: Dictionary = {"a": Callable(self, "_ground")}
+			var expected: Dictionary = SourceWorld.advance(original, commands, queries, 0.032, {})
+			var actual: Dictionary = world.call("advance", native, commands, queries, 0.032, {})
+			_check(expected.get("ok", false) and actual.get("ok", false), "air_jump_step_ok_%d_%d" % [count, tick])
+			if not (expected.get("ok", false) and actual.get("ok", false)):
+				return
+			_check(actual.states["a"].snapshot() == expected.states["a"].snapshot(), "air_jump_state_exact_%d_%d" % [count, tick])
+			if bool(expected.launched["a"]):
+				expected_ticks.append(tick)
+			if bool(actual.launched["a"]):
+				actual_ticks.append(tick)
+			if tick == 13:
+				airborne_at_13 = (expected.states["a"] as Object).position.y > 0.0
+			original = expected.states
+			native = actual.states
+		var want: Array[int] = [2]
+		if count == 2:
+			want.append(13)
+		_check(airborne_at_13, "air_jump_actor_is_airborne_on_tick_13_%d" % count)
+		_check(expected_ticks == want, "air_jump_reference_ticks_%d: %s" % [count, str(expected_ticks)])
+		_check(actual_ticks == want, "air_jump_native_ticks_%d: %s" % [count, str(actual_ticks)])
 
 func _test_single_mover() -> void:
 	for horizon: float in [0.0, 0.013, 0.032, INF]:

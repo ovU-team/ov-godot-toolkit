@@ -78,9 +78,10 @@ Dictionary OVMotionState::snapshot() const {
 }
 namespace {
 constexpr const char *kJumpCounterFields[4] = {"jump_delay", "jump_since_contact", "jump_presses", "jump_contact_timer"};
-/// A jump counter is a whole number of 32 ms ticks in 0..255 (the width of native_core::JumpState on the C ABI).
+/// A jump counter is a non-negative whole number of 32 ms ticks that fits the core's int (0..INT32_MAX).
+/// The original's wire widths (7, 4 and 4 bits) are not applied here.
 bool valid_jump_counter(const Variant &value) {
-    return OVAuthoritativeCheckpoint::is_integer(value) && double(value) <= 255.0;
+    return OVAuthoritativeCheckpoint::is_integer(value) && double(value) <= 2147483647.0;
 }
 } // namespace
 
@@ -105,7 +106,7 @@ Dictionary OVMotionState::restore(const Dictionary &v) {
     static_grounded = v["static_grounded"]; player_grounded = v["player_grounded"];
     ceiling = v["ceiling"]; contact_time = v["contact_time"];
     support_session_id = v["support_session_id"];
-    jump_delay = int64_t(double(v.get("jump_delay", 0))); jump_since_contact = int64_t(double(v.get("jump_since_contact", 0)));
+    jump_delay = int64_t(double(v.get("jump_delay", 0))); jump_since_contact = int64_t(double(v.get("jump_since_contact", int64_t(native_core::kJumpInitialSinceContact))));
     jump_presses = int64_t(double(v.get("jump_presses", 0))); jump_contact_timer = int64_t(double(v.get("jump_contact_timer", 0)));
     Dictionary ok; ok["ok"] = true; return ok;
 }

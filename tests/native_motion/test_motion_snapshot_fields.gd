@@ -2,13 +2,15 @@ extends SceneTree
 
 ## Protects: OVMotionState snapshots carry the jump counters (delay, since_contact, presses,
 ## contact_timer) so prediction and replay resume the jump rule, and an older snapshot without
-## them restores them as 0. A present counter outside 0..255 or not a whole number is refused
+## them restores a new actor's values (jump_since_contact 15, the others 0). A present counter
+## that is not a non-negative whole number up to INT32_MAX (the core's int) is refused
 ## (restore: motion_snapshot_field_invalid, state unchanged; checkpoint parse:
 ## authoritative_jump_counter_invalid) instead of coming back as a zeroed counter that passes the
 ## edge-grace test and allows a mid-air jump; the checkpoint parse reads the counters from the
 ## player when present and keeps the template's when absent.
 ## Truth: native_core::JumpState fields, the counters of the 2015 jump rule
-## (Player::updateMove 0x4959a5..0x495b3f); 0 is a new actor's value. The checkpoint and snapshot
+## (Player::updateMove 0x4959a5..0x495b3f); a new actor's values are the Player constructor's
+## (0x48c988..0x48cb21): contact timer (jump_since_contact) 15 (store 0x48c994), the others 0. The checkpoint and snapshot
 ## dictionaries below are written by hand, not produced by the code under test.
 const FIELDS: Array[String] = ["position", "velocity", "vertical_velocity", "grounded", "static_grounded",
 	"player_grounded", "ceiling", "contact_time", "support_session_id",
@@ -61,7 +63,8 @@ func _initialize() -> void:
 	from_older.set("jump_delay", 9)
 	var older_result: Variant = from_older.call("restore", older)
 	_check(older_result is Dictionary and older_result.get("ok", false), "older_snapshot_restores")
-	_check(from_older.get("jump_delay") == 0 and from_older.get("jump_presses") == 0, "older_snapshot_zero_jump_counters")
+	_check(from_older.get("jump_delay") == 0 and from_older.get("jump_since_contact") == 15 and from_older.get("jump_presses") == 0 and from_older.get("jump_contact_timer") == 0, "older_snapshot_restores_new_actor_counters")
+	_check(ClassDB.instantiate("OVMotionState").get("jump_since_contact") == 15, "new_state_starts_at_contact_timer_15")
 
 	_check_counter_bounds(values)
 	_check_checkpoint_counters()
@@ -87,7 +90,7 @@ func _initialize() -> void:
 
 func _check_counter_bounds(values: Dictionary) -> void:
 	for field: String in COUNTERS:
-		for bad: Variant in [-1, 256, 1000, 1.5, "7", true, null, INF]:
+		for bad: Variant in [-1, 2147483648, 1.5, "7", true, null, INF]:
 			var snapshot: Dictionary = values.duplicate()
 			snapshot[field] = bad
 			var target: Object = ClassDB.instantiate("OVMotionState")
@@ -98,7 +101,7 @@ func _check_counter_bounds(values: Dictionary) -> void:
 			_check(result is Dictionary and result.get("ok", true) == false, "bad_counter_rejected_" + label)
 			_check(result is Dictionary and result.get("error", "") == "motion_snapshot_field_invalid" and result.get("field", "") == field, "bad_counter_error_" + label)
 			_check(target.call("snapshot") == before, "bad_counter_leaves_state_" + label)
-		for edge: int in [0, 255]:
+		for edge: int in [0, 2147483647]:
 			var snapshot_ok: Dictionary = values.duplicate()
 			snapshot_ok[field] = edge
 			var target_ok: Object = ClassDB.instantiate("OVMotionState")
@@ -124,18 +127,18 @@ func _check_checkpoint_counters() -> void:
 	present["jump_delay"] = 10
 	present["jump_since_contact"] = 11
 	present["jump_presses"] = 12
-	present["jump_contact_timer"] = 255
+	present["jump_contact_timer"] = 2147483647
 	var parsed: Dictionary = parser.call("parse", snapshot, present, template)
 	var checkpoint: Dictionary = parsed.get("checkpoint", {})
 	_check(parsed.get("ok", false) and checkpoint.get("jump_delay") == 10 and checkpoint.get("jump_since_contact") == 11
-		and checkpoint.get("jump_presses") == 12 and checkpoint.get("jump_contact_timer") == 255, "checkpoint_reads_present_counters")
+		and checkpoint.get("jump_presses") == 12 and checkpoint.get("jump_contact_timer") == 2147483647, "checkpoint_reads_present_counters")
 	var absent: Dictionary = parser.call("parse", snapshot, _wire_player(), template)
 	var kept: Dictionary = absent.get("checkpoint", {})
 	_check(absent.get("ok", false) and kept.get("jump_delay") == 9 and kept.get("jump_contact_timer") == 6, "checkpoint_absent_counters_keep_template")
 	var bare: Dictionary = parser.call("parse", snapshot, _wire_player(), {})
 	_check(bare.get("ok", false) and not bare["checkpoint"].has("jump_delay"), "checkpoint_absent_counters_without_template_stay_absent")
 	for field: String in COUNTERS:
-		for bad: Variant in [-1, 256, 2.5, "3", true, null]:
+		for bad: Variant in [-1, 2147483648, 2.5, "3", true, null]:
 			var player: Dictionary = _wire_player()
 			player[field] = bad
 			var result: Dictionary = parser.call("parse", snapshot, player, template)

@@ -33,7 +33,11 @@ public:
      * (float, default 0), or from a prebuilt world "intent" (Vector3). Giving
      * both, or a non-finite move or yaw, fails the whole step with
      * "movement_input_invalid" before any state changes. Both forms then share
-     * the same acceleration, air control, resistance and jump handling. */
+     * the same acceleration, air control, resistance and jump handling.
+     *
+     * Optional integer command parameters of the jump rule, in ticks of 32 ms, each defaulting to the
+     * native_core::MovementParameters value (the original's: jumpDelay 10 at 0x48c329, canJump limit 8 at
+     * 0x48a139, one jump): "jump_delay_ticks", "jump_skip_contacts_max" and "jump_count". */
     static Dictionary advance(const Dictionary &states, const Dictionary &commands,
                               const Dictionary &queries, double seconds,
                               const Dictionary &prepared, int64_t event_limit = -1,

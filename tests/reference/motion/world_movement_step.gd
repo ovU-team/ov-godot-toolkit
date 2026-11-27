@@ -19,9 +19,10 @@ const FALL_CAP: float = INF
 const RESIST_SPEED: float = 38.0
 const MAX_RESIST_SPEED: float = 80.0
 const RESIST_FACTOR: float = 1.0
-# Jump timing of the 2015 client, in movement calls (one call is one 32 ms tick):
+# Default jump timing of the 2015 client, in movement calls (one call is one 32 ms tick):
 # PlayerData jumpDelay (+0x2cc, constructor default 10 at 0x48c329), the canJump
-# airborne limit 8 (0x48a139), and one jump per airborne run without power-ups.
+# airborne limit 8 (0x48a139), and one jump per airborne run without power-ups. A command
+# overrides them with "jump_delay_ticks", "jump_skip_contacts_max" and "jump_count".
 const JUMP_DELAY_TICKS: int = 10
 const JUMP_SKIP_CONTACTS_MAX: int = 8
 const JUMP_COUNT: int = 1
@@ -60,7 +61,7 @@ static func advance(states: Dictionary, commands: Dictionary, queries: Dictionar
 				var capped: float = minf(horizontal_speed, MAX_RESIST_SPEED)
 				planar *= (capped - RESIST_FACTOR * duration * (capped - RESIST_SPEED)) / horizontal_speed
 			var vy: float = state.vertical_velocity
-			var jump: Dictionary = jump_tick(state, bool(command["jump"]), bool(rooted[id]))
+			var jump: Dictionary = jump_tick(state, bool(command["jump"]), bool(rooted[id]), int(command.get("jump_delay_ticks", JUMP_DELAY_TICKS)), int(command.get("jump_skip_contacts_max", JUMP_SKIP_CONTACTS_MAX)), int(command.get("jump_count", JUMP_COUNT)))
 			jump_counters[id] = jump
 			if bool(jump["launched"]):
 				vy = float(command.get("jump_velocity", JUMP_SPEED))
@@ -157,9 +158,10 @@ static func advance(states: Dictionary, commands: Dictionary, queries: Dictionar
 ## One call of the 2015 jump rule (Player::updateMove) for an actor whose
 ## contact (rooted) is both the run and the jump surface; `held` is the jump key
 ## this call. Returns the next counters and whether the jump launches. Water,
-## mounts, energy and maxJumpSpeed are not modelled.
-static func jump_tick(state: MovementState, held: bool, contact: bool) -> Dictionary:
-	var jumps: int = maxi(JUMP_COUNT, 1)
+## mounts, energy and maxJumpSpeed are not modelled. delay_ticks, skip_max and count are the
+## jump parameters (PlayerData jumpDelay, the canJump limit, jumps per airborne run).
+static func jump_tick(state: MovementState, held: bool, contact: bool, delay_ticks: int = JUMP_DELAY_TICKS, skip_max: int = JUMP_SKIP_CONTACTS_MAX, count: int = JUMP_COUNT) -> Dictionary:
+	var jumps: int = maxi(count, 1)
 	var delay: int = state.jump_delay
 	var since_contact: int = state.jump_since_contact
 	var presses: int = state.jump_presses
@@ -168,18 +170,18 @@ static func jump_tick(state: MovementState, held: bool, contact: bool) -> Dictio
 	if contact:
 		contact_timer = 0
 	else:
-		contact_timer += jumps
+		contact_timer += 1 # 0x494b5a
 		if presses == 0 and not held:
-			presses = jumps
+			presses = 1 # 0x494b82: the constant 1, not jump_count
 	# canJump (0x48a12f): a ground jump inside the edge grace, or an air jump
 	# after a release, once the delay has passed in airborne ticks.
-	var may_ground_jump: bool = delay == 0 and since_contact < JUMP_SKIP_CONTACTS_MAX
-	var may_air_jump: bool = presses != 0 and presses % 2 == 0 and presses < 2 * jumps and since_contact - JUMP_SKIP_CONTACTS_MAX >= delay
+	var may_ground_jump: bool = delay == 0 and since_contact < skip_max
+	var may_air_jump: bool = presses != 0 and presses % 2 == 0 and presses < 2 * jumps and since_contact - skip_max >= delay
 	var launched: bool = held and (may_ground_jump or may_air_jump)
 	if launched:
 		# 0x4959a5..0x4959cb; no other counter changes on a jump tick.
-		delay = JUMP_DELAY_TICKS
-		since_contact = JUMP_SKIP_CONTACTS_MAX
+		delay = delay_ticks
+		since_contact = skip_max
 		presses += 1
 	elif contact:
 		# 0x495ae6..0x495b05

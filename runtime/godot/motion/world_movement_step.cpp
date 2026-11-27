@@ -141,11 +141,15 @@ Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const
             actor_p.gravity = command.get("gravity", p.gravity);
             actor_p.jump_velocity = command.get("jump_velocity", p.jump_velocity);
             actor_p.max_fall_speed = command.get("max_fall_speed", INFINITY);
+            // Jump timing parameters (ticks of 32 ms); the defaults are the original's PlayerData values.
+            actor_p.jump_delay_ticks = int(int64_t(command.get("jump_delay_ticks", int64_t(p.jump_delay_ticks))));
+            actor_p.jump_skip_contacts_max = int(int64_t(command.get("jump_skip_contacts_max", int64_t(p.jump_skip_contacts_max))));
+            actor_p.jump_count = int(int64_t(command.get("jump_count", int64_t(p.jump_count))));
             const Vector3 velocity = state["velocity"];
             native_core::MovementState core_state;
             core_state.velocity = {velocity.x, velocity.y, velocity.z};
             core_state.vertical_velocity = state.get("vertical_velocity", 0.0);
-            core_state.jump = {int(int64_t(state.get("jump_delay", 0))), int(int64_t(state.get("jump_since_contact", 0))),
+            core_state.jump = {int(int64_t(state.get("jump_delay", 0))), int(int64_t(state.get("jump_since_contact", int64_t(native_core::kJumpInitialSinceContact)))),
                                int(int64_t(state.get("jump_presses", 0))), int(int64_t(state.get("jump_contact_timer", 0)))};
             const native_core::PreparedMotion prepared_motion = native_core::prepare_motion_recorded(
                 core_state, {intent.x, intent.y, intent.z}, bool(command.get("jump", false)), duration,
@@ -220,7 +224,7 @@ Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const
             next->set_jump_delay(jump[0]); next->set_jump_since_contact(jump[1]);
             next->set_jump_presses(jump[2]); next->set_jump_contact_timer(jump[3]);
         } else {
-            next->set_jump_delay(old.get("jump_delay", 0)); next->set_jump_since_contact(old.get("jump_since_contact", 0));
+            next->set_jump_delay(old.get("jump_delay", 0)); next->set_jump_since_contact(old.get("jump_since_contact", int64_t(native_core::kJumpInitialSinceContact)));
             next->set_jump_presses(old.get("jump_presses", 0)); next->set_jump_contact_timer(old.get("jump_contact_timer", 0));
         }
         next->set_contact_time(old.get("contact_time", 0.0)); next->set_support_session_id(next->is_player_grounded() ? support : String());
