@@ -19,6 +19,12 @@ extern "C" {
  * of their fields. Changes whenever a struct gains, loses, reorders or retypes a
  * field. Not the core version (ov_core_version()).
  *
+ * The version also covers the signature of ov_static_query_fn and the values of the OV_OK,
+ * OV_ERR_* and OV_QUERY_* codes: changing the signature, renumbering a code or giving a code
+ * another meaning bumps it, so a binding that hard-codes them can detect the mismatch. Adding a new
+ * code at the end of an enum leaves the existing ones as they are, but a binding that must handle every
+ * code needs the bump as well.
+ *
  * A binding that copies these structs by hand (Rust, C#, Python ctypes) must, at
  * startup and before the first ov_move_step(), compare OV_CORE_ABI_VERSION as it
  * was written against with ov_core_abi_version(), and its own struct sizes with
@@ -26,6 +32,15 @@ extern "C" {
  * a layout mismatch is silent memory corruption, not an error code.
  */
 #define OV_CORE_ABI_VERSION 1
+
+/**
+ * @brief The value a new actor's jump_since_contact starts with: the original Player
+ * constructor starts its contact timer at 15 (0x48c988..0x48cb21, store at 0x48c994), above
+ * the canJump limit (jump_skip_contacts_max, default 8), so a new actor has no edge grace and
+ * cannot jump in mid-air; its first contact tick sets it to 0. The other three counters of a
+ * new actor start at 0.
+ */
+#define OV_JUMP_INITIAL_SINCE_CONTACT 15
 
 /** Result codes of ov_move_step(). */
 enum {
@@ -90,11 +105,14 @@ typedef struct ov_actor_state {
      *   jump, counts down by one per tick on a jump surface.
      * - jump_since_contact: airborne ticks since the last jump-surface contact; 0 on contact.
      * - jump_presses: multi-jump press/release count of the airborne run; 0 on contact.
-     * - jump_contact_timer: 0 on a run surface, grows by jump_count per airborne tick.
-     * An all-zero actor reads as "touched a jump surface this tick": with the key held
-     * it may jump in mid-air during its first jump_skip_contacts_max ticks. To start an
-     * actor that must not do that, set jump_since_contact to at least
-     * jump_skip_contacts_max; the original's initial values are not established here.
+     * - jump_contact_timer: 0 on a run surface, grows by 1 per airborne tick.
+     * A new actor starts with jump_delay 0, jump_since_contact OV_JUMP_INITIAL_SINCE_CONTACT
+     * (15), jump_presses 0 and jump_contact_timer 0 (Player constructor 0x48c988..0x48cb21), so
+     * it cannot jump in mid-air. An all-zero actor is not a new actor: with jump_since_contact 0
+     * and the key held it may jump in mid-air during its first jump_skip_contacts_max ticks.
+     * The original keeps plain ints; on the wire (writePacketData 0x48f1c0, readPacketData
+     * 0x48f4ac) delay is 7 bits, count 4 bits and the contact timer is clamped to 15 in 4
+     * bits. The core does not clamp.
      */
     int jump_delay, jump_since_contact, jump_presses, jump_contact_timer;
 } ov_actor_state;

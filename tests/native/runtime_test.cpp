@@ -31,7 +31,11 @@ int main() {
     try { scheduler.advance(-1); } catch (const std::invalid_argument &) { rejected_negative_delta = true; }
     assert(rejected_negative_delta);
 
+    // Protects: a jump from the ground launches at the ground-jump speed.
+    // Truth: canJump (0x48a12f) and the 85/9 m/s jump speed; the actor has already touched the
+    // ground (counters 0), since a new actor (since_contact 15, 0x48c994) cannot jump on its first tick.
     MovementState grounded;
+    grounded.jump = JumpState{0, 0, 0, 0};
     grounded.grounded = true;
     grounded.static_grounded = true;
     const auto launch = prepare_motion(grounded, {10.0, 0.0, 0.0}, true, 0.032, true, true);

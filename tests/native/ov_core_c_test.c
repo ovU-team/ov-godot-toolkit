@@ -96,16 +96,32 @@ static int jump_counters_carried(void) {
 /*
  * Protects: the ABI guard a foreign binding checks at startup: the size functions and the
  *   version function report what the header's structs and macro are in this consumer.
- * Truth: the header's own layout as compiled by the C consumer (sizeof of the header structs,
- *   OV_CORE_ABI_VERSION); a layout change without matching size functions fails here.
- * Fails when any size function or ov_core_abi_version() returns another value.
+ * Truth: hand-derived layout on LP64 (8-byte double, 4-byte int, structs aligned to 8), not
+ *   sizeof of the code under test:
+ *   ov_movement_parameters: 13 doubles (104) + 3 ints (12) = 116, padded to 120.
+ *   ov_actor_state: 7 doubles (56) + 4 ints (16) + 4 jump ints (16) = 88.
+ *   ov_actor_input: 3 doubles (24) + 1 int (4) = 28, padded to 32.
+ *   ov_query_result: 2 ints (8) + position 24 = 32; 2 ints (8) = 40; normal 24 = 64;
+ *   has_floor int (4) = 68, padded to 72 for floor_y; + double (8) = 80.
+ *   A layout change must bump OV_CORE_ABI_VERSION and these numbers together.
+ * Fails when any size function or ov_core_abi_version() returns another value, or when a field
+ *   is added to a struct (shown by adding one int to ov_actor_state: 88 becomes 96).
  */
+#define OV_EXPECTED_ABI_VERSION 1
+#define OV_EXPECTED_MOVEMENT_PARAMETERS_SIZE 120u
+#define OV_EXPECTED_ACTOR_STATE_SIZE 88u
+#define OV_EXPECTED_ACTOR_INPUT_SIZE 32u
+#define OV_EXPECTED_QUERY_RESULT_SIZE 80u
 static int abi_guard(void) {
-    if (ov_core_abi_version() != OV_CORE_ABI_VERSION ||
-        ov_movement_parameters_size() != sizeof(ov_movement_parameters) ||
-        ov_actor_state_size() != sizeof(ov_actor_state) ||
-        ov_actor_input_size() != sizeof(ov_actor_input) ||
-        ov_query_result_size() != sizeof(ov_query_result)) {
+    if (ov_core_abi_version() != OV_EXPECTED_ABI_VERSION || OV_CORE_ABI_VERSION != OV_EXPECTED_ABI_VERSION ||
+        ov_movement_parameters_size() != OV_EXPECTED_MOVEMENT_PARAMETERS_SIZE ||
+        ov_actor_state_size() != OV_EXPECTED_ACTOR_STATE_SIZE ||
+        ov_actor_input_size() != OV_EXPECTED_ACTOR_INPUT_SIZE ||
+        ov_query_result_size() != OV_EXPECTED_QUERY_RESULT_SIZE ||
+        sizeof(ov_movement_parameters) != OV_EXPECTED_MOVEMENT_PARAMETERS_SIZE ||
+        sizeof(ov_actor_state) != OV_EXPECTED_ACTOR_STATE_SIZE ||
+        sizeof(ov_actor_input) != OV_EXPECTED_ACTOR_INPUT_SIZE ||
+        sizeof(ov_query_result) != OV_EXPECTED_QUERY_RESULT_SIZE) {
         fprintf(stderr, "FAILED abi guard version %d sizes %zu %zu %zu %zu\n", ov_core_abi_version(),
                 ov_movement_parameters_size(), ov_actor_state_size(), ov_actor_input_size(), ov_query_result_size());
         return 1;

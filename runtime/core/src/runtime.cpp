@@ -146,8 +146,8 @@ JumpStep step_jump(const JumpState &state, bool held, bool run_surface, bool jum
     if (run_surface) {
         j.contact_timer = 0;                                   // 0x4946ea
     } else {
-        j.contact_timer += n;                                  // 0x494b5a
-        if (!held && j.presses == 0) j.presses = n;            // 0x494b82
+        j.contact_timer += 1;                                  // 0x494b5a
+        if (!held && j.presses == 0) j.presses = 1;            // 0x494b82: the constant 1, not N
     }
     const bool ground_jump = j.delay == 0 && j.since_contact < p.jump_skip_contacts_max;  // 0x48a12f
     const bool multi_jump = j.presses != 0 && j.presses % 2 == 0 &&

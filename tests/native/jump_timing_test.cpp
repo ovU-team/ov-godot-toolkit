@@ -65,13 +65,27 @@ int main() {
     // Truth: hand-derived from the jump (0x4959a5..0x4959cb: delay = 10) and
     // the contact countdown (0x495ae6: delay -= 1 per contact tick): delay is
     // 0 again after 10 contact ticks, so with contact every tick and the key
-    // held the jumps land on ticks 0, 11, 22 and 33 (every jump_delay + 1).
+    // held the jumps land every jump_delay + 1 ticks. A new actor starts with
+    // since_contact 15 (Player constructor 0x48c988..0x48cb21, store 0x48c994), which is not
+    // below 8 (0x48a12f), so tick 0 cannot jump; its contact tick sets since_contact to 0 and
+    // delay stays 0, so the first jump is tick 1, then 12, 23 and 34.
     {
+        check(JumpState{}.since_contact == 15 && JumpState{}.delay == 0 && JumpState{}.presses == 0 &&
+                  JumpState{}.contact_timer == 0,
+              "new_actor_counters_are_the_constructor_values");
         JumpState state;
         std::vector<int> jumps;
         for (int t = 0; t < 40; ++t)
             if (tick(state, true, true, defaults)) jumps.push_back(t);
-        check(jumps == std::vector<int>({0, 11, 22, 33}), "held_on_ground_every_11_ticks");
+        check(jumps == std::vector<int>({1, 12, 23, 34}), "held_on_ground_every_11_ticks_after_the_first_contact");
+    }
+    // Protects: a new actor with the key held in mid-air (never touched a surface) cannot jump.
+    // Truth: since_contact 15 is not below 8 (0x48a12f) and presses is 0 until a release.
+    {
+        JumpState state;
+        bool any = false;
+        for (int t = 0; t < 20; ++t) any = tick(state, true, false, defaults) || any;
+        check(!any, "new_actor_cannot_jump_in_mid_air");
     }
 
     // Protects: an N = 2 air jump needs a release and the delay in airborne ticks.
@@ -98,17 +112,32 @@ int main() {
     }
 
     // Protects: the number of air jumps after walking off a ledge with N jumps.
-    // Truth: hand-derived. Airborne tick 1 sets presses = N (0x494b82, key
-    // up); for N = 2 that is even, for N = 3 the release rule makes it 4. One
-    // jump adds 1 and the next release 1, which reaches 2N for both N = 2 and
-    // N = 3 (presses < 2N fails), and delay stays 10 in the air, so pressing on
-    // every other tick for 60 ticks gives exactly 1 air jump for both.
+    // Truth: hand-derived. Airborne tick 1 with the key up sets presses = 1 (the
+    // constant, 0x494b82) and the release bump (0x495b28..0x495b3f) makes it 2 in
+    // the same tick, for every N. Each air jump adds 1 and its release 1, so
+    // presses runs 2 -> 3 -> 4 -> 5 -> 6 and the multi-jump gate (presses < 2N)
+    // closes at 2N: N = 2 closes at 4 after one jump; N = 3 allows a second jump
+    // at presses 4 and closes at 6. delay stays 10 in the air: jump 1 on tick 2
+    // (ground jump, since_contact 1 < 8), jump 2 on tick 14 (since_contact 8 + 11
+    // after the release on 13, minus 8 = 11 >= 10). Pressing on every even tick
+    // for 60 ticks gives 1 air jump for N = 2 and 2 for N = 3.
     for (int n : {2, 3}) {
         const MovementParameters p = with_count(n);
         JumpState state = settled_on_ground(p);
         int count = 0;
         for (int t = 1; t <= 60; ++t) count += tick(state, t % 2 == 0, false, p) ? 1 : 0;
-        check(count == 1, n == 2 ? "walk_off_n2_one_air_jump" : "walk_off_n3_one_air_jump");
+        check(count == (n == 2 ? 1 : 2), n == 2 ? "walk_off_n2_one_air_jump" : "walk_off_n3_two_air_jumps");
+    }
+
+    // Protects: the run-surface-free counter grows by 1 per airborne tick, whatever N is.
+    // Truth: 0x494b5a adds 1 (not the jump count); it is 0 on a run surface (0x4946ea).
+    {
+        const MovementParameters p = with_count(3);
+        JumpState state = settled_on_ground(p);
+        for (int t = 0; t < 4; ++t) tick(state, false, false, p);
+        check(state.contact_timer == 4, "contact_timer_grows_by_one_per_airborne_tick");
+        tick(state, false, true, p);
+        check(state.contact_timer == 0, "contact_timer_resets_on_a_run_surface");
     }
 
     // Protects: prepare_motion() launches by the jump rule and returns the next
@@ -119,13 +148,14 @@ int main() {
     {
         MovementState state;
         std::vector<int> jumps;
-        for (int t = 0; t < 12; ++t) {
+        for (int t = 0; t < 14; ++t) {
             const PreparedMotion motion = prepare_motion(state, {}, true, 0.032, true, true);
             if (motion.launched) jumps.push_back(t);
             state.jump = motion.jump;
         }
-        check(jumps == std::vector<int>({0, 11}), "prepare_motion_carries_jump_delay");
+        check(jumps == std::vector<int>({1, 12}), "prepare_motion_carries_jump_delay");
         MovementState airborne;
+        airborne.jump = JumpState{0, 0, 0, 0};  // just left the ground, not a new actor
         const PreparedMotion air = prepare_motion(airborne, {}, true, 0.032, false, false);
         check(air.launched && air.jump.since_contact == 8 && air.jump.delay == 10, "prepare_motion_edge_grace_jump");
     }
@@ -138,6 +168,7 @@ int main() {
         std::vector<InteractionActorInput> inputs(1);
         inputs[0].actor.id = "a";
         inputs[0].actor.jump = true;
+        inputs[0].actor.state.jump = JumpState{0, 0, 0, 0};  // settled on the ground, not a new actor
         const auto results = advance_interaction_groups_ordered(inputs, 0.032, pool, {});
         check(results.size() == 1 && results[0].ok && results[0].state.jump == JumpState{10, 8, 1, 0} &&
                   inputs[0].actor.state.jump == JumpState{10, 8, 1, 0},

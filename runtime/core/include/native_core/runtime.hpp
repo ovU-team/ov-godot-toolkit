@@ -73,21 +73,35 @@ private:
  * The 2015 client keeps these on the Player and updates them once per 32 ms
  * tick in Player::updateMove; step_jump() is that update. All counts are
  * ticks of 32 ms except presses, which counts presses and releases.
+ *
+ * Mapping to the original's Player fields (by role; the offsets are the packet's and are
+ * not re-checked here): delay = jump delay, since_contact = contact timer (+0x92c),
+ * presses = jump count (+0x914), contact_timer = ticks free of a run surface (+0x910).
+ * The original keeps plain ints; on the wire delay is 7 bits, count 4 bits and the contact
+ * timer is clamped to 15 in 4 bits (writePacketData 0x48f1c0, readPacketData 0x48f4ac);
+ * this struct does not clamp.
  */
+/// since_contact of a new actor: the Player constructor starts the contact timer at 15
+/// (0x48c988..0x48cb21, store at 0x48c994), which is above the canJump limit
+/// (jump_skip_contacts_max, default 8), so a new actor has no edge grace and cannot jump in
+/// mid-air. The first jump-surface contact tick sets it to 0.
+inline constexpr int kJumpInitialSinceContact = 15;
+
 struct JumpState {
     /// Ticks before a ground jump is allowed again (mJumpDelay). Set to
     /// jump_delay_ticks on a jump (0x4959a5..0x4959cb) and every tick in water
     /// (0x494e22); counts down by one per jump-surface contact tick (0x495ae6).
     int delay{};
-    /// Airborne ticks since the last jump-surface contact. Set to
+    /// Airborne ticks since the last jump-surface contact (the original's contact
+    /// timer, Player +0x92c). Starts at kJumpInitialSinceContact (a new actor). Set to
     /// jump_skip_contacts_max on a jump (0x4959cb), 0 on contact (0x495b05),
     /// +1 per airborne tick (0x495b28).
-    int since_contact{};
+    int since_contact{kJumpInitialSinceContact};
     /// Multi-jump press/release count of the current airborne run: odd while
     /// the key is held after a jump, even after its release (0x495b2e..0x495b3f);
     /// 0 on jump-surface contact.
     int presses{};
-    /// 0 on a run surface (0x4946ea); += jump count per airborne tick (0x494b5a).
+    /// 0 on a run surface (0x4946ea); += 1 per airborne tick (0x494b5a).
     int contact_timer{};
     bool operator==(const JumpState &) const = default;
 };
@@ -202,8 +216,9 @@ struct JumpStep {
  *
  * 1. Contact is given: `run_surface` and `jump_surface` (0x4945c2).
  * 2. On a run surface contact_timer = 0 (0x4946ea); otherwise contact_timer
- *    += N (0x494b5a) and, when the key is not held and presses == 0,
- *    presses = N (0x494b82), an original quirk kept as is.
+ *    += 1 (0x494b5a, not N) and, when the key is not held and presses == 0,
+ *    presses = 1 (0x494b82, the constant 1, not N); the release bump of step 5 then
+ *    makes it 2 in the same tick.
  * 3. With the key held, canJump(N) passes when delay == 0 and since_contact
  *    < jump_skip_contacts_max (0x48a12f), or for a multi-jump when presses is
  *    non-zero and even, since_contact - jump_skip_contacts_max >= delay and

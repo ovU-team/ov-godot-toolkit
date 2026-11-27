@@ -11,6 +11,9 @@
 #include <new>
 #include <vector>
 
+static_assert(OV_JUMP_INITIAL_SINCE_CONTACT == native_core::kJumpInitialSinceContact,
+              "the C header and the core must agree on a new actor's jump_since_contact");
+
 using namespace native_core;
 
 namespace {
