@@ -19,6 +19,12 @@ const FALL_CAP: float = INF
 const RESIST_SPEED: float = 38.0
 const MAX_RESIST_SPEED: float = 80.0
 const RESIST_FACTOR: float = 1.0
+# Jump timing of the 2015 client, in movement calls (one call is one 32 ms tick):
+# PlayerData jumpDelay (+0x2cc, constructor default 10 at 0x48c329), the canJump
+# airborne limit 8 (0x48a139), and one jump per airborne run without power-ups.
+const JUMP_DELAY_TICKS: int = 10
+const JUMP_SKIP_CONTACTS_MAX: int = 8
+const JUMP_COUNT: int = 1
 
 static func advance(states: Dictionary, commands: Dictionary, queries: Dictionary, seconds: float, prepared: Dictionary, event_limit: int = -1) -> Dictionary:
 	var cache: Dictionary = prepared.duplicate(true)
@@ -34,6 +40,7 @@ static func advance(states: Dictionary, commands: Dictionary, queries: Dictionar
 		static_ground[id] = bool(probe.get("grounded", false)) and absf((probe["position"] as Vector3).y - state.position.y) <= 0.002 and state.vertical_velocity <= 0.0
 	var rooted: Dictionary = _rooted(origins, static_ground)
 	var launched: Dictionary = {}
+	var jump_counters: Dictionary = {}
 	for id: String in states:
 		var state: MovementState = states[id]
 		var command: Dictionary = commands[id]
@@ -53,7 +60,9 @@ static func advance(states: Dictionary, commands: Dictionary, queries: Dictionar
 				var capped: float = minf(horizontal_speed, MAX_RESIST_SPEED)
 				planar *= (capped - RESIST_FACTOR * duration * (capped - RESIST_SPEED)) / horizontal_speed
 			var vy: float = state.vertical_velocity
-			if bool(command["jump"]) and bool(rooted[id]) and state.vertical_velocity <= 0.0:
+			var jump: Dictionary = jump_tick(state, bool(command["jump"]), bool(rooted[id]))
+			jump_counters[id] = jump
+			if bool(jump["launched"]):
 				vy = float(command.get("jump_velocity", JUMP_SPEED))
 				launched[id] = true
 				static_ground[id] = false
@@ -133,11 +142,57 @@ static func advance(states: Dictionary, commands: Dictionary, queries: Dictionar
 			var velocity: Vector3 = cache[id]
 			velocity.y = 0.0
 			cache[id] = velocity
+		var counters: Dictionary = jump_counters.get(id, {})
+		var prior: MovementState = states[id]
+		next.jump_delay = int(counters.get("delay", prior.jump_delay))
+		next.jump_since_contact = int(counters.get("since_contact", prior.jump_since_contact))
+		next.jump_presses = int(counters.get("presses", prior.jump_presses))
+		next.jump_contact_timer = int(counters.get("contact_timer", prior.jump_contact_timer))
 		next.contact_time = (states[id] as MovementState).contact_time
 		next.support_session_id = support if next.player_grounded else ""
 		next_states[id] = next
 		support_ids[id] = support if next.player_grounded else ""
 	return {"ok": true, "states": next_states, "prepared": cache, "support_ids": support_ids, "launched": launched, "events": solved["events"], "impact_velocities": requests}
+
+## One call of the 2015 jump rule (Player::updateMove) for an actor whose
+## contact (rooted) is both the run and the jump surface; `held` is the jump key
+## this call. Returns the next counters and whether the jump launches. Water,
+## mounts, energy and maxJumpSpeed are not modelled.
+static func jump_tick(state: MovementState, held: bool, contact: bool) -> Dictionary:
+	var jumps: int = maxi(JUMP_COUNT, 1)
+	var delay: int = state.jump_delay
+	var since_contact: int = state.jump_since_contact
+	var presses: int = state.jump_presses
+	var contact_timer: int = state.jump_contact_timer
+	# Run-surface timer first (0x4946ea on contact, 0x494b5a and 0x494b82 airborne).
+	if contact:
+		contact_timer = 0
+	else:
+		contact_timer += jumps
+		if presses == 0 and not held:
+			presses = jumps
+	# canJump (0x48a12f): a ground jump inside the edge grace, or an air jump
+	# after a release, once the delay has passed in airborne ticks.
+	var may_ground_jump: bool = delay == 0 and since_contact < JUMP_SKIP_CONTACTS_MAX
+	var may_air_jump: bool = presses != 0 and presses % 2 == 0 and presses < 2 * jumps and since_contact - JUMP_SKIP_CONTACTS_MAX >= delay
+	var launched: bool = held and (may_ground_jump or may_air_jump)
+	if launched:
+		# 0x4959a5..0x4959cb; no other counter changes on a jump tick.
+		delay = JUMP_DELAY_TICKS
+		since_contact = JUMP_SKIP_CONTACTS_MAX
+		presses += 1
+	elif contact:
+		# 0x495ae6..0x495b05
+		if delay > 0:
+			delay -= 1
+		since_contact = 0
+		presses = 0
+	else:
+		# 0x495b28, then a release makes an odd count even (0x495b2e..0x495b3f).
+		since_contact += 1
+		if presses % 2 == 1 and not held:
+			presses += 1
+	return {"launched": launched, "delay": delay, "since_contact": since_contact, "presses": presses, "contact_timer": contact_timer}
 
 static func _rooted(positions: Dictionary, static_ground: Dictionary) -> Dictionary:
 	var rooted: Dictionary = static_ground.duplicate()

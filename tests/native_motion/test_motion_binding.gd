@@ -78,7 +78,9 @@ func _run() -> void:
 	_check(committed.get("ok", false) and committed.get("applied", false), "baseline_snapshot_committed")
 	_check(not model.call("accepts_identity", stale_epoch), "committed_session_epoch_change_rejected")
 
-	var state_values: Dictionary = {"position": Vector3(1, 2, 3), "velocity": Vector3(4, 5, 6), "vertical_velocity": -2.0, "grounded": true, "static_grounded": false, "player_grounded": true, "ceiling": false, "contact_time": 0.25, "support_session_id": "support-a"}
+	# Protects: OVMotionState snapshot/restore keeps every field, the jump counters included.
+	# Truth: hand-written values; the snapshot must return exactly what was restored.
+	var state_values: Dictionary = {"position": Vector3(1, 2, 3), "velocity": Vector3(4, 5, 6), "vertical_velocity": -2.0, "grounded": true, "static_grounded": false, "player_grounded": true, "ceiling": false, "contact_time": 0.25, "support_session_id": "support-a", "jump_delay": 4, "jump_since_contact": 2, "jump_presses": 1, "jump_contact_timer": 3}
 	native_state.call("restore", state_values)
 	_check(native_state.call("snapshot") == state_values, "motion_state_round_trip_exact")
 	var peer_positions: Array[Vector3] = [Vector3(1, 0, 0)]
@@ -125,36 +127,51 @@ func _ground(origin: Vector3, motion: Vector3, _grounded: bool) -> Dictionary:
 		target.y = 0.0
 	return {"ok": true, "position": target, "grounded": grounded}
 
+## Protects: OVWorldMovementStep.advance matches the GDScript reference step exactly, including
+## the jump rule and the jump counters it writes into the next state, from zeroed counters
+## (an airborne actor gets the edge-grace jump), a running jump delay and a spent grace.
+## Truth: tests/reference/motion/world_movement_step.gd, whose jump_tick() is written from the
+## 2015 rule (Player::updateMove 0x4945c2..0x495b3f, canJump 0x48a12f..0x48a172), not from the
+## native code.
 func _test_world_steps(world: Object) -> void:
+	var counter_presets: Array[Dictionary] = [{}, {"jump_delay": 3}, {"jump_since_contact": 8, "jump_presses": 1, "jump_contact_timer": 4}]
 	for positions: Array in [[Vector3.ZERO], [Vector3(0, 2, 0)], [Vector3.ZERO, Vector3(1, 0, 0)], [Vector3.ZERO, Vector3(0, 1.8, 0)]]:
-		for jump: bool in [false, true]:
-			var original: Dictionary = {}
-			var native: Dictionary = {}
-			var commands: Dictionary = {}
-			var queries: Dictionary = {}
-			for index: int in positions.size():
-				var id: String = "actor-%d" % index
-				var state = SourceState.new()
-				state.position = positions[index]
-				state.grounded = state.position.y == 0.0
-				state.static_grounded = state.grounded
-				original[id] = state
-				var native_state = ClassDB.instantiate("OVMotionState")
-				native_state.restore(state.snapshot())
-				native[id] = native_state
-				commands[id] = {"interval_start": true, "interval_seconds": 0.032, "intent": Vector3(4, 0, 0), "jump": jump}
-				queries[id] = Callable(self, "_ground")
-			var expected: Dictionary = SourceWorld.advance(original, commands, queries, 0.032, {})
-			var actual: Dictionary = world.call("advance", native, commands, queries, 0.032, {})
-			_check(actual.get("ok", false) == expected.get("ok", false), "world_step_status_matches")
-			if not expected.get("ok", false) or not actual.get("ok", false):
-				_check(actual == expected, "world_step_error_matches")
-				continue
-			for id: String in original:
-				_check(actual.states[id].snapshot() == expected.states[id].snapshot(), "world_step_state_exact_" + id)
-				_check(original[id].snapshot() == native[id].snapshot(), "world_step_inputs_untouched_" + id)
-			for key: String in ["prepared", "support_ids", "launched", "events", "impact_velocities"]:
-				_check(actual.get(key) == expected.get(key), "world_step_result_exact_" + key)
+		for counters: Dictionary in counter_presets:
+			for jump: bool in [false, true]:
+				_world_step_case(world, positions, counters, jump)
+
+func _world_step_case(world: Object, positions: Array, counters: Dictionary, jump: bool) -> void:
+		var original: Dictionary = {}
+		var native: Dictionary = {}
+		var commands: Dictionary = {}
+		var queries: Dictionary = {}
+		for index: int in positions.size():
+			var id: String = "actor-%d" % index
+			var state = SourceState.new()
+			state.position = positions[index]
+			state.grounded = state.position.y == 0.0
+			state.static_grounded = state.grounded
+			state.jump_delay = int(counters.get("jump_delay", 0))
+			state.jump_since_contact = int(counters.get("jump_since_contact", 0))
+			state.jump_presses = int(counters.get("jump_presses", 0))
+			state.jump_contact_timer = int(counters.get("jump_contact_timer", 0))
+			original[id] = state
+			var native_state = ClassDB.instantiate("OVMotionState")
+			native_state.restore(state.snapshot())
+			native[id] = native_state
+			commands[id] = {"interval_start": true, "interval_seconds": 0.032, "intent": Vector3(4, 0, 0), "jump": jump}
+			queries[id] = Callable(self, "_ground")
+		var expected: Dictionary = SourceWorld.advance(original, commands, queries, 0.032, {})
+		var actual: Dictionary = world.call("advance", native, commands, queries, 0.032, {})
+		_check(actual.get("ok", false) == expected.get("ok", false), "world_step_status_matches")
+		if not expected.get("ok", false) or not actual.get("ok", false):
+			_check(actual == expected, "world_step_error_matches")
+			return
+		for id: String in original:
+			_check(actual.states[id].snapshot() == expected.states[id].snapshot(), "world_step_state_exact_" + id)
+			_check(original[id].snapshot() == native[id].snapshot(), "world_step_inputs_untouched_" + id)
+		for key: String in ["prepared", "support_ids", "launched", "events", "impact_velocities"]:
+			_check(actual.get(key) == expected.get(key), "world_step_result_exact_" + key)
 
 func _test_single_mover() -> void:
 	for horizon: float in [0.0, 0.013, 0.032, INF]:
