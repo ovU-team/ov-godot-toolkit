@@ -56,7 +56,9 @@ public:
     void set_jump_contact_timer(int64_t value) { jump_contact_timer = value; }
     Dictionary snapshot() const;
     /** Returns {"ok": true}, or motion_snapshot_field_missing with the field name; a rejected snapshot leaves the state unchanged.
-     *  The jump counters are optional: a snapshot without them restores them as 0 (a new actor's counters). */
+     *  The jump counters are optional: a snapshot without them restores them as 0 (the existing behaviour; the start value
+     *  of a fresh actor is an open question). A present counter must be a whole number in 0..255, else the restore returns
+     *  motion_snapshot_field_invalid with the field name and changes nothing. */
     Dictionary restore(const Dictionary &values);
 };
 
@@ -66,6 +68,10 @@ class OVAuthoritativeCheckpoint : public RefCounted {
 protected:
     static void _bind_methods();
 public:
+    /** Parses an authoritative player into a checkpoint copied from template_checkpoint. The four jump counters
+     *  (jump_delay, jump_since_contact, jump_presses, jump_contact_timer) are read from `player` when present and must be
+     *  whole numbers in 0..255, else authoritative_jump_counter_invalid; when absent the template's value is kept, as for
+     *  every field the template supplies (and a checkpoint without them restores them as 0). */
     static Dictionary parse(const Dictionary &snapshot, const Dictionary &player,
                             const Dictionary &template_checkpoint);
     static String snapshot_identity_error(const Dictionary &snapshot);

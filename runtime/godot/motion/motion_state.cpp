@@ -76,6 +76,14 @@ Dictionary OVMotionState::snapshot() const {
     values["jump_presses"] = jump_presses; values["jump_contact_timer"] = jump_contact_timer;
     return values;
 }
+namespace {
+constexpr const char *kJumpCounterFields[4] = {"jump_delay", "jump_since_contact", "jump_presses", "jump_contact_timer"};
+/// A jump counter is a whole number of 32 ms ticks in 0..255 (the width of native_core::JumpState on the C ABI).
+bool valid_jump_counter(const Variant &value) {
+    return OVAuthoritativeCheckpoint::is_integer(value) && double(value) <= 255.0;
+}
+} // namespace
+
 Dictionary OVMotionState::restore(const Dictionary &v) {
     for (const char *field : {"position", "velocity", "vertical_velocity", "grounded", "static_grounded",
                               "player_grounded", "ceiling", "contact_time", "support_session_id"}) {
@@ -85,13 +93,20 @@ Dictionary OVMotionState::restore(const Dictionary &v) {
             return error;
         }
     }
+    for (const char *field : kJumpCounterFields) {
+        if (v.has(field) && !valid_jump_counter(v[field])) {
+            Dictionary error = motion_error("motion_snapshot_field_invalid");
+            error["field"] = String(field);
+            return error;
+        }
+    }
     position = v["position"]; velocity = v["velocity"];
     vertical_velocity = v["vertical_velocity"]; grounded = v["grounded"];
     static_grounded = v["static_grounded"]; player_grounded = v["player_grounded"];
     ceiling = v["ceiling"]; contact_time = v["contact_time"];
     support_session_id = v["support_session_id"];
-    jump_delay = v.get("jump_delay", 0); jump_since_contact = v.get("jump_since_contact", 0);
-    jump_presses = v.get("jump_presses", 0); jump_contact_timer = v.get("jump_contact_timer", 0);
+    jump_delay = int64_t(double(v.get("jump_delay", 0))); jump_since_contact = int64_t(double(v.get("jump_since_contact", 0)));
+    jump_presses = int64_t(double(v.get("jump_presses", 0))); jump_contact_timer = int64_t(double(v.get("jump_contact_timer", 0)));
     Dictionary ok; ok["ok"] = true; return ok;
 }
 
@@ -160,6 +175,11 @@ Dictionary OVAuthoritativeCheckpoint::parse(const Dictionary &snapshot, const Di
     checkpoint["support_session_id"] = flags["support_session_id"];
     checkpoint["collision_revision"] = snapshot["collision_revision"];
     checkpoint["contact_time"] = 0.0;
+    for (const char *field : kJumpCounterFields) {
+        if (!player.has(field)) continue;
+        if (!valid_jump_counter(player[field])) return motion_error("authoritative_jump_counter_invalid");
+        checkpoint[field] = static_cast<int64_t>(double(player[field]));
+    }
     Variant cursor_value = player.get("input_cursor", Variant());
     if (cursor_value.get_type() != Variant::DICTIONARY || !is_integer(player.get("sequence", Variant()))) return motion_error("authoritative_input_cursor_invalid");
     Dictionary cursor = cursor_value;
