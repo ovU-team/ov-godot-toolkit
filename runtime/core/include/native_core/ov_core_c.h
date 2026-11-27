@@ -14,6 +14,19 @@
 extern "C" {
 #endif
 
+/**
+ * @brief C ABI version: the layout of every struct in this header and the meaning
+ * of their fields. Changes whenever a struct gains, loses, reorders or retypes a
+ * field. Not the core version (ov_core_version()).
+ *
+ * A binding that copies these structs by hand (Rust, C#, Python ctypes) must, at
+ * startup and before the first ov_move_step(), compare OV_CORE_ABI_VERSION as it
+ * was written against with ov_core_abi_version(), and its own struct sizes with
+ * the ov_*_size() functions, and must refuse to run when any of them differ:
+ * a layout mismatch is silent memory corruption, not an error code.
+ */
+#define OV_CORE_ABI_VERSION 1
+
 /** Result codes of ov_move_step(). */
 enum {
     OV_OK = 0,
@@ -33,35 +46,67 @@ enum {
     OV_QUERY_INVALID = 3
 };
 
-/** Movement parameters; defaults are the 2015 client PlayerData defaults (0x48c2e0). */
+/**
+ * @brief Movement parameters; defaults are the 2015 client PlayerData defaults (0x48c2e0).
+ *
+ * Passed by const pointer to ov_move_step(). Check sizeof against
+ * ov_movement_parameters_size() before use.
+ */
 typedef struct ov_movement_parameters {
     double run_force, mass, max_forward_speed, max_backward_speed, max_side_speed;
     double air_control, air_acceleration_scale, gravity, jump_velocity, max_fall_speed;
     double resist_speed, max_resist_speed, resist_factor;
-    /** Jump timing (native_core::MovementParameters): jump_delay_ticks (default 10, PlayerData
-     *  jumpDelay +0x2cc) and jump_skip_contacts_max (default 8, canJump 0x48a139) in ticks of
-     *  32 ms; jump_count is the jumps per airborne run (default 1, values below 1 act as 1). */
+    /**
+     * Jump timing, all in ticks of 32 ms (one ov_move_step() call).
+     * - jump_delay_ticks: ticks before a ground jump is allowed again after a jump.
+     *   Default 10: PlayerData jumpDelay +0x2cc (constructor 0x48c329), ovNow datablocks.cs:772.
+     * - jump_skip_contacts_max: airborne ticks after leaving a jump surface in which a
+     *   ground jump is still allowed. Default 8: canJump 0x48a139. Also the value
+     *   jump_since_contact takes on a jump (0x4959cb).
+     * - jump_count: jumps allowed per airborne run. Default 1; values below 1 act as 1.
+     */
     int jump_delay_ticks, jump_skip_contacts_max, jump_count;
 } ov_movement_parameters;
 
-/** One actor's state; updated in place by ov_move_step(). */
+/**
+ * @brief One actor's state; updated in place by ov_move_step().
+ *
+ * Check sizeof against ov_actor_state_size() before use. The four jump_* counters
+ * are owned by the caller: ov_move_step() reads them and writes the next values,
+ * so the caller must keep them with the actor from tick to tick (and in any
+ * snapshot that must resume the same jump behaviour). Resetting them to zero
+ * between ticks changes behaviour.
+ */
 typedef struct ov_actor_state {
     double position[3];
     double velocity[3];          /**< Measured displacement velocity, m/s. */
     double vertical_velocity;
     int grounded, static_grounded, player_grounded, ceiling;
-    /** Jump counters (native_core::JumpState), carried between ticks; zero for a new actor.
-     *  input.jump is read as the jump key held this tick. */
+    /**
+     * Jump counters (native_core::JumpState), in ticks of 32 ms except jump_presses
+     * (a count of presses and releases). input.jump is the jump key held this tick,
+     * not a press edge.
+     * - jump_delay: ticks until a ground jump is allowed; set to jump_delay_ticks on a
+     *   jump, counts down by one per tick on a jump surface.
+     * - jump_since_contact: airborne ticks since the last jump-surface contact; 0 on contact.
+     * - jump_presses: multi-jump press/release count of the airborne run; 0 on contact.
+     * - jump_contact_timer: 0 on a run surface, grows by jump_count per airborne tick.
+     * An all-zero actor reads as "touched a jump surface this tick": with the key held
+     * it may jump in mid-air during its first jump_skip_contacts_max ticks. To start an
+     * actor that must not do that, set jump_since_contact to at least
+     * jump_skip_contacts_max; the original's initial values are not established here.
+     */
     int jump_delay, jump_since_contact, jump_presses, jump_contact_timer;
 } ov_actor_state;
 
-/** One actor's input for a tick: raw move (x strafe right, y forward), yaw about +Y, jump. */
+/** One actor's input for a tick (check sizeof against ov_actor_input_size()): raw move (x strafe right, y forward), yaw about +Y, jump. */
 typedef struct ov_actor_input {
     double move_x, move_y, yaw;
     int jump;
 } ov_actor_input;
 
-/** What a static query reports; error is an OV_QUERY_* code when ok is 0. */
+/** What a static query reports (written by the host callback; check sizeof against
+ *  ov_query_result_size()); error is an OV_QUERY_* code when ok is 0. */
 typedef struct ov_query_result {
     int ok;
     int error;
@@ -80,19 +125,37 @@ typedef struct ov_query_result {
 typedef int (*ov_static_query_fn)(void *user, const double origin[3], const double displacement[3],
                                   int grounded, ov_query_result *out);
 
-/** Core version, "major.minor.patch". */
+/** Core version, "major.minor.patch". Not the ABI version. */
 const char *ov_core_version(void);
+
+/** @brief The C ABI version this library was built with (OV_CORE_ABI_VERSION). A binding must refuse to run when it differs from the one it was written against. */
+int ov_core_abi_version(void);
+
+/** @brief sizeof(ov_movement_parameters) as compiled in the library; a binding must refuse to run when its own struct size differs. */
+size_t ov_movement_parameters_size(void);
+
+/** @brief sizeof(ov_actor_state) as compiled in the library; a binding must refuse to run when its own struct size differs. */
+size_t ov_actor_state_size(void);
+
+/** @brief sizeof(ov_actor_input) as compiled in the library; a binding must refuse to run when its own struct size differs. */
+size_t ov_actor_input_size(void);
+
+/** @brief sizeof(ov_query_result) as compiled in the library; a binding must refuse to run when its own struct size differs. */
+size_t ov_query_result_size(void);
 
 /** Fills out with the original client defaults. */
 void ov_movement_parameters_default(ov_movement_parameters *out);
 
 /**
- * Advances one actor by one tick in the Godot adapter's order: ground probe,
+ * Advances one actor by exactly one 32 ms tick (seconds is the tick length, 0.032;
+ * jump counters are in these ticks) in the Godot adapter's order: ground probe,
  * prepare_motion, static certification (floor clamp, landing event, slide
  * retries, reachability; certify_static_motion) with the tick split at each
  * event, post_solve. Player-to-player contacts
  * are solved only in the Godot adapter today, so n must be 1 (OV_ERR_UNSUPPORTED
  * otherwise) and no other actor can block or support the actor.
+ * Jump counters in the actor are read and written back (see ov_actor_state); the caller
+ * carries them to the next call. The jump key is input.jump, held state, not an edge.
  * Cost: O(1) core work plus a constant number of query calls (at most 6) per actor.
  * On any error the actors are left unchanged.
  */

@@ -34,6 +34,12 @@ extern "C" {
 
 const char *ov_core_version(void) { return "0.1.0"; }
 
+int ov_core_abi_version(void) { return OV_CORE_ABI_VERSION; }
+size_t ov_movement_parameters_size(void) { return sizeof(ov_movement_parameters); }
+size_t ov_actor_state_size(void) { return sizeof(ov_actor_state); }
+size_t ov_actor_input_size(void) { return sizeof(ov_actor_input); }
+size_t ov_query_result_size(void) { return sizeof(ov_query_result); }
+
 void ov_movement_parameters_default(ov_movement_parameters *out) {
     if (!out) return;
     const MovementParameters p;

@@ -93,7 +93,28 @@ static int jump_counters_carried(void) {
     return 0;
 }
 
+/*
+ * Protects: the ABI guard a foreign binding checks at startup: the size functions and the
+ *   version function report what the header's structs and macro are in this consumer.
+ * Truth: the header's own layout as compiled by the C consumer (sizeof of the header structs,
+ *   OV_CORE_ABI_VERSION); a layout change without matching size functions fails here.
+ * Fails when any size function or ov_core_abi_version() returns another value.
+ */
+static int abi_guard(void) {
+    if (ov_core_abi_version() != OV_CORE_ABI_VERSION ||
+        ov_movement_parameters_size() != sizeof(ov_movement_parameters) ||
+        ov_actor_state_size() != sizeof(ov_actor_state) ||
+        ov_actor_input_size() != sizeof(ov_actor_input) ||
+        ov_query_result_size() != sizeof(ov_query_result)) {
+        fprintf(stderr, "FAILED abi guard version %d sizes %zu %zu %zu %zu\n", ov_core_abi_version(),
+                ov_movement_parameters_size(), ov_actor_state_size(), ov_actor_input_size(), ov_query_result_size());
+        return 1;
+    }
+    return 0;
+}
+
 int main(void) {
+    if (abi_guard()) return 1;
     if (fall_onto_floor()) return 1;
     if (jump_counters_carried()) return 1;
     ov_movement_parameters p;
