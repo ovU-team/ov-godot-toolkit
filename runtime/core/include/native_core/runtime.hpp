@@ -115,6 +115,10 @@ struct MovementState {
     bool player_grounded{};
     bool ceiling{};
     JumpState jump{};         ///< Jump counters; prepare_motion() returns the next ones.
+    /// Unit normal of the jump surface under the actor, Godot axes (y up). Used by a
+    /// ground jump only (the mid-air branch forces up). Default up; a caller with a
+    /// ground probe that reports a normal passes it here.
+    Vec3 jump_normal{0.0, 1.0, 0.0};
 };
 
 /// Run values are the 2015 client PlayerData constructor defaults (0x48c2e0);
@@ -128,7 +132,19 @@ struct MovementParameters {
     double air_control{0.1};
     double air_acceleration_scale{0.3};
     double gravity{20.0};
-    double jump_velocity{85.0 / 9.0};
+    /// Jump impulse numerator, PlayerData jumpForce (constructor 0x48c40f..0x48c447; ovNow
+    /// datablocks.cs:766-772 sends 85). The impulse is jump_force * jump_force_mod / mass
+    /// (0x4954dc..0x4954f7): 85 / 9 = 9.444.. m/s, the value jump_velocity had.
+    double jump_force{85.0};
+    /// minJumpSpeed (same constructor block, 500) and maxJumpSpeed (1000), m/s of vertical
+    /// velocity. A jump is refused above max (0x494bef..0x494c0a); the speed scale is 1 up to
+    /// min and falls linearly to 0 at max (0x494c10..0x494c27).
+    double min_jump_speed{500.0};
+    double max_jump_speed{1000.0};
+    /// jumpForceMod of the active power-ups (largest positive, else 1; 0x493f3e..0x493f4b).
+    double jump_force_mod{1.0};
+    /// Object scale z (default 1); the vertical factor is 0.25 * scale_z + 0.75 (0x4954b6..0x4954d8).
+    double scale_z{1.0};
     double max_fall_speed{1.0e300};
     double resist_speed{38.0};
     double max_resist_speed{80.0};
@@ -144,6 +160,16 @@ struct MovementParameters {
     /// Jumps allowed per airborne run (N), from power-ups; values below 1 act
     /// as 1, which allows only the ground jump.
     int jump_count{1};
+
+    /// Jump impulse in m/s: jump_force * jump_force_mod / mass (0x4954dc..0x4954f7).
+    double jump_impulse() const { return jump_force * jump_force_mod / mass; }
+    /// Vertical factor 0.25 * scale_z + 0.75 (0x4954b6..0x4954d8).
+    double jump_vertical_factor() const { return 0.25 * scale_z + 0.75; }
+    /// Speed scale of a jump at vertical velocity `vy` (0x494c10..0x494c27): 1 when vy <= min_jump_speed,
+    /// else 1 - (vy - min) / (max - min).
+    double jump_speed_scale(double vy) const {
+        return vy <= min_jump_speed ? 1.0 : 1.0 - (vy - min_jump_speed) / (max_jump_speed - min_jump_speed);
+    }
 
     /// Ground run acceleration limit in m/s^2: runForce / mass, applied per
     /// tick as runForce / mass * TickSec (0x494a9b..0x494aa7).
@@ -246,6 +272,20 @@ JumpStep step_jump(const JumpState &state, bool held, bool run_surface, bool jum
 /// call is limited to run_acceleration() * seconds. The jump launches when
 /// step_jump(state.jump, jump, rooted, rooted, parameters) allows it; a rooted
 /// contact counts as both the run and the jump surface. Cost: O(1).
+///
+/// A launch ADDS the jump increment to the tick's gravity term (0x494566..0x494591,
+/// 0x495bc5..0x495bef) instead of replacing the velocity; see parameters.jump_impulse().
+/// A jump is refused when state.vertical_velocity > max_jump_speed (0x494bef..0x494c0a); a refused
+/// jump counts as the key not held. Ground branch (contact_timer == 0 after the tick's update): vertical
+/// increment = jump_normal.y * impulse * speed_scale * vertical_factor (0x4954b6..0x4954f7), and
+/// moveDir * dot(moveDir, normal) * impulse is added to the planar velocity only when the dot is
+/// positive (0x495953..0x495977), where moveDir is the unit
+/// direction of `intent`. Mid-air branch (contact_timer != 0, 0x49560a..0x495616): normal forced
+/// up, vertical velocity below 0 raised to 0 first, then gravity and the same vertical product are
+/// added. KNOWN GAP: the original's mid-air horizontal re-aim along the input (0x4956be..0x4958c9)
+/// is not researched; horizontal velocity is left as run acceleration made it. A static-grounded
+/// ground jump starts from 0 with no gravity term, as before. Energy drain and power-up
+/// consumption are not modelled.
 PreparedMotion prepare_motion(const MovementState &state, Vec3 intent,
                               bool jump, double seconds, bool rooted,
                               bool static_grounded,

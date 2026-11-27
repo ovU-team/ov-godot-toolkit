@@ -31,7 +31,7 @@ extern "C" {
  * the ov_*_size() functions, and must refuse to run when any of them differ:
  * a layout mismatch is silent memory corruption, not an error code.
  */
-#define OV_CORE_ABI_VERSION 1
+#define OV_CORE_ABI_VERSION 2
 
 /**
  * @brief The value a new actor's jump_since_contact starts with: the original Player
@@ -69,7 +69,17 @@ enum {
  */
 typedef struct ov_movement_parameters {
     double run_force, mass, max_forward_speed, max_backward_speed, max_side_speed;
-    double air_control, air_acceleration_scale, gravity, jump_velocity, max_fall_speed;
+    double air_control, air_acceleration_scale, gravity, max_fall_speed;
+    /**
+     * Jump impulse, replacing the earlier jump_velocity (ABI 1). Defaults from PlayerData
+     * (0x48c40f..0x48c447; ovNow datablocks.cs:766-772):
+     * - jump_force 85 (impulse = jump_force * jump_force_mod / mass, 0x4954dc..0x4954f7);
+     * - min_jump_speed 500 and max_jump_speed 1000, m/s of vertical velocity: a jump is refused
+     *   above max, and its speed scale falls from 1 at min to 0 at max (0x494bef..0x494c27);
+     * - jump_force_mod 1: jumpForceMod of the active power-ups (0x493f3e..0x493f4b);
+     * - scale_z 1: object scale z, vertical factor 0.25 * scale_z + 0.75 (0x4954b6..0x4954d8).
+     */
+    double jump_force, min_jump_speed, max_jump_speed, jump_force_mod, scale_z;
     double resist_speed, max_resist_speed, resist_factor;
     /**
      * Jump timing, all in ticks of 32 ms (one ov_move_step() call).

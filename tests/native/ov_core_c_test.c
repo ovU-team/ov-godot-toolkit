@@ -98,7 +98,7 @@ static int jump_counters_carried(void) {
  *   version function report what the header's structs and macro are in this consumer.
  * Truth: hand-derived layout on LP64 (8-byte double, 4-byte int, structs aligned to 8), not
  *   sizeof of the code under test:
- *   ov_movement_parameters: 13 doubles (104) + 3 ints (12) = 116, padded to 120.
+ *   ov_movement_parameters: 17 doubles (136) + 3 ints (12) = 148, padded to 152.
  *   ov_actor_state: 7 doubles (56) + 4 ints (16) + 4 jump ints (16) = 88.
  *   ov_actor_input: 3 doubles (24) + 1 int (4) = 28, padded to 32.
  *   ov_query_result: 2 ints (8) + position 24 = 32; 2 ints (8) = 40; normal 24 = 64;
@@ -107,8 +107,8 @@ static int jump_counters_carried(void) {
  * Fails when any size function or ov_core_abi_version() returns another value, or when a field
  *   is added to a struct (shown by adding one int to ov_actor_state: 88 becomes 96).
  */
-#define OV_EXPECTED_ABI_VERSION 1
-#define OV_EXPECTED_MOVEMENT_PARAMETERS_SIZE 120u
+#define OV_EXPECTED_ABI_VERSION 2
+#define OV_EXPECTED_MOVEMENT_PARAMETERS_SIZE 152u
 #define OV_EXPECTED_ACTOR_STATE_SIZE 88u
 #define OV_EXPECTED_ACTOR_INPUT_SIZE 32u
 #define OV_EXPECTED_QUERY_RESULT_SIZE 80u

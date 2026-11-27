@@ -423,10 +423,8 @@ runtime/godot/motion/motion_state.hpp:method:OVMotionState::set_vertical_velocit
 runtime/godot/motion/motion_state.hpp:method:OVMotionState::snapshot
 runtime/godot/motion/movement_step.hpp:method:OVMovementStep::frozen_query
 runtime/godot/motion/movement_step.hpp:method:OVMovementStep::get_gravity
-runtime/godot/motion/movement_step.hpp:method:OVMovementStep::get_jump_velocity
 runtime/godot/motion/movement_step.hpp:method:OVMovementStep::get_max_fall_speed
 runtime/godot/motion/movement_step.hpp:method:OVMovementStep::set_gravity
-runtime/godot/motion/movement_step.hpp:method:OVMovementStep::set_jump_velocity
 runtime/godot/motion/movement_step.hpp:method:OVMovementStep::set_max_fall_speed
 runtime/godot/motion/movement_step.hpp:method:OVMovementStep::set_record_diagnostics
 runtime/godot/motion/peer_motion_context.hpp:method:OVPeerMotionContext::clear

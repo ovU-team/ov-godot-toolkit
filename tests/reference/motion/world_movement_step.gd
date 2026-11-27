@@ -14,7 +14,18 @@ const RUN_ACCELERATION: float = 360.0 / 9.0
 const AIR_CONTROL: float = 0.1
 const AIR_ACCELERATION_SCALE: float = 0.3
 const GRAVITY: float = 20.0
-const JUMP_SPEED: float = 85.0 / 9.0
+# Original jump impulse (2015 client Player::updateMove): impulse = jumpForce * jumpForceMod / mass
+# (0x4954dc..0x4954f7), PlayerData defaults 0x48c40f..0x48c447 (ovNow datablocks.cs:766-772). A jump is
+# refused above MAX_JUMP_SPEED (0x494bef..0x494c0a); its speed scale is 1 up to MIN_JUMP_SPEED, then
+# falls linearly to 0 at MAX_JUMP_SPEED (0x494c10..0x494c27); the vertical factor is 0.25 * scale_z + 0.75
+# (0x4954b6..0x4954d8). A command overrides them with "jump_force", "min_jump_speed", "max_jump_speed",
+# "jump_force_mod", "scale_z" and "jump_normal" (jump surface normal, default up).
+const MASS: float = 9.0
+const JUMP_FORCE: float = 85.0
+const MIN_JUMP_SPEED: float = 500.0
+const MAX_JUMP_SPEED: float = 1000.0
+const JUMP_FORCE_MOD: float = 1.0
+const SCALE_Z: float = 1.0
 const FALL_CAP: float = INF
 const RESIST_SPEED: float = 38.0
 const MAX_RESIST_SPEED: float = 80.0
@@ -40,6 +51,12 @@ static func advance(states: Dictionary, commands: Dictionary, queries: Dictionar
 			return probe
 		static_ground[id] = bool(probe.get("grounded", false)) and absf((probe["position"] as Vector3).y - state.position.y) <= 0.002 and state.vertical_velocity <= 0.0
 	var rooted: Dictionary = _rooted(origins, static_ground)
+	var jump_normals: Dictionary = {}
+	for id: String in states:
+		# The jump surface normal is the ground probe's, when it reports an upward one.
+		var normal_probe: Dictionary = queries[id].call(states[id].position, Vector3(0, -minf(0.001, maxf(0.0, (states[id].position as Vector3).y)), 0), false)
+		if normal_probe.get("normal", null) is Vector3 and bool(normal_probe.get("grounded", false)) and (normal_probe["normal"] as Vector3).y > 0.0:
+			jump_normals[id] = normal_probe["normal"]
 	var launched: Dictionary = {}
 	var jump_counters: Dictionary = {}
 	for id: String in states:
@@ -61,10 +78,33 @@ static func advance(states: Dictionary, commands: Dictionary, queries: Dictionar
 				var capped: float = minf(horizontal_speed, MAX_RESIST_SPEED)
 				planar *= (capped - RESIST_FACTOR * duration * (capped - RESIST_SPEED)) / horizontal_speed
 			var vy: float = state.vertical_velocity
-			var jump: Dictionary = jump_tick(state, bool(command["jump"]), bool(rooted[id]), int(command.get("jump_delay_ticks", JUMP_DELAY_TICKS)), int(command.get("jump_skip_contacts_max", JUMP_SKIP_CONTACTS_MAX)), int(command.get("jump_count", JUMP_COUNT)))
+			var refused: bool = vy > float(command.get("max_jump_speed", MAX_JUMP_SPEED)) # 0x494bef..0x494c0a
+			var jump: Dictionary = jump_tick(state, bool(command["jump"]) and not refused, bool(rooted[id]), int(command.get("jump_delay_ticks", JUMP_DELAY_TICKS)), int(command.get("jump_skip_contacts_max", JUMP_SKIP_CONTACTS_MAX)), int(command.get("jump_count", JUMP_COUNT)))
 			jump_counters[id] = jump
 			if bool(jump["launched"]):
-				vy = float(command.get("jump_velocity", JUMP_SPEED))
+				var min_speed: float = float(command.get("min_jump_speed", MIN_JUMP_SPEED))
+				var max_speed: float = float(command.get("max_jump_speed", MAX_JUMP_SPEED))
+				var speed_scale: float = 1.0 if vy <= min_speed else 1.0 - (vy - min_speed) / (max_speed - min_speed) # 0x494c10..0x494c27
+				var impulse: float = float(command.get("jump_force", JUMP_FORCE)) * float(command.get("jump_force_mod", JUMP_FORCE_MOD)) / MASS # 0x4954dc..0x4954f7
+				var vertical_factor: float = 0.25 * float(command.get("scale_z", SCALE_Z)) + 0.75 # 0x4954b6..0x4954d8
+				var mid_air: bool = int(jump["contact_timer"]) != 0 # 0x49560a..0x495616
+				var normal: Vector3 = Vector3.UP if mid_air else (command.get("jump_normal", jump_normals.get(id, Vector3.UP)) as Vector3)
+				var base: float = vy
+				if mid_air:
+					base = maxf(base, 0.0)
+				if bool(static_ground[id]):
+					base = 0.0
+				else:
+					base = maxf(base - float(command.get("gravity", GRAVITY)) * duration, -float(command.get("max_fall_speed", FALL_CAP)))
+				vy = base + normal.y * impulse * speed_scale * vertical_factor
+				if not mid_air:
+					# Horizontal part only when moving into the slope normal (0x495953..0x495977).
+					var flat: Vector3 = Vector3(intent.x, 0.0, intent.z)
+					if flat.length() > 0.0:
+						var direction: Vector3 = flat.normalized()
+						var dot: float = direction.x * normal.x + direction.z * normal.z
+						if dot > 0.0:
+							planar += direction * dot * impulse
 				launched[id] = true
 				static_ground[id] = false
 			elif bool(static_ground[id]):

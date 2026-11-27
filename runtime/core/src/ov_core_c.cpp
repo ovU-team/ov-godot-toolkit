@@ -47,7 +47,8 @@ void ov_movement_parameters_default(ov_movement_parameters *out) {
     if (!out) return;
     const MovementParameters p;
     *out = {p.run_force, p.mass, p.max_forward_speed, p.max_backward_speed, p.max_side_speed,
-            p.air_control, p.air_acceleration_scale, p.gravity, p.jump_velocity, p.max_fall_speed,
+            p.air_control, p.air_acceleration_scale, p.gravity, p.max_fall_speed,
+            p.jump_force, p.min_jump_speed, p.max_jump_speed, p.jump_force_mod, p.scale_z,
             p.resist_speed, p.max_resist_speed, p.resist_factor,
             p.jump_delay_ticks, p.jump_skip_contacts_max, p.jump_count};
 }
@@ -68,7 +69,10 @@ int ov_move_step(const ov_movement_parameters *parameters, ov_actor_state *actor
     p.max_forward_speed = parameters->max_forward_speed; p.max_backward_speed = parameters->max_backward_speed;
     p.max_side_speed = parameters->max_side_speed; p.air_control = parameters->air_control;
     p.air_acceleration_scale = parameters->air_acceleration_scale; p.gravity = parameters->gravity;
-    p.jump_velocity = parameters->jump_velocity; p.max_fall_speed = parameters->max_fall_speed;
+    p.max_fall_speed = parameters->max_fall_speed;
+    p.jump_force = parameters->jump_force; p.min_jump_speed = parameters->min_jump_speed;
+    p.max_jump_speed = parameters->max_jump_speed; p.jump_force_mod = parameters->jump_force_mod;
+    p.scale_z = parameters->scale_z;
     p.resist_speed = parameters->resist_speed; p.max_resist_speed = parameters->max_resist_speed;
     p.resist_factor = parameters->resist_factor;
     p.jump_delay_ticks = parameters->jump_delay_ticks;
@@ -103,6 +107,7 @@ int ov_move_step(const ov_movement_parameters *parameters, ov_actor_state *actor
     MovementState state;
     state.velocity = vec(actor.velocity);
     state.vertical_velocity = actor.vertical_velocity;
+    if (probe.ok && probe.grounded && probe.has_normal && probe.normal.y > 0.0) state.jump_normal = probe.normal;
     state.jump = {actor.jump_delay, actor.jump_since_contact, actor.jump_presses, actor.jump_contact_timer};
     const PreparedMotion motion = prepare_motion_recorded(state, intent, input.jump != 0, seconds, rooted,
                                                           static_ground, p, nullptr);

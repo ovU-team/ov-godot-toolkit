@@ -15,12 +15,12 @@ void OVMovementStep::_bind_methods() {
     ClassDB::bind_method(D_METHOD("_frozen_query", "origin", "motion", "grounded"), &OVMovementStep::frozen_query);
     ClassDB::bind_method(D_METHOD("get_gravity"), &OVMovementStep::get_gravity);
     ClassDB::bind_method(D_METHOD("set_gravity", "value"), &OVMovementStep::set_gravity);
-    ClassDB::bind_method(D_METHOD("get_jump_velocity"), &OVMovementStep::get_jump_velocity);
-    ClassDB::bind_method(D_METHOD("set_jump_velocity", "value"), &OVMovementStep::set_jump_velocity);
+    ClassDB::bind_method(D_METHOD("get_jump_force"), &OVMovementStep::get_jump_force);
+    ClassDB::bind_method(D_METHOD("set_jump_force", "value"), &OVMovementStep::set_jump_force);
     ClassDB::bind_method(D_METHOD("get_max_fall_speed"), &OVMovementStep::get_max_fall_speed);
     ClassDB::bind_method(D_METHOD("set_max_fall_speed", "value"), &OVMovementStep::set_max_fall_speed);
     ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gravity"), "set_gravity", "get_gravity");
-    ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "jump_velocity"), "set_jump_velocity", "get_jump_velocity");
+    ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "jump_force"), "set_jump_force", "get_jump_force");
     ClassDB::bind_method(D_METHOD("get_record_diagnostics"), &OVMovementStep::get_record_diagnostics);
     ClassDB::bind_method(D_METHOD("set_record_diagnostics", "value"), &OVMovementStep::set_record_diagnostics);
     ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "max_fall_speed"), "set_max_fall_speed", "get_max_fall_speed");
@@ -62,7 +62,7 @@ Dictionary OVMovementStep::advance_input(const Ref<OVMotionState> &state, const 
     Dictionary local_command = input.duplicate();
     local_command["interval_start"] = true; local_command["interval_seconds"] = seconds;
     local_command["jump"] = jump;
-    local_command["gravity"] = gravity; local_command["jump_velocity"] = jump_velocity;
+    local_command["gravity"] = gravity; local_command["jump_force"] = jump_force;
     local_command["max_fall_speed"] = max_fall_speed;
     commands["local"] = local_command; queries["local"] = query;
     for (int i = 0; i < others.size(); ++i) {
