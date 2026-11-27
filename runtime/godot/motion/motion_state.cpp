@@ -52,6 +52,18 @@ void OVMotionState::_bind_methods() {
     ADD_PROPERTY(PropertyInfo(Variant::BOOL, "ceiling"), "set_ceiling", "is_ceiling");
     ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "contact_time"), "set_contact_time", "get_contact_time");
     ADD_PROPERTY(PropertyInfo(Variant::STRING, "support_session_id"), "set_support_session_id", "get_support_session_id");
+    ClassDB::bind_method(D_METHOD("get_jump_delay"), &OVMotionState::get_jump_delay);
+    ClassDB::bind_method(D_METHOD("set_jump_delay", "value"), &OVMotionState::set_jump_delay);
+    ClassDB::bind_method(D_METHOD("get_jump_since_contact"), &OVMotionState::get_jump_since_contact);
+    ClassDB::bind_method(D_METHOD("set_jump_since_contact", "value"), &OVMotionState::set_jump_since_contact);
+    ClassDB::bind_method(D_METHOD("get_jump_presses"), &OVMotionState::get_jump_presses);
+    ClassDB::bind_method(D_METHOD("set_jump_presses", "value"), &OVMotionState::set_jump_presses);
+    ClassDB::bind_method(D_METHOD("get_jump_contact_timer"), &OVMotionState::get_jump_contact_timer);
+    ClassDB::bind_method(D_METHOD("set_jump_contact_timer", "value"), &OVMotionState::set_jump_contact_timer);
+    ADD_PROPERTY(PropertyInfo(Variant::INT, "jump_delay"), "set_jump_delay", "get_jump_delay");
+    ADD_PROPERTY(PropertyInfo(Variant::INT, "jump_since_contact"), "set_jump_since_contact", "get_jump_since_contact");
+    ADD_PROPERTY(PropertyInfo(Variant::INT, "jump_presses"), "set_jump_presses", "get_jump_presses");
+    ADD_PROPERTY(PropertyInfo(Variant::INT, "jump_contact_timer"), "set_jump_contact_timer", "get_jump_contact_timer");
 }
 Dictionary OVMotionState::snapshot() const {
     Dictionary values;
@@ -60,6 +72,8 @@ Dictionary OVMotionState::snapshot() const {
     values["static_grounded"] = static_grounded; values["player_grounded"] = player_grounded;
     values["ceiling"] = ceiling; values["contact_time"] = contact_time;
     values["support_session_id"] = support_session_id;
+    values["jump_delay"] = jump_delay; values["jump_since_contact"] = jump_since_contact;
+    values["jump_presses"] = jump_presses; values["jump_contact_timer"] = jump_contact_timer;
     return values;
 }
 Dictionary OVMotionState::restore(const Dictionary &v) {
@@ -76,6 +90,8 @@ Dictionary OVMotionState::restore(const Dictionary &v) {
     static_grounded = v["static_grounded"]; player_grounded = v["player_grounded"];
     ceiling = v["ceiling"]; contact_time = v["contact_time"];
     support_session_id = v["support_session_id"];
+    jump_delay = v.get("jump_delay", 0); jump_since_contact = v.get("jump_since_contact", 0);
+    jump_presses = v.get("jump_presses", 0); jump_contact_timer = v.get("jump_contact_timer", 0);
     Dictionary ok; ok["ok"] = true; return ok;
 }
 

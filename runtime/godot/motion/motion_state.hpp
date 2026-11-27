@@ -20,6 +20,11 @@ class OVMotionState : public RefCounted {
     bool ceiling = false;
     double contact_time = 0.0;
     String support_session_id;
+    /// native_core::JumpState counters, ticks of 32 ms (presses counts presses and releases).
+    int64_t jump_delay = 0;
+    int64_t jump_since_contact = 0;
+    int64_t jump_presses = 0;
+    int64_t jump_contact_timer = 0;
 protected:
     static void _bind_methods();
 public:
@@ -41,8 +46,17 @@ public:
     void set_contact_time(double value) { contact_time = value; }
     String get_support_session_id() const { return support_session_id; }
     void set_support_session_id(const String &value) { support_session_id = value; }
+    int64_t get_jump_delay() const { return jump_delay; }
+    void set_jump_delay(int64_t value) { jump_delay = value; }
+    int64_t get_jump_since_contact() const { return jump_since_contact; }
+    void set_jump_since_contact(int64_t value) { jump_since_contact = value; }
+    int64_t get_jump_presses() const { return jump_presses; }
+    void set_jump_presses(int64_t value) { jump_presses = value; }
+    int64_t get_jump_contact_timer() const { return jump_contact_timer; }
+    void set_jump_contact_timer(int64_t value) { jump_contact_timer = value; }
     Dictionary snapshot() const;
-    /** Returns {"ok": true}, or motion_snapshot_field_missing with the field name; a rejected snapshot leaves the state unchanged. */
+    /** Returns {"ok": true}, or motion_snapshot_field_missing with the field name; a rejected snapshot leaves the state unchanged.
+     *  The jump counters are optional: a snapshot without them restores them as 0 (a new actor's counters). */
     Dictionary restore(const Dictionary &values);
 };
 

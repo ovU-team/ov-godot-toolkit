@@ -102,7 +102,7 @@ Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const
                                                  native_core::MotionDiagnostics *diagnostics) {
     if (!std::isfinite(seconds) || seconds <= 0.0) return motion_error("movement_seconds_invalid");
     Array ids = states.keys();
-    Dictionary origins, static_ground, cache = prepared.duplicate(true), requests, launched;
+    Dictionary origins, static_ground, cache = prepared.duplicate(true), requests, launched, jump_states;
     for (int i = 0; i < ids.size(); ++i) {
         String id = ids[i]; Dictionary state = state_values(states[id]); Callable query;
         if (state.is_empty() || !state.has("position") || !state.has("velocity") || !valid_callable(queries, id, query)) return motion_error("movement_state_invalid");
@@ -145,10 +145,14 @@ Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const
             native_core::MovementState core_state;
             core_state.velocity = {velocity.x, velocity.y, velocity.z};
             core_state.vertical_velocity = state.get("vertical_velocity", 0.0);
+            core_state.jump = {int(int64_t(state.get("jump_delay", 0))), int(int64_t(state.get("jump_since_contact", 0))),
+                               int(int64_t(state.get("jump_presses", 0))), int(int64_t(state.get("jump_contact_timer", 0)))};
             const native_core::PreparedMotion prepared_motion = native_core::prepare_motion_recorded(
                 core_state, {intent.x, intent.y, intent.z}, bool(command.get("jump", false)), duration,
                 bool(rooted[id]), bool(static_ground[id]), actor_p, actor_diagnostics);
             launched[id] = prepared_motion.launched;
+            jump_states[id] = Array::make(prepared_motion.jump.delay, prepared_motion.jump.since_contact,
+                                          prepared_motion.jump.presses, prepared_motion.jump.contact_timer);
             if (prepared_motion.launched) static_ground[id] = false;
             cache[id] = Vector3(prepared_motion.velocity.x, prepared_motion.velocity.y, prepared_motion.velocity.z);
         }
@@ -210,6 +214,14 @@ Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const
             d.requested_motion.record(diagnostic_vector(requested * seconds));
             d.clipped_motion.record(diagnostic_vector(position - Vector3(origins[id])));
             d.static_collisions.present = true; d.player_contacts.present = true; d.segments.present = true;
+        }
+        if (jump_states.has(id)) {
+            const Array jump = jump_states[id];
+            next->set_jump_delay(jump[0]); next->set_jump_since_contact(jump[1]);
+            next->set_jump_presses(jump[2]); next->set_jump_contact_timer(jump[3]);
+        } else {
+            next->set_jump_delay(old.get("jump_delay", 0)); next->set_jump_since_contact(old.get("jump_since_contact", 0));
+            next->set_jump_presses(old.get("jump_presses", 0)); next->set_jump_contact_timer(old.get("jump_contact_timer", 0));
         }
         next->set_contact_time(old.get("contact_time", 0.0)); next->set_support_session_id(next->is_player_grounded() ? support : String());
         next_states[id] = next; support_ids[id] = next->is_player_grounded() ? support : String();
