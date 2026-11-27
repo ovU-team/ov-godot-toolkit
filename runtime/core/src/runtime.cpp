@@ -138,6 +138,42 @@ NoclipStep noclip_step(Vec3 position, double move_x, double move_y, double yaw,
     return step;
 }
 
+JumpStep step_jump(const JumpState &state, bool held, bool run_surface, bool jump_surface,
+                   const MovementParameters &p, bool above_max_speed) {
+    JumpStep step{state, false, false};
+    JumpState &j = step.state;
+    const int n = std::max(1, p.jump_count);
+    if (run_surface) {
+        j.contact_timer = 0;                                   // 0x4946ea
+    } else {
+        j.contact_timer += 1;                                  // 0x494b5a
+        if (!held && j.presses == 0) j.presses = 1;            // 0x494b77..0x494b82: the constant 1
+    }
+    step.mid_air = j.presses > 0 && j.contact_timer != 0;      // 0x4955fe, then 0x49560a
+    const bool ground_jump = j.delay == 0 && j.since_contact < p.jump_skip_contacts_max;  // 0x48a12f
+    const bool multi_jump = j.presses != 0 && j.presses % 2 == 0 &&
+                            j.since_contact - p.jump_skip_contacts_max >= j.delay &&
+                            j.presses < 2 * n;                 // 0x48a147..0x48a172
+    if (held && (ground_jump || multi_jump)) {             // 0x494bbf, 0x494be2 (canJump 0x48a0f0)
+        if (above_max_speed) {                                 // 0x494bef..0x494c0a -> 0x495b47: refused,
+            step.mid_air = false;                              // the counter block 0x495ae2..0x495b45 is skipped
+            return step;
+        }
+        j.delay = p.jump_delay_ticks;                          // 0x4959a5..0x4959cb
+        j.presses += 1;
+        j.since_contact = p.jump_skip_contacts_max;
+        step.launched = true;
+    } else if (jump_surface) {
+        if (j.delay > 0) j.delay -= 1;                         // 0x495ae6..0x495b05
+        j.since_contact = 0;
+        j.presses = 0;
+    } else {
+        j.since_contact += 1;                                  // 0x495b28
+        if (!held && j.presses % 2 == 1) j.presses += 1;       // 0x495b2e..0x495b3f
+    }
+    return step;
+}
+
 PreparedMotion prepare_motion(const MovementState &state, Vec3 intent,
                               bool jump, double seconds, bool rooted,
                               bool static_grounded,
@@ -171,20 +207,41 @@ PreparedMotion prepare_motion_recorded(const MovementState &state, Vec3 intent,
         diagnostics->air_control.record(rooted ? Vec3{} : applied / seconds);
     }
 
+    double vy = state.vertical_velocity;
+    const bool above_max_speed = vy > p.max_jump_speed;        // tested only after canJump: 0x494bef..0x494c0a
+    const JumpStep jump_step = step_jump(state.jump, jump, rooted, rooted, p, above_max_speed);
+    const bool launched = jump_step.launched;
+    const bool mid_air = launched && jump_step.mid_air;
+    const double impulse = p.jump_impulse();
+    const Vec3 normal = (launched && !mid_air) ? state.jump_normal : Vec3{0.0, 1.0, 0.0};
+    if (launched && !mid_air) {
+        // The horizontal jump part joins the velocity before drag (0x495bc5..0x495bef).
+        const double length_intent = std::sqrt(intent.x * intent.x + intent.z * intent.z);
+        if (length_intent > 0.0) {
+            const double dot = (intent.x * normal.x + intent.z * normal.z) / length_intent;
+            if (dot > 0.0) {
+                planar.x += intent.x / length_intent * dot * impulse;
+                planar.z += intent.z / length_intent * dot * impulse;
+            }
+        }
+    }
+
     const double horizontal_speed = length(planar);
     const Vec3 before_drag = planar;
-    if (horizontal_speed > p.resist_speed) {
+    if (horizontal_speed > p.resist_speed) {                   // 0x495c11..0x495cad
         const double capped = std::min(horizontal_speed, p.max_resist_speed);
         planar = planar * ((capped - p.resist_factor * seconds * (capped - p.resist_speed)) / horizontal_speed);
     }
     if (diagnostics) diagnostics->planar_drag.record((planar - before_drag) / seconds);
 
-    double vy = state.vertical_velocity;
-    bool launched = false;
     double gravity_change = 0.0;
-    if (jump && rooted && state.vertical_velocity <= 0.0) {
-        vy = p.jump_velocity;
-        launched = true;
+    if (launched) {
+        double base = vy;
+        if (mid_air) base = std::max(base, 0.0);
+        const double before_gravity = base;
+        base = std::max(base - p.gravity * seconds, -p.max_fall_speed);
+        gravity_change = base - before_gravity;
+        vy = base + normal.y * impulse * p.jump_speed_scale(state.vertical_velocity) * p.jump_vertical_factor();
     } else if (static_grounded) {
         vy = 0.0;
     } else {
@@ -193,7 +250,7 @@ PreparedMotion prepare_motion_recorded(const MovementState &state, Vec3 intent,
         gravity_change = vy - before_gravity;
     }
     const double before_resist = vy;
-    if (vy > p.resist_speed) {
+    if (vy > p.resist_speed) {                                 // 0x495cb7..0x495d07
         vy = std::min(vy, p.max_resist_speed);
         vy -= p.resist_factor * seconds * (vy - p.resist_speed);
     }
@@ -202,9 +259,11 @@ PreparedMotion prepare_motion_recorded(const MovementState &state, Vec3 intent,
         diagnostics->gravity.record(gravity_change / seconds);
         diagnostics->vertical_drag.record((vy - before_resist) / seconds);
         diagnostics->jump_launched.record(launched);
+        diagnostics->jump_delay.record(jump_step.state.delay);
+        diagnostics->edge_grace.record(jump_step.state.since_contact);
         diagnostics->prepared_velocity.record(velocity);
     }
-    return {velocity, launched};
+    return {velocity, launched, jump_step.state};
 }
 
 QueryResult resolve_static_motion(Vec3 origin, Vec3 displacement,

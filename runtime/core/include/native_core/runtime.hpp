@@ -67,6 +67,45 @@ private:
     std::array<std::uint64_t, 3> issued_{};
 };
 
+/**
+ * @brief Jump counters of one actor, carried from tick to tick.
+ *
+ * The 2015 client keeps these on the Player and updates them once per 32 ms
+ * tick in Player::updateMove; step_jump() is that update. All counts are
+ * ticks of 32 ms except presses, which counts presses and releases.
+ *
+ * Mapping to the original's Player fields: delay = jump delay (+0x90c), since_contact = contact
+ * timer (+0x92c), presses = jump count (+0x914), contact_timer = ticks free of a run surface
+ * (+0x910).
+ * The original keeps plain ints; on the wire delay is 7 bits, count 4 bits and the contact
+ * timer is clamped to 15 in 4 bits (writePacketData 0x48f1c0, readPacketData 0x48f4ac);
+ * this struct does not clamp.
+ */
+/// since_contact of a new actor: the Player constructor starts the contact timer at 15
+/// (0x48c988..0x48cb21, store at 0x48c994), which is above the canJump limit
+/// (jump_skip_contacts_max, default 8), so a new actor has no edge grace and cannot jump in
+/// mid-air. The first jump-surface contact tick sets it to 0.
+inline constexpr int kJumpInitialSinceContact = 15;
+
+struct JumpState {
+    /// Ticks before a ground jump is allowed again (mJumpDelay). Set to
+    /// jump_delay_ticks on a jump (0x4959a5..0x4959cb) and every tick in water
+    /// (0x494e22); counts down by one per jump-surface contact tick (0x495ae6).
+    int delay{};
+    /// Airborne ticks since the last jump-surface contact (the original's contact
+    /// timer, Player +0x92c). Starts at kJumpInitialSinceContact (a new actor). Set to
+    /// jump_skip_contacts_max on a jump (0x4959cb), 0 on contact (0x495b05),
+    /// +1 per airborne tick (0x495b28).
+    int since_contact{kJumpInitialSinceContact};
+    /// Multi-jump press/release count of the current airborne run: odd while
+    /// the key is held after a jump, even after its release (0x495b2e..0x495b3f);
+    /// 0 on jump-surface contact.
+    int presses{};
+    /// 0 on a run surface (0x4946ea); += 1 per airborne tick (0x494b5a).
+    int contact_timer{};
+    bool operator==(const JumpState &) const = default;
+};
+
 struct MovementState {
     Vec3 position{};          ///< Feet-anchored world position, metres.
     Vec3 velocity{};          ///< Measured displacement velocity, metres/second.
@@ -75,6 +114,11 @@ struct MovementState {
     bool static_grounded{};
     bool player_grounded{};
     bool ceiling{};
+    JumpState jump{};         ///< Jump counters; prepare_motion() returns the next ones.
+    /// Unit normal of the jump surface under the actor, Godot axes (y up). Used by a
+    /// ground jump only (the mid-air branch forces up). Default up; a caller with a
+    /// ground probe that reports a normal passes it here.
+    Vec3 jump_normal{0.0, 1.0, 0.0};
 };
 
 /// Run values are the 2015 client PlayerData constructor defaults (0x48c2e0);
@@ -88,11 +132,44 @@ struct MovementParameters {
     double air_control{0.1};
     double air_acceleration_scale{0.3};
     double gravity{20.0};
-    double jump_velocity{85.0 / 9.0};
+    /// Jump impulse numerator, PlayerData jumpForce (constructor 0x48c40f..0x48c447; ovNow
+    /// datablocks.cs:766-772 sends 85). The impulse is jump_force * jump_force_mod / mass
+    /// (0x4954dc..0x4954f7): 85 / 9 = 9.444.. m/s, the value jump_velocity had.
+    double jump_force{85.0};
+    /// minJumpSpeed (same constructor block, 500) and maxJumpSpeed (1000), m/s of vertical
+    /// velocity. A jump that canJump allows is refused above max (0x494bef..0x494c0a); the speed scale is 1 up to
+    /// min and falls linearly to 0 at max (0x494c10..0x494c27).
+    double min_jump_speed{500.0};
+    double max_jump_speed{1000.0};
+    /// jumpForceMod of the active power-ups (largest positive, else 1; 0x493f3e..0x493f4b).
+    double jump_force_mod{1.0};
+    /// Object scale z (default 1); the vertical factor is 0.25 * scale_z + 0.75 (0x4954b6..0x4954d8).
+    double scale_z{1.0};
     double max_fall_speed{1.0e300};
     double resist_speed{38.0};
     double max_resist_speed{80.0};
     double resist_factor{1.0};
+    /// jumpDelay in ticks of 32 ms: PlayerData field +0x2cc, registered in
+    /// PlayerData::initPersistFields (0x4875a2), constructor default 10
+    /// (0x48c329); ovNow datablocks.cs:772 sets 10.
+    int jump_delay_ticks{10};
+    /// Airborne ticks after leaving a jump surface during which a ground jump
+    /// is still allowed, in ticks of 32 ms: the canJump limit 8 (0x48a139),
+    /// also stored into since_contact on a jump (0x4959cb).
+    int jump_skip_contacts_max{8};
+    /// Jumps allowed per airborne run (N), from power-ups; values below 1 act
+    /// as 1, which allows only the ground jump.
+    int jump_count{1};
+
+    /// Jump impulse in m/s: jump_force * jump_force_mod / mass (0x4954dc..0x4954f7).
+    double jump_impulse() const { return jump_force * jump_force_mod / mass; }
+    /// Vertical factor 0.25 * scale_z + 0.75 (0x4954b6..0x4954d8).
+    double jump_vertical_factor() const { return 0.25 * scale_z + 0.75; }
+    /// Speed scale of a jump at vertical velocity `vy` (0x494c10..0x494c27): 1 when vy <= min_jump_speed,
+    /// else 1 - (vy - min) / (max - min).
+    double jump_speed_scale(double vy) const {
+        return vy <= min_jump_speed ? 1.0 : 1.0 - (vy - min_jump_speed) / (max_jump_speed - min_jump_speed);
+    }
 
     /// Ground run acceleration limit in m/s^2: runForce / mass, applied per
     /// tick as runForce / mass * TickSec (0x494a9b..0x494aa7).
@@ -150,14 +227,73 @@ NoclipStep noclip_step(Vec3 position, double move_x, double move_y, double yaw,
 struct PreparedMotion {
     Vec3 velocity{};
     bool launched{};
+    JumpState jump{};  ///< Jump counters after this tick; the caller stores them in the next state.
 };
+
+/// Result of one step_jump() tick.
+struct JumpStep {
+    JumpState state{};  ///< Counters after the tick.
+    bool launched{};    ///< The jump rule allowed a jump this tick.
+    /// Meaningful when launched: the jump takes the mid-air branch, that is presses > 0 before the
+    /// jump adds 1 and contact_timer != 0 (0x4955fe, 0x49560a). Otherwise it takes the ground branch.
+    bool mid_air{};
+};
+
+/**
+ * @brief The 2015 client's per-tick jump rule (Player::updateMove), with
+ * N = max(1, jump_count):
+ *
+ * 1. Contact is given: `run_surface` and `jump_surface` (0x4945c2).
+ * 2. On a run surface contact_timer = 0 (0x4946ea); otherwise contact_timer
+ *    += 1 (0x494b5a) and, when the key is not held and presses == 0,
+ *    presses = 1 (0x494b82, the constant 1); the release bump of step 6 then
+ *    makes it 2 in the same tick.
+ * 3. With the key held, canJump(N) passes when delay == 0 and since_contact
+ *    < jump_skip_contacts_max (0x48a12f), or for a multi-jump when presses is
+ *    non-zero and even, since_contact - jump_skip_contacts_max >= delay and
+ *    presses < 2N (0x48a147..0x48a172).
+ * 4. When the key is held and canJump passes but `above_max_speed` is set (vertical velocity
+ *    above maxJumpSpeed, 0x494bef..0x494c0a), the jump is refused and the tick ends: steps 5
+ *    to 7 are skipped (0x494c0a -> 0x495b47). The speed is tested only after the key
+ *    (0x494bbf) and canJump (0x494be2); when either fails, step 6 or 7 runs whatever the
+ *    speed (0x495ae2).
+ * 5. A jump sets delay = jump_delay_ticks, presses += 1 and since_contact =
+ *    jump_skip_contacts_max, with no other counter update that tick
+ *    (0x4959a5..0x4959cb, 0x495ad9).
+ * 6. Otherwise on a jump surface delay counts down to 0, since_contact = 0 and
+ *    presses = 0 (0x495ae6..0x495b05).
+ * 7. Otherwise (airborne) since_contact += 1 (0x495b28) and, when the key is
+ *    not held and presses is odd, presses += 1 (0x495b2e..0x495b3f).
+ *
+ * `held` is the jump key's state this tick. The water,
+ * mount and energy branches of the original are not modelled: the core has no such state.
+ * Cost: O(1) per actor per tick.
+ */
+JumpStep step_jump(const JumpState &state, bool held, bool run_surface, bool jump_surface,
+                   const MovementParameters &parameters = {}, bool above_max_speed = false);
 
 /// Prepares planar acceleration, air control, drag, jump, gravity and vertical
 /// resistance using world_movement_step.gd constants; output is an immutable
 /// requested velocity until the caller accepts a static/player movement step.
 /// `intent` is the world planar target velocity; for the original ground run
 /// it is original_run_target().velocity. When rooted, the planar change per
-/// call is limited to run_acceleration() * seconds.
+/// call is limited to run_acceleration() * seconds. The jump launches when
+/// step_jump(state.jump, jump, rooted, rooted, parameters) allows it; a rooted
+/// contact counts as both the run and the jump surface. Cost: O(1).
+///
+/// A launch ADDS the jump increment to the tick's gravity term and applies the sum once
+/// (0x494566..0x494591, 0x495bc5..0x495bef); static ground has no special case. The horizontal
+/// jump part joins the planar velocity before horizontal drag, then vertical drag follows
+/// (0x495bc5..0x495bef, 0x495c11..0x495cad, 0x495cb7..0x495d07). A jump is refused when the key is
+/// held, canJump passes and state.vertical_velocity > max_jump_speed (0x494bef..0x494c0a); step_jump()
+/// then skips its counter block. A held key that canJump refuses runs the block at any speed. Ground branch (JumpStep::mid_air false): vertical increment = jump_normal.y * impulse *
+/// speed_scale * vertical_factor (0x4954b6..0x4954f7), and moveDir * dot(moveDir, normal) * impulse is
+/// added to the planar velocity only when the dot is positive (0x495953..0x495977), where moveDir is
+/// the unit direction of `intent`; the downward vertical velocity is kept. Mid-air branch
+/// (JumpStep::mid_air): normal forced up, vertical velocity below 0 raised to 0 first, then gravity
+/// and the same vertical product are added. KNOWN GAP: the original's mid-air horizontal re-aim along
+/// the input (0x4956be..0x4958c9) is not researched; horizontal velocity is left as run acceleration
+/// made it. Energy drain and power-up consumption are not modelled.
 PreparedMotion prepare_motion(const MovementState &state, Vec3 intent,
                               bool jump, double seconds, bool rooted,
                               bool static_grounded,

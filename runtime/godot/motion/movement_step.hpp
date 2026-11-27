@@ -9,6 +9,7 @@
 #include <godot_cpp/variant/vector2.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 #include "motion_state.hpp"
+#include <native_core/runtime.hpp>
 
 namespace godot {
 
@@ -20,7 +21,7 @@ namespace godot {
 class OVMovementStep : public RefCounted {
     GDCLASS(OVMovementStep, RefCounted)
     double gravity = 20.0;
-    double jump_velocity = 85.0 / 9.0;
+    double jump_force = native_core::MovementParameters{}.jump_force;
     double max_fall_speed = INFINITY;
     bool record_diagnostics = false;
     void freeze_peers(int64_t count, Dictionary &commands, Dictionary &queries,
@@ -34,8 +35,10 @@ protected:
 public:
     double get_gravity() const { return gravity; }
     void set_gravity(double value) { gravity = value; }
-    double get_jump_velocity() const { return jump_velocity; }
-    void set_jump_velocity(double value) { jump_velocity = value; }
+    /** jumpForce (default 85, PlayerData 0x48c40f); the impulse is jump_force / mass in m/s. */
+    double get_jump_force() const { return jump_force; }
+    /** Sets jumpForce; a value of 0 makes jumps launch with no impulse. */
+    void set_jump_force(double value) { jump_force = value; }
     double get_max_fall_speed() const { return max_fall_speed; }
     void set_max_fall_speed(double value) { max_fall_speed = value; }
     /** When true, advance() adds "diagnostics" (see motion_diagnostics_dictionary)

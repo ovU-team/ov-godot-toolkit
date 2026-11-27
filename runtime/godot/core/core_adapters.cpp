@@ -49,8 +49,12 @@ Dictionary OVSequentialMotion::prepare(const Dictionary &state, const Vector3 &i
     }
     native_core::MovementState input;
     input.velocity = native(velocity); input.vertical_velocity = vertical;
+    input.jump = {int(int64_t(state.get("jump_delay", 0))), int(int64_t(state.get("jump_since_contact", int64_t(native_core::kJumpInitialSinceContact)))),
+                  int(int64_t(state.get("jump_presses", 0))), int(int64_t(state.get("jump_contact_timer", 0)))};
     const auto motion = native_core::prepare_motion(input, native(intent), jump, seconds, rooted, static_grounded);
     result["ok"] = true; result["velocity"] = vector(motion.velocity); result["launched"] = motion.launched;
+    result["jump_delay"] = motion.jump.delay; result["jump_since_contact"] = motion.jump.since_contact;
+    result["jump_presses"] = motion.jump.presses; result["jump_contact_timer"] = motion.jump.contact_timer;
     return result;
 }
 Dictionary OVSequentialMotion::sweep(const Vector3 &first, const Vector3 &first_motion,

@@ -102,7 +102,7 @@ Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const
                                                  native_core::MotionDiagnostics *diagnostics) {
     if (!std::isfinite(seconds) || seconds <= 0.0) return motion_error("movement_seconds_invalid");
     Array ids = states.keys();
-    Dictionary origins, static_ground, cache = prepared.duplicate(true), requests, launched;
+    Dictionary jump_normals, origins, static_ground, cache = prepared.duplicate(true), requests, launched, jump_states;
     for (int i = 0; i < ids.size(); ++i) {
         String id = ids[i]; Dictionary state = state_values(states[id]); Callable query;
         if (state.is_empty() || !state.has("position") || !state.has("velocity") || !valid_callable(queries, id, query)) return motion_error("movement_state_invalid");
@@ -116,6 +116,8 @@ Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const
         if (probe_failed(probe)) return probe;
         Vector3 probe_position = probe.get("position", position);
         static_ground[id] = bool(probe.get("grounded", false)) && std::abs(double(probe_position.y) - position.y) <= 0.002 && double(state.get("vertical_velocity", 0.0)) <= 0.0;
+        // The jump surface normal is the ground probe's, when it reports one that points up.
+        if (probe.get("normal", Variant()).get_type() == Variant::VECTOR3 && bool(probe.get("grounded", false))) { const Vector3 n = probe["normal"]; if (n.y > 0.0) jump_normals[id] = n; }
     }
     for (int i = 0; i < ids.size(); ++i) {
         Dictionary command = commands.get(ids[i], Dictionary()); bool has_move; Vector2 move; double yaw = 0.0;
@@ -139,16 +141,29 @@ Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const
             // Debug overrides (client console 'gravity') live here only; the core sees plain parameters.
             native_core::MovementParameters actor_p = p;
             actor_p.gravity = command.get("gravity", p.gravity);
-            actor_p.jump_velocity = command.get("jump_velocity", p.jump_velocity);
+            actor_p.jump_force = command.get("jump_force", p.jump_force);
+            actor_p.min_jump_speed = command.get("min_jump_speed", p.min_jump_speed);
+            actor_p.max_jump_speed = command.get("max_jump_speed", p.max_jump_speed);
+            actor_p.jump_force_mod = command.get("jump_force_mod", p.jump_force_mod);
+            actor_p.scale_z = command.get("scale_z", p.scale_z);
             actor_p.max_fall_speed = command.get("max_fall_speed", INFINITY);
+            // Jump timing parameters (ticks of 32 ms); the defaults are the original's PlayerData values.
+            actor_p.jump_delay_ticks = int(int64_t(command.get("jump_delay_ticks", int64_t(p.jump_delay_ticks))));
+            actor_p.jump_skip_contacts_max = int(int64_t(command.get("jump_skip_contacts_max", int64_t(p.jump_skip_contacts_max))));
+            actor_p.jump_count = int(int64_t(command.get("jump_count", int64_t(p.jump_count))));
             const Vector3 velocity = state["velocity"];
             native_core::MovementState core_state;
             core_state.velocity = {velocity.x, velocity.y, velocity.z};
             core_state.vertical_velocity = state.get("vertical_velocity", 0.0);
+            if (jump_normals.has(id)) { const Vector3 n = jump_normals[id]; core_state.jump_normal = {n.x, n.y, n.z}; }
+            core_state.jump = {int(int64_t(state.get("jump_delay", 0))), int(int64_t(state.get("jump_since_contact", int64_t(native_core::kJumpInitialSinceContact)))),
+                               int(int64_t(state.get("jump_presses", 0))), int(int64_t(state.get("jump_contact_timer", 0)))};
             const native_core::PreparedMotion prepared_motion = native_core::prepare_motion_recorded(
                 core_state, {intent.x, intent.y, intent.z}, bool(command.get("jump", false)), duration,
                 bool(rooted[id]), bool(static_ground[id]), actor_p, actor_diagnostics);
             launched[id] = prepared_motion.launched;
+            jump_states[id] = Array::make(prepared_motion.jump.delay, prepared_motion.jump.since_contact,
+                                          prepared_motion.jump.presses, prepared_motion.jump.contact_timer);
             if (prepared_motion.launched) static_ground[id] = false;
             cache[id] = Vector3(prepared_motion.velocity.x, prepared_motion.velocity.y, prepared_motion.velocity.z);
         }
@@ -210,6 +225,14 @@ Dictionary OVWorldMovementStep::advance_recorded(const Dictionary &states, const
             d.requested_motion.record(diagnostic_vector(requested * seconds));
             d.clipped_motion.record(diagnostic_vector(position - Vector3(origins[id])));
             d.static_collisions.present = true; d.player_contacts.present = true; d.segments.present = true;
+        }
+        if (jump_states.has(id)) {
+            const Array jump = jump_states[id];
+            next->set_jump_delay(jump[0]); next->set_jump_since_contact(jump[1]);
+            next->set_jump_presses(jump[2]); next->set_jump_contact_timer(jump[3]);
+        } else {
+            next->set_jump_delay(old.get("jump_delay", 0)); next->set_jump_since_contact(old.get("jump_since_contact", int64_t(native_core::kJumpInitialSinceContact)));
+            next->set_jump_presses(old.get("jump_presses", 0)); next->set_jump_contact_timer(old.get("jump_contact_timer", 0));
         }
         next->set_contact_time(old.get("contact_time", 0.0)); next->set_support_session_id(next->is_player_grounded() ? support : String());
         next_states[id] = next; support_ids[id] = next->is_player_grounded() ? support : String();

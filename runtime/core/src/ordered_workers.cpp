@@ -338,6 +338,7 @@ std::vector<ActorStepResult> advance_interaction_groups_ordered(
             new_state.static_grounded = static_grounded;
             new_state.player_grounded = box.grounded;
             new_state.ceiling = box.ceiling;
+            new_state.jump = prep.jump;
 
             outcomes.push_back({actor_idx, ActorStepResult{true, {}, new_state}, new_state, true});
         }

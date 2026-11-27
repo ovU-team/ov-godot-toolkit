@@ -22,7 +22,12 @@ func _run() -> void:
 		_check(plain == recorded, "diagnostics_do_not_change_states_" + scenario)
 	for key: String in view.item_keys():
 		_check(seen.has(key), "view_reports_item_" + key)
-	for key: String in ["step_up_probe", "ledge_probe", "collision_notifications", "warp_path", "jump_delay", "edge_grace", "landing_recover"]:
+	# Protects: jump_delay and edge_grace are computed now (the jump counters after each tick), so
+	# they leave the not-computed list; their recorded values are checked in
+	# tests/native/motion_diagnostics_test.cpp.
+	# Truth: prepare_motion_recorded records JumpState delay and since_contact (Player::updateMove
+	# 0x4959a5..0x495b3f); the keys left in the list are still not computed.
+	for key: String in ["step_up_probe", "ledge_probe", "collision_notifications", "warp_path", "landing_recover"]:
 		_check(seen.get(key, {}).has("absent") and not seen[key].has("drawn") and not seen[key].has("zero"), "not_computed_item_is_absent_" + key)
 	for key: String in view.item_keys():
 		if not seen.get(key, {}).has("absent"):

@@ -6,12 +6,12 @@ const State = preload("movement_state.gd")
 const WorldMovement = preload("world_movement_step.gd")
 const PlayerContacts = preload("player_contacts.gd")
 var gravity: float = WorldMovement.GRAVITY
-var jump_velocity: float = WorldMovement.JUMP_SPEED
+var jump_force: float = WorldMovement.JUMP_FORCE
 var max_fall_speed: float = WorldMovement.FALL_CAP
 
 func advance(state: State, intent: Vector3, jump: bool, seconds: float, others: Array[Vector3], query: Callable, context: Array[State] = [], peer_seconds: float = INF) -> Dictionary:
 	var states: Dictionary = {"local": state}
-	var commands: Dictionary = {"local": {"interval_start": true, "interval_seconds": seconds, "intent": intent, "jump": jump, "gravity": gravity, "jump_velocity": jump_velocity, "max_fall_speed": max_fall_speed}}
+	var commands: Dictionary = {"local": {"interval_start": true, "interval_seconds": seconds, "intent": intent, "jump": jump, "gravity": gravity, "jump_force": jump_force, "max_fall_speed": max_fall_speed}}
 	var queries: Dictionary = {"local": query}
 	var prepared: Dictionary = {}
 	for index: int in others.size():

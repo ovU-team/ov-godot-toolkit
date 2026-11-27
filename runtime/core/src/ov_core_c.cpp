@@ -11,6 +11,9 @@
 #include <new>
 #include <vector>
 
+static_assert(OV_JUMP_INITIAL_SINCE_CONTACT == native_core::kJumpInitialSinceContact,
+              "the C header and the core must agree on a new actor's jump_since_contact");
+
 using namespace native_core;
 
 namespace {
@@ -34,12 +37,20 @@ extern "C" {
 
 const char *ov_core_version(void) { return "0.1.0"; }
 
+int ov_core_abi_version(void) { return OV_CORE_ABI_VERSION; }
+size_t ov_movement_parameters_size(void) { return sizeof(ov_movement_parameters); }
+size_t ov_actor_state_size(void) { return sizeof(ov_actor_state); }
+size_t ov_actor_input_size(void) { return sizeof(ov_actor_input); }
+size_t ov_query_result_size(void) { return sizeof(ov_query_result); }
+
 void ov_movement_parameters_default(ov_movement_parameters *out) {
     if (!out) return;
     const MovementParameters p;
     *out = {p.run_force, p.mass, p.max_forward_speed, p.max_backward_speed, p.max_side_speed,
-            p.air_control, p.air_acceleration_scale, p.gravity, p.jump_velocity, p.max_fall_speed,
-            p.resist_speed, p.max_resist_speed, p.resist_factor};
+            p.air_control, p.air_acceleration_scale, p.gravity, p.max_fall_speed,
+            p.jump_force, p.min_jump_speed, p.max_jump_speed, p.jump_force_mod, p.scale_z,
+            p.resist_speed, p.max_resist_speed, p.resist_factor,
+            p.jump_delay_ticks, p.jump_skip_contacts_max, p.jump_count};
 }
 
 int ov_move_step(const ov_movement_parameters *parameters, ov_actor_state *actors, size_t n,
@@ -58,9 +69,15 @@ int ov_move_step(const ov_movement_parameters *parameters, ov_actor_state *actor
     p.max_forward_speed = parameters->max_forward_speed; p.max_backward_speed = parameters->max_backward_speed;
     p.max_side_speed = parameters->max_side_speed; p.air_control = parameters->air_control;
     p.air_acceleration_scale = parameters->air_acceleration_scale; p.gravity = parameters->gravity;
-    p.jump_velocity = parameters->jump_velocity; p.max_fall_speed = parameters->max_fall_speed;
+    p.max_fall_speed = parameters->max_fall_speed;
+    p.jump_force = parameters->jump_force; p.min_jump_speed = parameters->min_jump_speed;
+    p.max_jump_speed = parameters->max_jump_speed; p.jump_force_mod = parameters->jump_force_mod;
+    p.scale_z = parameters->scale_z;
     p.resist_speed = parameters->resist_speed; p.max_resist_speed = parameters->max_resist_speed;
     p.resist_factor = parameters->resist_factor;
+    p.jump_delay_ticks = parameters->jump_delay_ticks;
+    p.jump_skip_contacts_max = parameters->jump_skip_contacts_max;
+    p.jump_count = parameters->jump_count;
 
     bool query_failed = false;
     const StaticQuery core_query = [&](Vec3 origin, Vec3 displacement, bool grounded) {
@@ -90,6 +107,8 @@ int ov_move_step(const ov_movement_parameters *parameters, ov_actor_state *actor
     MovementState state;
     state.velocity = vec(actor.velocity);
     state.vertical_velocity = actor.vertical_velocity;
+    if (probe.ok && probe.grounded && probe.has_normal && probe.normal.y > 0.0) state.jump_normal = probe.normal;
+    state.jump = {actor.jump_delay, actor.jump_since_contact, actor.jump_presses, actor.jump_contact_timer};
     const PreparedMotion motion = prepare_motion_recorded(state, intent, input.jump != 0, seconds, rooted,
                                                           static_ground, p, nullptr);
     if (motion.launched) static_ground = false;
@@ -127,6 +146,8 @@ int ov_move_step(const ov_movement_parameters *parameters, ov_actor_state *actor
     actor.vertical_velocity = r.vertical_velocity;
     actor.static_grounded = r.static_grounded; actor.player_grounded = r.player_grounded;
     actor.grounded = r.grounded; actor.ceiling = r.ceiling;
+    actor.jump_delay = motion.jump.delay; actor.jump_since_contact = motion.jump.since_contact;
+    actor.jump_presses = motion.jump.presses; actor.jump_contact_timer = motion.jump.contact_timer;
     return OV_OK;
 }
 

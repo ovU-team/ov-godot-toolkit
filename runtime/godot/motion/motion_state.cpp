@@ -52,6 +52,18 @@ void OVMotionState::_bind_methods() {
     ADD_PROPERTY(PropertyInfo(Variant::BOOL, "ceiling"), "set_ceiling", "is_ceiling");
     ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "contact_time"), "set_contact_time", "get_contact_time");
     ADD_PROPERTY(PropertyInfo(Variant::STRING, "support_session_id"), "set_support_session_id", "get_support_session_id");
+    ClassDB::bind_method(D_METHOD("get_jump_delay"), &OVMotionState::get_jump_delay);
+    ClassDB::bind_method(D_METHOD("set_jump_delay", "value"), &OVMotionState::set_jump_delay);
+    ClassDB::bind_method(D_METHOD("get_jump_since_contact"), &OVMotionState::get_jump_since_contact);
+    ClassDB::bind_method(D_METHOD("set_jump_since_contact", "value"), &OVMotionState::set_jump_since_contact);
+    ClassDB::bind_method(D_METHOD("get_jump_presses"), &OVMotionState::get_jump_presses);
+    ClassDB::bind_method(D_METHOD("set_jump_presses", "value"), &OVMotionState::set_jump_presses);
+    ClassDB::bind_method(D_METHOD("get_jump_contact_timer"), &OVMotionState::get_jump_contact_timer);
+    ClassDB::bind_method(D_METHOD("set_jump_contact_timer", "value"), &OVMotionState::set_jump_contact_timer);
+    ADD_PROPERTY(PropertyInfo(Variant::INT, "jump_delay"), "set_jump_delay", "get_jump_delay");
+    ADD_PROPERTY(PropertyInfo(Variant::INT, "jump_since_contact"), "set_jump_since_contact", "get_jump_since_contact");
+    ADD_PROPERTY(PropertyInfo(Variant::INT, "jump_presses"), "set_jump_presses", "get_jump_presses");
+    ADD_PROPERTY(PropertyInfo(Variant::INT, "jump_contact_timer"), "set_jump_contact_timer", "get_jump_contact_timer");
 }
 Dictionary OVMotionState::snapshot() const {
     Dictionary values;
@@ -60,8 +72,19 @@ Dictionary OVMotionState::snapshot() const {
     values["static_grounded"] = static_grounded; values["player_grounded"] = player_grounded;
     values["ceiling"] = ceiling; values["contact_time"] = contact_time;
     values["support_session_id"] = support_session_id;
+    values["jump_delay"] = jump_delay; values["jump_since_contact"] = jump_since_contact;
+    values["jump_presses"] = jump_presses; values["jump_contact_timer"] = jump_contact_timer;
     return values;
 }
+namespace {
+constexpr const char *kJumpCounterFields[4] = {"jump_delay", "jump_since_contact", "jump_presses", "jump_contact_timer"};
+/// A jump counter is a non-negative whole number of 32 ms ticks that fits the core's int (0..INT32_MAX).
+/// The original's wire widths (7, 4 and 4 bits) are not applied here.
+bool valid_jump_counter(const Variant &value) {
+    return OVAuthoritativeCheckpoint::is_integer(value) && double(value) <= 2147483647.0;
+}
+} // namespace
+
 Dictionary OVMotionState::restore(const Dictionary &v) {
     for (const char *field : {"position", "velocity", "vertical_velocity", "grounded", "static_grounded",
                               "player_grounded", "ceiling", "contact_time", "support_session_id"}) {
@@ -71,11 +94,20 @@ Dictionary OVMotionState::restore(const Dictionary &v) {
             return error;
         }
     }
+    for (const char *field : kJumpCounterFields) {
+        if (v.has(field) && !valid_jump_counter(v[field])) {
+            Dictionary error = motion_error("motion_snapshot_field_invalid");
+            error["field"] = String(field);
+            return error;
+        }
+    }
     position = v["position"]; velocity = v["velocity"];
     vertical_velocity = v["vertical_velocity"]; grounded = v["grounded"];
     static_grounded = v["static_grounded"]; player_grounded = v["player_grounded"];
     ceiling = v["ceiling"]; contact_time = v["contact_time"];
     support_session_id = v["support_session_id"];
+    jump_delay = int64_t(double(v.get("jump_delay", 0))); jump_since_contact = int64_t(double(v.get("jump_since_contact", int64_t(native_core::kJumpInitialSinceContact))));
+    jump_presses = int64_t(double(v.get("jump_presses", 0))); jump_contact_timer = int64_t(double(v.get("jump_contact_timer", 0)));
     Dictionary ok; ok["ok"] = true; return ok;
 }
 
@@ -144,6 +176,11 @@ Dictionary OVAuthoritativeCheckpoint::parse(const Dictionary &snapshot, const Di
     checkpoint["support_session_id"] = flags["support_session_id"];
     checkpoint["collision_revision"] = snapshot["collision_revision"];
     checkpoint["contact_time"] = 0.0;
+    for (const char *field : kJumpCounterFields) {
+        if (!player.has(field)) continue;
+        if (!valid_jump_counter(player[field])) return motion_error("authoritative_jump_counter_invalid");
+        checkpoint[field] = static_cast<int64_t>(double(player[field]));
+    }
     Variant cursor_value = player.get("input_cursor", Variant());
     if (cursor_value.get_type() != Variant::DICTIONARY || !is_integer(player.get("sequence", Variant()))) return motion_error("authoritative_input_cursor_invalid");
     Dictionary cursor = cursor_value;

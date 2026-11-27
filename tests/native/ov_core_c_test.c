@@ -69,8 +69,70 @@ static int fall_onto_floor(void) {
     return 0;
 }
 
+/*
+ * Protects (third case, jump counters): ov_movement_parameters_default() gives the original
+ *   jump timing and ov_move_step() writes the next jump counters back into the actor state.
+ * Truth: PlayerData jumpDelay default 10 (0x48c329) and the canJump limit 8 (0x48a139); a
+ *   ground jump sets delay 10, since_contact 8 and presses 1 (0x4959a5..0x4959cb).
+ */
+static int jump_counters_carried(void) {
+    ov_movement_parameters p;
+    ov_movement_parameters_default(&p);
+    if (p.jump_delay_ticks != 10 || p.jump_skip_contacts_max != 8 || p.jump_count != 1) {
+        fprintf(stderr, "FAILED jump defaults %d %d %d\n", p.jump_delay_ticks, p.jump_skip_contacts_max, p.jump_count);
+        return 1;
+    }
+    ov_actor_state actor = {{0, 0, 0}, {0, 0, 0}, 0.0, 1, 1, 0, 0};
+    const ov_actor_input input = {0.0, 0.0, 0.0, 1};
+    if (ov_move_step(&p, &actor, 1, &input, 0.032, flat_ground, 0) != OV_OK) return 1;
+    if (actor.jump_delay != 10 || actor.jump_since_contact != 8 || actor.jump_presses != 1 || actor.position[1] <= 0.0) {
+        fprintf(stderr, "FAILED jump counters %d %d %d, y %g\n", actor.jump_delay, actor.jump_since_contact,
+                actor.jump_presses, actor.position[1]);
+        return 1;
+    }
+    return 0;
+}
+
+/*
+ * Protects: the ABI guard a foreign binding checks at startup: the size functions and the
+ *   version function report what the header's structs and macro are in this consumer.
+ * Truth: hand-derived layout on LP64 (8-byte double, 4-byte int, structs aligned to 8), not
+ *   sizeof of the code under test:
+ *   ov_movement_parameters: 17 doubles (136) + 3 ints (12) = 148, padded to 152.
+ *   ov_actor_state: 7 doubles (56) + 4 ints (16) + 4 jump ints (16) = 88.
+ *   ov_actor_input: 3 doubles (24) + 1 int (4) = 28, padded to 32.
+ *   ov_query_result: 2 ints (8) + position 24 = 32; 2 ints (8) = 40; normal 24 = 64;
+ *   has_floor int (4) = 68, padded to 72 for floor_y; + double (8) = 80.
+ *   A layout change must bump OV_CORE_ABI_VERSION and these numbers together.
+ * Fails when any size function or ov_core_abi_version() returns another value, or when a field
+ *   is added to a struct (shown by adding one int to ov_actor_state: 88 becomes 96).
+ */
+#define OV_EXPECTED_ABI_VERSION 2
+#define OV_EXPECTED_MOVEMENT_PARAMETERS_SIZE 152u
+#define OV_EXPECTED_ACTOR_STATE_SIZE 88u
+#define OV_EXPECTED_ACTOR_INPUT_SIZE 32u
+#define OV_EXPECTED_QUERY_RESULT_SIZE 80u
+static int abi_guard(void) {
+    if (ov_core_abi_version() != OV_EXPECTED_ABI_VERSION || OV_CORE_ABI_VERSION != OV_EXPECTED_ABI_VERSION ||
+        ov_movement_parameters_size() != OV_EXPECTED_MOVEMENT_PARAMETERS_SIZE ||
+        ov_actor_state_size() != OV_EXPECTED_ACTOR_STATE_SIZE ||
+        ov_actor_input_size() != OV_EXPECTED_ACTOR_INPUT_SIZE ||
+        ov_query_result_size() != OV_EXPECTED_QUERY_RESULT_SIZE ||
+        sizeof(ov_movement_parameters) != OV_EXPECTED_MOVEMENT_PARAMETERS_SIZE ||
+        sizeof(ov_actor_state) != OV_EXPECTED_ACTOR_STATE_SIZE ||
+        sizeof(ov_actor_input) != OV_EXPECTED_ACTOR_INPUT_SIZE ||
+        sizeof(ov_query_result) != OV_EXPECTED_QUERY_RESULT_SIZE) {
+        fprintf(stderr, "FAILED abi guard version %d sizes %zu %zu %zu %zu\n", ov_core_abi_version(),
+                ov_movement_parameters_size(), ov_actor_state_size(), ov_actor_input_size(), ov_query_result_size());
+        return 1;
+    }
+    return 0;
+}
+
 int main(void) {
+    if (abi_guard()) return 1;
     if (fall_onto_floor()) return 1;
+    if (jump_counters_carried()) return 1;
     ov_movement_parameters p;
     ov_movement_parameters_default(&p);
 #ifdef OV_TEST_SKIP_PREPARE
