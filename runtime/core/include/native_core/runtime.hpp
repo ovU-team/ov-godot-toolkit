@@ -74,9 +74,9 @@ private:
  * tick in Player::updateMove; step_jump() is that update. All counts are
  * ticks of 32 ms except presses, which counts presses and releases.
  *
- * Mapping to the original's Player fields (by role; the offsets are the packet's and are
- * not re-checked here): delay = jump delay, since_contact = contact timer (+0x92c),
- * presses = jump count (+0x914), contact_timer = ticks free of a run surface (+0x910).
+ * Mapping to the original's Player fields: delay = jump delay (+0x90c), since_contact = contact
+ * timer (+0x92c), presses = jump count (+0x914), contact_timer = ticks free of a run surface
+ * (+0x910).
  * The original keeps plain ints; on the wire delay is 7 bits, count 4 bits and the contact
  * timer is clamped to 15 in 4 bits (writePacketData 0x48f1c0, readPacketData 0x48f4ac);
  * this struct does not clamp.
@@ -234,6 +234,9 @@ struct PreparedMotion {
 struct JumpStep {
     JumpState state{};  ///< Counters after the tick.
     bool launched{};    ///< The jump rule allowed a jump this tick.
+    /// Meaningful when launched: the jump takes the mid-air branch, that is presses > 0 before the
+    /// jump adds 1 and contact_timer != 0 (0x4955fe, 0x49560a). Otherwise it takes the ground branch.
+    bool mid_air{};
 };
 
 /**
@@ -242,9 +245,10 @@ struct JumpStep {
  *
  * 1. Contact is given: `run_surface` and `jump_surface` (0x4945c2).
  * 2. On a run surface contact_timer = 0 (0x4946ea); otherwise contact_timer
- *    += 1 (0x494b5a, not N) and, when the key is not held and presses == 0,
- *    presses = 1 (0x494b82, the constant 1, not N); the release bump of step 5 then
- *    makes it 2 in the same tick.
+ *    += 1 (0x494b5a) and, when the key is not held and presses == 0,
+ *    presses = 1 (0x494b82, the constant 1); the release bump of step 6 then
+ *    makes it 2 in the same tick. A refused jump (`refused`, 0x494c0a) ends the tick here:
+ *    the counter block of steps 3 to 6 is skipped (0x494c0a -> 0x495b47).
  * 3. With the key held, canJump(N) passes when delay == 0 and since_contact
  *    < jump_skip_contacts_max (0x48a12f), or for a multi-jump when presses is
  *    non-zero and even, since_contact - jump_skip_contacts_max >= delay and
@@ -257,12 +261,12 @@ struct JumpStep {
  * 6. Otherwise (airborne) since_contact += 1 (0x495b28) and, when the key is
  *    not held and presses is odd, presses += 1 (0x495b2e..0x495b3f).
  *
- * `held` is the jump key's state this tick. The water, mount, energy and
- * maxJumpSpeed branches of the original are not modelled: the core has no
- * such state. Cost: O(1) per actor per tick.
+ * `held` is the jump key's state this tick, whether or not the jump is refused. The water,
+ * mount and energy branches of the original are not modelled: the core has no such state.
+ * Cost: O(1) per actor per tick.
  */
 JumpStep step_jump(const JumpState &state, bool held, bool run_surface, bool jump_surface,
-                   const MovementParameters &parameters = {});
+                   const MovementParameters &parameters = {}, bool refused = false);
 
 /// Prepares planar acceleration, air control, drag, jump, gravity and vertical
 /// resistance using world_movement_step.gd constants; output is an immutable
@@ -273,19 +277,19 @@ JumpStep step_jump(const JumpState &state, bool held, bool run_surface, bool jum
 /// step_jump(state.jump, jump, rooted, rooted, parameters) allows it; a rooted
 /// contact counts as both the run and the jump surface. Cost: O(1).
 ///
-/// A launch ADDS the jump increment to the tick's gravity term (0x494566..0x494591,
-/// 0x495bc5..0x495bef) instead of replacing the velocity; see parameters.jump_impulse().
-/// A jump is refused when state.vertical_velocity > max_jump_speed (0x494bef..0x494c0a); a refused
-/// jump counts as the key not held. Ground branch (contact_timer == 0 after the tick's update): vertical
-/// increment = jump_normal.y * impulse * speed_scale * vertical_factor (0x4954b6..0x4954f7), and
-/// moveDir * dot(moveDir, normal) * impulse is added to the planar velocity only when the dot is
-/// positive (0x495953..0x495977), where moveDir is the unit
-/// direction of `intent`. Mid-air branch (contact_timer != 0, 0x49560a..0x495616): normal forced
-/// up, vertical velocity below 0 raised to 0 first, then gravity and the same vertical product are
-/// added. KNOWN GAP: the original's mid-air horizontal re-aim along the input (0x4956be..0x4958c9)
-/// is not researched; horizontal velocity is left as run acceleration made it. A static-grounded
-/// ground jump starts from 0 with no gravity term, as before. Energy drain and power-up
-/// consumption are not modelled.
+/// A launch ADDS the jump increment to the tick's gravity term and applies the sum once
+/// (0x494566..0x494591, 0x495bc5..0x495bef); static ground has no special case. The horizontal
+/// jump part joins the planar velocity before horizontal drag, then vertical drag follows
+/// (0x495bc5..0x495bef, 0x495c11..0x495cad, 0x495cb7..0x495d07). A jump is refused when
+/// state.vertical_velocity > max_jump_speed (0x494bef..0x494c0a); step_jump() then skips its counter
+/// block. Ground branch (JumpStep::mid_air false): vertical increment = jump_normal.y * impulse *
+/// speed_scale * vertical_factor (0x4954b6..0x4954f7), and moveDir * dot(moveDir, normal) * impulse is
+/// added to the planar velocity only when the dot is positive (0x495953..0x495977), where moveDir is
+/// the unit direction of `intent`; the downward vertical velocity is kept. Mid-air branch
+/// (JumpStep::mid_air): normal forced up, vertical velocity below 0 raised to 0 first, then gravity
+/// and the same vertical product are added. KNOWN GAP: the original's mid-air horizontal re-aim along
+/// the input (0x4956be..0x4958c9) is not researched; horizontal velocity is left as run acceleration
+/// made it. Energy drain and power-up consumption are not modelled.
 PreparedMotion prepare_motion(const MovementState &state, Vec3 intent,
                               bool jump, double seconds, bool rooted,
                               bool static_grounded,

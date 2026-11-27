@@ -71,7 +71,7 @@ typedef struct ov_movement_parameters {
     double run_force, mass, max_forward_speed, max_backward_speed, max_side_speed;
     double air_control, air_acceleration_scale, gravity, max_fall_speed;
     /**
-     * Jump impulse, replacing the earlier jump_velocity (ABI 1). Defaults from PlayerData
+     * Jump impulse. Defaults from PlayerData
      * (0x48c40f..0x48c447; ovNow datablocks.cs:766-772):
      * - jump_force 85 (impulse = jump_force * jump_force_mod / mass, 0x4954dc..0x4954f7);
      * - min_jump_speed 500 and max_jump_speed 1000, m/s of vertical velocity: a jump is refused

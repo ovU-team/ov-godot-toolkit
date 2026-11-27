@@ -240,20 +240,26 @@ func _slope(origin: Vector3, motion: Vector3, _grounded: bool) -> Dictionary:
 	return result
 
 ## Protects: the original jump impulse rule on the native step and the GDScript reference, which agree
-## exactly: a slope jump adds the horizontal part only into the normal, a mid-air jump while falling
-## starts from vy 0, and a jump above maxJumpSpeed is refused.
-## Truth: hand-derived from Player::updateMove 0x494bef..0x494c27 and 0x4954b6..0x4954f7,
-## 0x495953..0x495977 (impulse 85 / 9, gravity term 20 * 0.032 = 0.64, run step 360 / 9 * 0.032 = 1.28):
-##   slope (0.6, 0.8), intent +x: vy 0.8 * 85/9, x = 1.28 + 0.6 * 85/9; intent -x: x = -1.28.
-##   mid-air at y 2, vy -5: vy = 0 - 0.64 + 85/9.   vy 3 with max_jump_speed 2: refused, vy = 3 - 0.64.
+## exactly: every ground jump includes the tick's gravity term, a slope jump adds the horizontal part only
+## into the normal, an edge-grace jump with the key held since the ground keeps a downward vy, a mid-air
+## jump (presses > 0 before the jump) starts from vy 0, and a refused jump keeps every counter.
+## Truth: hand-derived from Player::updateMove 0x494566..0x494591, 0x494bef..0x494c27, 0x4954b6..0x4954f7,
+## 0x4955fe, 0x49560a, 0x495953..0x495977, 0x494c0a -> 0x495b47 (impulse 85 / 9, gravity term
+## 20 * 0.032 = 0.64, run step 360 / 9 * 0.032 = 1.28):
+##   flat from rest: vy = 0 - 0.64 + 85/9.   slope (0.6, 0.8), intent +x: vy -0.64 + 0.8 * 85/9,
+##   x = 1.28 + 0.6 * 85/9; intent -x: x = -1.28.
+##   edge grace at y 2, vy -5, counters 0: ground branch, vy = -5 - 0.64 + 85/9.
+##   mid-air at y 2, vy -5, N = 2, counters {delay 0, since 9, presses 2, timer 3}: vy = 0 - 0.64 + 85/9.
+##   vy 3 with max_jump_speed 2: refused, vy = 3 - 0.64, and the counters {3, 4, 0, 3} result (timer + 1 in the air).
 func _test_jump_impulse(world: Object) -> void:
 	var impulse: float = 85.0 / 9.0
 	var cases: Array[Dictionary] = [
-		{"name": "slope_into", "position": Vector3.ZERO, "vy": 0.0, "intent": Vector3(4, 0, 0), "ground": "_slope", "want": Vector3(1.28 + 0.6 * impulse, 0.8 * impulse, 0.0)},
-		{"name": "slope_away", "position": Vector3.ZERO, "vy": 0.0, "intent": Vector3(-4, 0, 0), "ground": "_slope", "want": Vector3(-1.28, 0.8 * impulse, 0.0)},
-		{"name": "flat", "position": Vector3.ZERO, "vy": 0.0, "intent": Vector3(4, 0, 0), "ground": "_ground", "want": Vector3(1.28, impulse, 0.0)},
-		{"name": "mid_air_falling", "position": Vector3(0, 2, 0), "vy": -5.0, "intent": Vector3.ZERO, "ground": "_ground", "want": Vector3(0.0, -0.64 + impulse, 0.0)},
-		{"name": "refused", "position": Vector3(0, 2, 0), "vy": 3.0, "intent": Vector3.ZERO, "ground": "_ground", "max_jump_speed": 2.0, "want": Vector3(0.0, 3.0 - 0.64, 0.0)},
+		{"name": "slope_into", "position": Vector3.ZERO, "vy": 0.0, "intent": Vector3(4, 0, 0), "ground": "_slope", "want": Vector3(1.28 + 0.6 * impulse, -0.64 + 0.8 * impulse, 0.0)},
+		{"name": "slope_away", "position": Vector3.ZERO, "vy": 0.0, "intent": Vector3(-4, 0, 0), "ground": "_slope", "want": Vector3(-1.28, -0.64 + 0.8 * impulse, 0.0)},
+		{"name": "flat", "position": Vector3.ZERO, "vy": 0.0, "intent": Vector3(4, 0, 0), "ground": "_ground", "want": Vector3(1.28, -0.64 + impulse, 0.0)},
+		{"name": "edge_grace_falling", "position": Vector3(0, 2, 0), "vy": -5.0, "intent": Vector3.ZERO, "ground": "_ground", "want": Vector3(0.0, -5.0 - 0.64 + impulse, 0.0)},
+		{"name": "mid_air_falling", "position": Vector3(0, 2, 0), "vy": -5.0, "intent": Vector3.ZERO, "ground": "_ground", "jump_count": 2, "since": 9, "presses": 2, "timer": 3, "want": Vector3(0.0, -0.64 + impulse, 0.0)},
+		{"name": "refused", "position": Vector3(0, 2, 0), "vy": 3.0, "intent": Vector3.ZERO, "ground": "_ground", "max_jump_speed": 2.0, "delay": 3, "since": 4, "timer": 2, "want": Vector3(0.0, 3.0 - 0.64, 0.0), "counters": [3, 4, 0, 3]},
 	]
 	for item: Dictionary in cases:
 		var state = SourceState.new()
@@ -261,12 +267,17 @@ func _test_jump_impulse(world: Object) -> void:
 		state.vertical_velocity = float(item["vy"])
 		state.grounded = state.position.y == 0.0
 		state.static_grounded = state.grounded
-		state.jump_since_contact = 0
+		state.jump_since_contact = int(item.get("since", 0))
+		state.jump_delay = int(item.get("delay", 0))
+		state.jump_presses = int(item.get("presses", 0))
+		state.jump_contact_timer = int(item.get("timer", 0))
 		var native_state = ClassDB.instantiate("OVMotionState")
 		native_state.restore(state.snapshot())
 		var command: Dictionary = {"interval_start": true, "interval_seconds": 0.032, "intent": item["intent"], "jump": true}
 		if item.has("max_jump_speed"):
 			command["max_jump_speed"] = item["max_jump_speed"]
+		if item.has("jump_count"):
+			command["jump_count"] = item["jump_count"]
 		var queries: Dictionary = {"a": Callable(self, str(item["ground"]))}
 		var expected: Dictionary = SourceWorld.advance({"a": state}, {"a": command}, queries, 0.032, {})
 		var actual: Dictionary = world.call("advance", {"a": native_state}, {"a": command}, queries, 0.032, {})
@@ -278,6 +289,10 @@ func _test_jump_impulse(world: Object) -> void:
 		var want: Vector3 = item["want"]
 		for source: Dictionary in [expected, actual]:
 			_check((source["prepared"]["a"] as Vector3).distance_to(want) < 1e-5, "jump_impulse_velocity_%s: %s" % [label, str(source["prepared"]["a"])])
+			if item.has("counters"):
+				var next: Dictionary = (source["states"]["a"] as Object).snapshot()
+				var got: Array = [next["jump_delay"], next["jump_since_contact"], next["jump_presses"], next["jump_contact_timer"]]
+				_check(got == item["counters"], "jump_impulse_counters_%s: %s" % [label, str(got)])
 
 func _test_single_mover() -> void:
 	for horizon: float in [0.0, 0.013, 0.032, INF]:

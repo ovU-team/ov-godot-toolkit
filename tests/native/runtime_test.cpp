@@ -32,8 +32,9 @@ int main() {
     assert(rejected_negative_delta);
 
     // Protects: a jump from the ground launches at the ground-jump speed.
-    // Truth: canJump (0x48a12f) and the 85/9 m/s jump speed; the actor has already touched the
-    // ground (counters 0), since a new actor (since_contact 15, 0x48c994) cannot jump on its first tick.
+    // Truth: canJump (0x48a12f) and the jump sum of 0x494566..0x494591: -0.64 gravity + 85/9 jump from
+    // vy 0 = 8.804444..; the actor has already touched the ground (counters 0), since a new actor
+    // (since_contact 15, 0x48c994) cannot jump on its first tick.
     MovementState grounded;
     grounded.jump = JumpState{0, 0, 0, 0};
     grounded.grounded = true;
@@ -41,7 +42,7 @@ int main() {
     const auto launch = prepare_motion(grounded, {10.0, 0.0, 0.0}, true, 0.032, true, true);
     assert(launch.launched);
     assert(near(launch.velocity.x, 1.28));
-    assert(near(launch.velocity.y, 85.0 / 9.0));
+    assert(near(launch.velocity.y, -0.64 + 85.0 / 9.0));
     const auto falling = prepare_motion(MovementState{}, {}, false, 0.032, false, false);
     assert(near(falling.velocity.y, -0.64));
 

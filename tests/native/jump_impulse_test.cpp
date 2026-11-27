@@ -35,21 +35,22 @@ int main() {
               defaults.min_jump_speed == 500.0 && defaults.max_jump_speed == 1000.0 && defaults.jump_force_mod == 1.0,
           "defaults_are_the_cited_playerdata_values");
 
-    // Protects: a ground jump ADDS the impulse to the tick's sum with gravity instead of replacing vy.
-    // Truth: hand-derived from 0x494566..0x494591 and 0x4954dc..0x4954f7: on a support that is not
-    //   static ground, previous vy -1, gravity 20 * 0.032 = 0.64: vy = -1 - 0.64 + 85/9 = 7.804444..;
-    //   from static ground the gravity term is absent: vy = 0 + 85/9.
+    // Protects: a ground jump ADDS the impulse to the tick's sum with gravity instead of replacing vy,
+    //   from static ground too (no special case).
+    // Truth: hand-derived from 0x494566..0x494591, 0x495bc5..0x495bef and 0x4954dc..0x4954f7: gravity
+    //   20 * 0.032 = 0.64; previous vy -1: vy = -1 - 0.64 + 85/9 = 7.804444..; previous vy 0 on static
+    //   ground: vy = 0 - 0.64 + 85/9 = 8.804444...
     {
         MovementState s = settled(-1.0);
         const auto m = prepare_motion(s, {}, true, tick, true, false);
         check(m.launched && near(m.velocity.y, -1.0 - 0.64 + impulse), "ground_jump_adds_to_previous_vy_and_gravity");
         const auto from_static = prepare_motion(settled(), {}, true, tick, true, true);
-        check(from_static.launched && near(from_static.velocity.y, impulse), "static_ground_jump_is_the_impulse");
+        check(from_static.launched && near(from_static.velocity.y, -0.64 + impulse), "static_ground_jump_includes_the_gravity_term");
     }
 
     // Protects: a jump is refused above maxJumpSpeed and scaled between min and max.
     // Truth: 0x494bef..0x494c27 with min 2, max 10: vy 11 refuses; vy 6 gives scale 1 - (6-2)/(10-2) = 0.5,
-    //   so vy = 6 - 0.64 + 0.5 * 85/9 = 10.082222..; vy 6 with the key refused (max 5) falls to 5.36.
+    //   so vy = 6 - 0.64 + 0.5 * 85/9 = 10.082222..; vy 11 with the key held and max 10 falls to 10.36.
     {
         MovementParameters p;
         p.min_jump_speed = 2.0;
@@ -63,39 +64,83 @@ int main() {
         check(limit.launched, "jump_at_exactly_max_is_allowed");
     }
 
-    // Protects: the mid-air branch raises a downward vy to 0 before adding the impulse.
-    // Truth: 0x49560a..0x495616: airborne (contact_timer becomes 1), vy -5 -> 0, then
-    //   -0.64 + 85/9 = 8.804444..; a rising actor (vy 3) keeps it: 3 - 0.64 + 85/9.
+    // Protects: a refused jump skips the whole contact/airborne counter block (no delay countdown, no
+    //   since_contact reset or increment, no release bump) and keeps the walk-off update.
+    // Truth: 0x494c0a jumps to 0x495b47, past 0x495ae2..0x495b45; the walk-off update 0x494b77..0x494b82
+    //   runs before. Max 10, vy 11, key held. On contact {delay 3, since 4, presses 0, timer 0} stays
+    //   {3, 4, 0, 0} (counting down would give delay 2, since 0). Airborne {0, 4, 1, 2} gives only the
+    //   timer + 1 of the walk-off: {0, 4, 1, 3} (the airborne block would make since 5).
     {
-        const auto falling = prepare_motion(settled(-5.0), {}, true, tick, false, false);
-        check(falling.launched && near(falling.velocity.y, -0.64 + impulse), "mid_air_jump_while_falling_starts_from_zero");
-        const auto rising = prepare_motion(settled(3.0), {}, true, tick, false, false);
-        check(rising.launched && near(rising.velocity.y, 3.0 - 0.64 + impulse), "mid_air_jump_while_rising_keeps_vy");
+        MovementParameters p;
+        p.max_jump_speed = 10.0;
+        MovementState contact = settled(11.0);
+        contact.jump = JumpState{3, 4, 0, 0};
+        const auto on_contact = prepare_motion(contact, {}, true, tick, true, false, p);
+        check(!on_contact.launched && on_contact.jump == JumpState{3, 4, 0, 0}, "refused_jump_keeps_the_delay_on_contact");
+        MovementState air = settled(11.0);
+        air.jump = JumpState{0, 4, 1, 2};
+        const auto in_air = prepare_motion(air, {}, true, tick, false, false, p);
+        check(!in_air.launched && in_air.jump == JumpState{0, 4, 1, 3}, "refused_jump_skips_the_airborne_counts");
+    }
+
+    // Protects: the mid-air branch needs presses > 0 before the jump adds 1; without it the jump takes
+    //   the ground branch and keeps a downward vy.
+    // Truth: 0x4955fe (count <= 0 goes to the ground branch 0x495900), then +0x910 != 0 at 0x49560a.
+    //   Ground branch, key held since the ground (counters 0, vy -5): vy = -5 - 0.64 + 85/9 = 3.804444..
+    //   Mid-air branch, N = 2, counters {delay 0, since 9, presses 2, timer 3} (released after a jump), vy -5
+    //   raised to 0: vy = 0 - 0.64 + 85/9 = 8.804444..; vy 3 keeps it: 3 - 0.64 + 85/9 = 11.804444...
+    {
+        const auto edge = prepare_motion(settled(-5.0), {}, true, tick, false, false);
+        check(edge.launched && near(edge.velocity.y, -5.0 - 0.64 + impulse), "edge_grace_jump_keeps_the_downward_vy");
+        MovementParameters p;
+        p.jump_count = 2;
+        MovementState falling = settled(-5.0);
+        falling.jump = JumpState{0, 9, 2, 3};
+        const auto cleared = prepare_motion(falling, {}, true, tick, false, false, p);
+        check(cleared.launched && near(cleared.velocity.y, -0.64 + impulse), "mid_air_jump_while_falling_starts_from_zero");
+        MovementState rising = settled(3.0);
+        rising.jump = JumpState{0, 9, 2, 3};
+        const auto kept = prepare_motion(rising, {}, true, tick, false, false, p);
+        check(kept.launched && near(kept.velocity.y, 3.0 - 0.64 + impulse), "mid_air_jump_while_rising_keeps_vy");
     }
 
     // Protects: a slope jump adds the horizontal part only when moving into the slope normal.
-    // Truth: 0x495953..0x495977 with normal (0.6, 0.8, 0): vertical = 0.8 * 85/9 = 7.555556; intent +x
-    //   gives dot 0.6 and planar x = run step 1.28 + 0.6 * 85/9 = 6.946667; intent -x gives dot -0.6: no
-    //   addition, x = -1.28.
+    // Truth: 0x495953..0x495977 with normal (0.6, 0.8, 0): vertical = -0.64 + 0.8 * 85/9 = 6.915556;
+    //   intent +x gives dot 0.6 and planar x = run step 1.28 + 0.6 * 85/9 = 6.946667; intent -x gives dot
+    //   -0.6: no addition, x = -1.28.
     {
         MovementState s = settled();
         s.jump_normal = {0.6, 0.8, 0.0};
         const auto into = prepare_motion(s, {6.0, 0.0, 0.0}, true, tick, true, true);
-        check(near(into.velocity.y, 0.8 * impulse) && near(into.velocity.x, 1.28 + 0.6 * impulse), "slope_jump_into_the_normal_adds_horizontal");
+        check(near(into.velocity.y, -0.64 + 0.8 * impulse) && near(into.velocity.x, 1.28 + 0.6 * impulse), "slope_jump_into_the_normal_adds_horizontal");
         const auto away = prepare_motion(s, {-6.0, 0.0, 0.0}, true, tick, true, true);
-        check(near(away.velocity.y, 0.8 * impulse) && near(away.velocity.x, -1.28), "slope_jump_away_adds_no_horizontal");
+        check(near(away.velocity.y, -0.64 + 0.8 * impulse) && near(away.velocity.x, -1.28), "slope_jump_away_adds_no_horizontal");
         const auto flat = prepare_motion(settled(), {6.0, 0.0, 0.0}, true, tick, true, true);
         check(near(flat.velocity.x, 1.28), "flat_jump_adds_no_horizontal");
     }
 
+    // Protects: the horizontal jump part goes through horizontal drag.
+    // Truth: 0x495bc5..0x495bef add it to the velocity, 0x495c11..0x495cad then resist: with resist_speed 2,
+    //   c = 1.28 + 0.6 * 85/9 = 6.946667 and x = c - 1 * 0.032 * (c - 2) = 6.788373. Drag before the
+    //   jump part (the run step 1.28 is below 2) would leave 6.946667.
+    {
+        MovementParameters p;
+        p.resist_speed = 2.0;
+        MovementState s = settled();
+        s.jump_normal = {0.6, 0.8, 0.0};
+        const auto m = prepare_motion(s, {6.0, 0.0, 0.0}, true, tick, true, true, p);
+        check(std::abs(m.velocity.x - 6.788373) < 1e-6, "jump_horizontal_part_goes_through_drag");
+    }
+
     // Protects: the power-up force modifier and the object scale enter the impulse as parameters.
-    // Truth: 0x4954b6..0x4954f7: jumpForceMod 2 -> 85 * 2 / 9; scale_z 2 -> factor 0.25 * 2 + 0.75 = 1.25.
+    // Truth: 0x4954b6..0x4954f7: jumpForceMod 2 -> 85 * 2 / 9; scale_z 2 -> factor 0.25 * 2 + 0.75 = 1.25;
+    //   vy = -0.64 + 2 * 85/9 * 1.25 = 22.971111...
     {
         MovementParameters p;
         p.jump_force_mod = 2.0;
         p.scale_z = 2.0;
         const auto m = prepare_motion(settled(), {}, true, tick, true, true, p);
-        check(near(m.velocity.y, 2.0 * impulse * 1.25), "force_mod_and_scale_z_enter_the_impulse");
+        check(near(m.velocity.y, -0.64 + 2.0 * impulse * 1.25), "force_mod_and_scale_z_enter_the_impulse");
     }
 
     if (failures) return 1;
