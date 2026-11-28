@@ -107,7 +107,7 @@ static int jump_counters_carried(void) {
  * Fails when any size function or ov_core_abi_version() returns another value, or when a field
  *   is added to a struct (shown by adding one int to ov_actor_state: 88 becomes 96).
  */
-#define OV_EXPECTED_ABI_VERSION 2
+#define OV_EXPECTED_ABI_VERSION 3
 #define OV_EXPECTED_MOVEMENT_PARAMETERS_SIZE 152u
 #define OV_EXPECTED_ACTOR_STATE_SIZE 88u
 #define OV_EXPECTED_ACTOR_INPUT_SIZE 32u

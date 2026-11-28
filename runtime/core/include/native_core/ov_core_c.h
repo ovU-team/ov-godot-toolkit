@@ -6,7 +6,8 @@
  *
  * Units: metres and seconds, Godot axes (forward at yaw 0 is -Z). All doubles.
  * Ownership: the caller owns every array and the query's user pointer; the core
- * keeps nothing between calls.
+ * keeps nothing between calls except in the opaque objects it creates (ov_terrain,
+ * ov_static_world), which copy what they keep.
  */
 #include <stddef.h>
 
@@ -31,7 +32,7 @@ extern "C" {
  * the ov_*_size() functions, and must refuse to run when any of them differ:
  * a layout mismatch is silent memory corruption, not an error code.
  */
-#define OV_CORE_ABI_VERSION 2
+#define OV_CORE_ABI_VERSION 3
 
 /**
  * @brief The value a new actor's jump_since_contact starts with: the original Player
@@ -50,7 +51,9 @@ enum {
     OV_ERR_STATE = 3,           /**< Non-finite actor state or input. */
     OV_ERR_QUERY = 4,           /**< The static query failed with an unexpected error. */
     OV_ERR_UNSUPPORTED = 5,     /**< n > 1: player contacts are not in the core yet. */
-    OV_ERR_NO_FLOOR = 6         /**< Terrain query: point outside the grid, over an empty square, or terrain unbound. */
+    OV_ERR_NO_FLOOR = 6,        /**< Terrain query: point outside the grid, over an empty square, or terrain unbound. */
+    OV_ERR_WORLD_PHASE = 7,     /**< Static world: an add or bind after ov_static_world_finish(), or a second finish. */
+    OV_ERR_MEMORY = 8           /**< Static world: allocation failed; an add may have left its object partly added, so free the world. */
 };
 
 /** Error codes a static query may report in ov_query_result.error. */
@@ -222,6 +225,242 @@ int ov_terrain_bind(ov_terrain *terrain, const float *heights, int width, int he
  * OV_ERR_ARGUMENT for a NULL pointer. Cost: O(1).
  */
 int ov_terrain_height_at(const ov_terrain *terrain, double x, double z, double *out_height);
+
+/* ---- Static world (ABI version 3) ------------------------------------------------------------ */
+
+/**
+ * @brief Refusal codes of a static world answer (ov_world_answer.error, ov_floor_answer.error).
+ *
+ * One code per error string of SA OVStaticWorldPolicy (runtime/godot/content/static_authority.cpp,
+ * SA:575-650), as native_core::StaticWorldPolicy reports them; ov_world_error_string() gives the
+ * string. OV_WORLD_NONE is the code of an ok answer. No other value is returned by this version.
+ */
+enum {
+    OV_WORLD_NONE = 0,
+    OV_WORLD_COLLISION_GEOMETRY_UNAVAILABLE = 1, /**< "collision_geometry_unavailable": queried before ov_static_world_finish(). */
+    OV_WORLD_NON_FINITE_MOTION = 2,              /**< "non_finite_motion" */
+    OV_WORLD_UNKNOWN_WORLD = 3,                  /**< "unknown_world": settle_spawn of a non-finite position. */
+    OV_WORLD_WORLD_BOUNDS_EXCEEDED = 4,          /**< "world_bounds_exceeded" */
+    OV_WORLD_TERRAIN_STEP_EXCEEDED = 5,          /**< "terrain_step_exceeded" */
+    OV_WORLD_TERRAIN_FRAME_UNBOUND = 6,          /**< "terrain_frame_unbound": no terrain was bound. */
+    OV_WORLD_TERRAIN_NO_FLOOR = 7,               /**< "terrain_no_floor": an empty terrain square. */
+    OV_WORLD_TERRAIN_FOOTPRINT_EXCEEDED = 8,     /**< "terrain_footprint_exceeded": outside the terrain grid. */
+    OV_WORLD_STATIC_OBJECT_COLLISION = 9         /**< "static_object_collision" */
+};
+
+/**
+ * @brief Id index meaning "no id" in ov_world_answer and ov_floor_answer.
+ *
+ * Object ids cross this ABI as stable indices into the world's id table (see ov_static_world_id()).
+ * Index OV_WORLD_ID_TERRAIN is always "terrain" (the floor_source of a terrain floor) and
+ * OV_WORLD_ID_UNNAMED_HULL is always "interior_hull" (SA's id for a hull object without an id);
+ * an object added with one of those ids gets that index, as SA reports the same string for both.
+ */
+#define OV_WORLD_NO_ID (-1)
+#define OV_WORLD_ID_TERRAIN 0
+#define OV_WORLD_ID_UNNAMED_HULL 1
+
+/**
+ * @brief Answer of ov_static_world_validate_motion() and ov_static_world_settle_spawn():
+ * native_core::WorldAnswer, the Dictionary of SA validate_motion and settle_spawn (SA:589-650).
+ *
+ * ok: position is the accepted feet position (metres), grounded whether it rests on the floor,
+ * floor_y the floor height under it and floor_source the id index of what it stands on
+ * (OV_WORLD_ID_TERRAIN or an object); after a slide-off, has_normal, normal and collider name the
+ * contact the fall slid along. Refused: error is an OV_WORLD_* code; object_id is the blocker of
+ * OV_WORLD_STATIC_OBJECT_COLLISION; has_floor_y and floor_y carry a terrain_step_exceeded floor
+ * height; has_normal and normal the contact of a vertical fall that could not slide.
+ * Fields an answer does not carry are 0, and id fields OV_WORLD_NO_ID.
+ * Check sizeof against ov_world_answer_size().
+ */
+typedef struct ov_world_answer {
+    int ok;
+    int error;              /**< OV_WORLD_* code; OV_WORLD_NONE when ok. */
+    int object_id;          /**< Id index of the blocker, or OV_WORLD_NO_ID. */
+    int grounded;
+    int has_floor_y;
+    int has_floor_source;
+    int floor_source;       /**< Id index, or OV_WORLD_NO_ID when has_floor_source is 0. */
+    int has_normal;
+    int collider;           /**< Id index of the slide-off contact, or OV_WORLD_NO_ID. */
+    double position[3];     /**< Feet, metres; zero when not ok. */
+    double floor_y;
+    double normal[3];       /**< Unit contact normal when has_normal. */
+} ov_world_answer;
+
+/**
+ * @brief Answer of ov_static_world_floor_at(): native_core::FloorAnswer, the Dictionary of SA
+ * floor_at (SA:575-587).
+ *
+ * ok: y is the floor height (metres), source the id index of the floor (OV_WORLD_ID_TERRAIN or an
+ * object) and, when has_terrain_y, terrain_y the terrain height of the column. Refused: error is
+ * OV_WORLD_TERRAIN_STEP_EXCEEDED (has_y with y the terrain height) or a terrain missing-floor
+ * code (no height); has_source is 0. Check sizeof against ov_floor_answer_size().
+ */
+typedef struct ov_floor_answer {
+    int ok;
+    int error;              /**< OV_WORLD_* code; OV_WORLD_NONE when ok. */
+    int has_y;
+    int has_source;
+    int source;             /**< Id index, or OV_WORLD_NO_ID when has_source is 0. */
+    int has_terrain_y;
+    double y;
+    double terrain_y;
+} ov_floor_answer;
+
+/** @brief sizeof(ov_world_answer) as compiled in the library; a binding must refuse to run when its own struct size differs. */
+size_t ov_world_answer_size(void);
+
+/** @brief sizeof(ov_floor_answer) as compiled in the library; a binding must refuse to run when its own struct size differs. */
+size_t ov_floor_answer_size(void);
+
+/** @brief SA error string of an OV_WORLD_* code ("" for OV_WORLD_NONE); NULL for any other value.
+ * The string is static. */
+const char *ov_world_error_string(int code);
+
+/**
+ * @brief Opaque static world: terrain heights, the static geometry store and the static object
+ * boxes under the static movement policy (native_core::TerrainSamples, StaticGeometry,
+ * StaticObjectBoxes, StaticWorldPolicy), the core form of SA's static authority.
+ *
+ * Life cycle: ov_static_world_new(); any number of add_hull, add_mesh, add_box and at most one
+ * bind_terrain; ov_static_world_finish() once; then queries; ov_static_world_free().
+ * Adds and the bind after finish return OV_ERR_WORLD_PHASE. Queries before finish answer as SA
+ * does with nothing bound (collision_geometry_unavailable; floor_at terrain_frame_unbound).
+ *
+ * Thread safety: building (new, adds, bind, finish) is single-threaded, and no query may run
+ * during it. After ov_static_world_finish() returns, the world is read-only: queries,
+ * ov_static_world_query(), ov_static_world_id() and ov_static_world_id_count() may run on
+ * several threads at once. ov_static_world_free() must not overlap any other call on the world.
+ *
+ * Ids: every id string given to an add is copied into the world's id table; equal strings share
+ * one index. Indices are stable from the add that creates them until ov_static_world_free(), and
+ * ov_static_world_id() turns an index back into the string. The caller keeps ownership of the
+ * strings it passes and may free them after the call.
+ *
+ * Transforms: a const double transform[12] is a 3x4 row-major affine matrix: row i is
+ * (basis row i, origin component i), so a local point p is placed at
+ * (t[0] p.x + t[1] p.y + t[2] p.z + t[3], t[4] p.x + t[5] p.y + t[6] p.z + t[7],
+ *  t[8] p.x + t[9] p.y + t[10] p.z + t[11]), the order of Godot's Transform3D::xform.
+ *
+ * Units: metres, Godot axes (Y up). Positions are actor feet; the body is SA's body box.
+ */
+typedef struct ov_static_world ov_static_world;
+
+/** Creates an empty world; NULL on allocation failure. Free with ov_static_world_free(). */
+ov_static_world *ov_static_world_new(void);
+
+/** Frees a world and its id strings; NULL is allowed. */
+void ov_static_world_free(ov_static_world *world);
+
+/**
+ * @brief Adds one hull object: the convex hull of @p count local points (x, y, z triples in
+ * @p points) placed by @p transform, with id @p object_id (UTF-8, NUL-terminated; "" is reported
+ * as "interior_hull"). Each call is its own object of the store.
+ * @param out_id when not NULL, receives the id index of object_id.
+ * Returns OV_OK; OV_ERR_ARGUMENT, adding nothing, for a NULL pointer, count 0, or a non-finite
+ * point, transform value or placed point; OV_ERR_WORLD_PHASE after finish; OV_ERR_MEMORY.
+ * Cost: O(count) now; the hull's faces are built by finish().
+ */
+int ov_static_world_add_hull(ov_static_world *world, const char *object_id, const double *points,
+                             size_t count, const double transform[12], int *out_id);
+
+/**
+ * @brief Adds one concave mesh object: @p count local triangles (nine doubles each: a, b, c)
+ * placed by @p transform, with id @p object_id and the mesh's backface collision flag
+ * (non-zero on). Each call is its own object. Placed triangles with squared
+ * |(b - a) x (c - a)| below 1e-18 are dropped, as SA world_triangles drops them; the front
+ * normal is that of Godot's Plane(a, b, c).
+ * @param out_id when not NULL, receives the id index of object_id.
+ * Returns OV_OK; OV_ERR_ARGUMENT, adding nothing, for a NULL pointer, count 0, or a non-finite
+ * vertex, transform value or placed vertex; OV_ERR_WORLD_PHASE after finish; OV_ERR_MEMORY.
+ * Cost: O(count).
+ */
+int ov_static_world_add_mesh(ov_static_world *world, const char *object_id, const double *triangles,
+                             size_t count, const double transform[12], int backface_collision,
+                             int *out_id);
+
+/**
+ * @brief Adds one static object box, as native_core::StaticObjectBoxes::add takes it (SA
+ * OVStaticObjectBoxes::configure, SA:471-503): asset-local bounds with opposite corners
+ * @p local_a and @p local_b, placed by rotation about @p axis by @p angle radians, then per-axis
+ * @p scale, at @p position. A non-finite or near-zero axis or angle means no rotation; a
+ * non-finite scale component means scale (1, 1, 1). An empty @p object_id is allowed (the box still
+ * hides later boxes in its cell but is never reported).
+ * @param out_id when not NULL, receives the id index of a non-empty object_id, else OV_WORLD_NO_ID.
+ * Returns OV_OK; OV_ERR_ARGUMENT, adding nothing, for a NULL pointer, a non-finite position or
+ * bound, or a scale component below 1e-6 in magnitude (SA skipped_degenerate_scale);
+ * OV_ERR_WORLD_PHASE after finish; OV_ERR_MEMORY. Cost: O(C) for the C 16 m cells it covers.
+ */
+int ov_static_world_add_box(ov_static_world *world, const char *object_id, const double position[3],
+                            const double axis[3], double angle, const double scale[3],
+                            const double local_a[3], const double local_b[3], int *out_id);
+
+/**
+ * @brief Binds the world's terrain once, with the arguments and rules of ov_terrain_bind(); the
+ * arrays are copied. Without a bound terrain the world reads terrain as absent everywhere
+ * (terrain_frame_unbound). Returns OV_OK; OV_ERR_ARGUMENT as ov_terrain_bind() (including a second
+ * bind); OV_ERR_WORLD_PHASE after finish; OV_ERR_MEMORY.
+ */
+int ov_static_world_bind_terrain(ov_static_world *world, const float *heights, int width, int height,
+                                 double origin_x, double origin_y, double spacing,
+                                 const unsigned char *flags, int tiled);
+
+/**
+ * @brief Freezes the world (StaticGeometry::build) and binds terrain, store and boxes to the
+ * policy. Returns OV_OK; OV_ERR_ARGUMENT for NULL; OV_ERR_WORLD_PHASE when already finished;
+ * OV_ERR_MEMORY. Cost: that of StaticGeometry::build().
+ */
+int ov_static_world_finish(ov_static_world *world);
+
+/**
+ * @brief SA validate_motion (native_core::StaticWorldPolicy::validate_motion) of the body moving
+ * from @p origin by @p displacement; @p grounded non-zero lets it snap down onto a floor.
+ * Returns OV_OK with *out filled (the answer may be a refusal; non-finite input is the refusal
+ * non_finite_motion); OV_ERR_ARGUMENT for a NULL pointer; OV_ERR_MEMORY.
+ * Cost: that of StaticWorldPolicy::validate_motion.
+ */
+int ov_static_world_validate_motion(const ov_static_world *world, const double origin[3],
+                                    const double displacement[3], int grounded, ov_world_answer *out);
+
+/**
+ * @brief SA floor_at (native_core::StaticWorldPolicy::floor_at) of the column (@p x, @p z) with
+ * the given probe and hull tops (metres); @p terrain_blocks non-zero lets terrain above
+ * @p probe_top refuse. Returns OV_OK with *out filled; OV_ERR_ARGUMENT for a NULL pointer;
+ * OV_ERR_MEMORY. Cost: that of StaticWorldPolicy::floor_at.
+ */
+int ov_static_world_floor_at(const ov_static_world *world, double x, double z, double probe_top,
+                             double hull_top, int terrain_blocks, ov_floor_answer *out);
+
+/**
+ * @brief SA settle_spawn (native_core::StaticWorldPolicy::settle_spawn) of @p position.
+ * Returns OV_OK with *out filled; OV_ERR_ARGUMENT for a NULL pointer; OV_ERR_MEMORY.
+ * Cost: that of StaticWorldPolicy::settle_spawn.
+ */
+int ov_static_world_settle_spawn(const ov_static_world *world, const double position[3],
+                                 ov_world_answer *out);
+
+/**
+ * @brief An ov_static_query_fn over a static world: pass it to ov_move_step() with the finished
+ * world as @p user (const ov_static_world *, cast to void *).
+ *
+ * Runs ov_static_world_validate_motion() and writes ok, grounded, normal (has_normal) and floor_y
+ * (has_floor from has_floor_y); position is the answer's when ok, else @p origin, as the Godot
+ * adapter reads a query Dictionary without a position. error is OV_QUERY_STATIC_OBJECT_COLLISION
+ * or OV_QUERY_TERRAIN_STEP_EXCEEDED for those refusals and OV_QUERY_INVALID for every other one
+ * (ov_query_result has no field for the refusal's code or the collider; ov_move_step() treats every
+ * other refusal alike). Returns 0 when out was filled, non-zero for a NULL pointer or a failed
+ * allocation. Thread safety: that of the world's queries.
+ */
+int ov_static_world_query(void *user, const double origin[3], const double displacement[3],
+                          int grounded, ov_query_result *out);
+
+/** @brief Id string of id index @p id (UTF-8, NUL-terminated, owned by the world and valid until
+ * ov_static_world_free()), or NULL for an unknown index or a NULL world. O(1). */
+const char *ov_static_world_id(const ov_static_world *world, int id);
+
+/** @brief Number of id indices in use (indices are 0 .. count - 1); 0 for NULL. */
+int ov_static_world_id_count(const ov_static_world *world);
 
 #ifdef __cplusplus
 }
