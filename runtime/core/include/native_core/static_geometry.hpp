@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace native_core {
@@ -74,6 +75,20 @@ struct SurfaceHit {
 };
 
 /**
+ * @brief Outcome of StaticGeometry::find_contact().
+ *
+ * Found: object is the index of the object whose surface was chosen and
+ * normal its unit normal, pointing toward the box. Not found: found is false,
+ * object is StaticGeometry::no_object and normal is zero (SA
+ * OVStaticHullQueries::find_contact returns false).
+ */
+struct ContactSurface {
+    bool found{};
+    std::int32_t object{-1};
+    Vec3 normal;
+};
+
+/**
  * @brief Immutable store of the world's static collision geometry, queried with
  * an ActorBox the way OVStaticHullQueries queries its Godot physics space
  * (runtime/godot/content/static_authority.cpp, "SA" below).
@@ -106,7 +121,7 @@ struct SurfaceHit {
  * cells a query box covers, k candidate objects found in them, H_k and T_k the
  * hulls and triangles of those candidates, I GJK iterations per hull test
  * (at most gjk_max_iterations, usually under 10).
- * Memory: O(H p̄ + T + cell entries).
+ * Memory: O(H p̄ + T + cell entries); hull faces, edges and corners add O(H p̄).
  */
 class StaticGeometry {
 public:
@@ -147,6 +162,12 @@ public:
     /// Godot 4.7.2 Geometry3D::segment_intersects_triangle: a hit needs a segment fraction above
     /// CMP_EPSILON, and a triangle whose e1 . (d x e2) has magnitude below it (m^3) counts as parallel.
     static constexpr double ray_epsilon = 0.00001;
+    /// SA static_authority.hpp CONTACT_DISTANCE (metres): Player::findContact (0x492540) of the 2015
+    /// client extends the player box down by 0.03 m (0x7e8b78) before collecting what it touches.
+    static constexpr double contact_distance = 0.03;
+    /// Godot 4.7.2 godot_space_3d.cpp TEST_MOTION_MARGIN_MIN_VALUE (metres): the margin get_rest_info
+    /// gives the query box when SA's contact query has margin 0.
+    static constexpr double rest_margin = 0.0001;
 
     /** @brief Empty store with square grid cells of edge @p cell_size metres
      * (non-finite or non-positive values use default_cell_size). */
@@ -175,8 +196,13 @@ public:
     bool add_triangle(std::int32_t object, Vec3 a, Vec3 b, Vec3 c, bool backface_collision);
 
     /** @brief Freezes the store: computes object bounds, the id order used for
-     * ties and the grid. Calls after the first do nothing.
-     * Cost: O(H p̄ + T + N log N + cell entries) for N objects. */
+     * ties, the grid, and each hull's faces, edges and corners (the planes
+     * through three of its points with every point on one side, within 1e-7
+     * of the hull's extent; a hull with no such plane keeps its two farthest
+     * points as one edge). Calls after the first do nothing.
+     * Cost: O(H p̄^4 + T + N log N + cell entries) for N objects at worst; the
+     * plane test of a non-face triple usually stops after a few points, so
+     * O(H p̄^3) is typical. */
     void build();
 
     /**
@@ -272,6 +298,44 @@ public:
      */
     SurfaceHit top_below(double x, double z, double from_y, GeometryQueryStats *stats = nullptr) const;
 
+    /**
+     * @brief Contact surface of the box at @p origin, chosen the way SA
+     * OVStaticHullQueries::find_contact chooses it (Player::findContact
+     * 0x492540 of the 2015 client).
+     *
+     * The query box is @p shape extended down by contact_distance (its top
+     * stays). Then:
+     * - Listing, as SA's intersect_shape of that box (margin 0): a mesh object
+     *   is listed when one of its triangles overlaps the box by the test
+     *   penetration() uses, backface rule included; a hull object is listed
+     *   when one of its hulls overlaps or touches the box (GJK).
+     * - Every triangle of a listed mesh that overlaps or touches the box (SA
+     *   triangle_overlaps_box: box axes, nine edge cross products, normal; no
+     *   backface rule) offers its normal normalise((b - a) x (c - a)), turned
+     *   toward the box centre.
+     * - When a hull object is listed, Godot 4.7.2 get_rest_info of the box with
+     *   rest_margin picks the one shape, hull or triangle, of every object in
+     *   reach with the deepest contact (strict >; equal depths go to the
+     *   smallest object id where Godot keeps its broadphase order). Depth and
+     *   normal are those of Godot's separating-axis test with margin
+     *   (_collision_box_convex_polygon<true>, _collision_box_face<true> with
+     *   its backface rule): the least-depth axis, pointing from the shape
+     *   toward the box. When that shape is a hull, its axis is offered; when
+     *   it is a triangle, nothing is.
+     * - Of the offers, the one whose normal has the largest y wins; equal y
+     *   goes to the smaller object id, then to the earlier offer (SA
+     *   better_contact).
+     *
+     * Hull faces and edges for the separating-axis test come from build().
+     * Godot's contact depth is the deepest clipped contact point of the
+     * least-depth axis; here it is that axis's depth, which is the same when
+     * the touching features are parallel or meet at a point or an edge.
+     *
+     * Cost: O(c + k log k + H_k p̄ I + H_k p̄ (F̄ + Ē + p̄) + T_k), F̄ and Ē the
+     * mean face and edge count of a hull (both O(p̄)).
+     */
+    ContactSurface find_contact(const ActorBox &shape, Vec3 origin, GeometryQueryStats *stats = nullptr) const;
+
     /** @brief Id of object @p object; empty for an unknown index. */
     const std::string &object_id(std::int32_t object) const;
     std::size_t object_count() const { return objects_.size(); }
@@ -292,6 +356,9 @@ private:
         std::int32_t object{};
         std::size_t first{}, count{};     ///< range in points_
         Vec3 min, max;
+        std::size_t first_normal{}, normal_count{};  ///< range in hull_normals_: unit outward face normals
+        std::size_t first_edge{}, edge_count{};      ///< range in hull_edges_: point index pairs into points_
+        std::size_t first_vertex{}, vertex_count{};  ///< range in hull_vertices_: indices into points_ of the hull's corners
     };
     struct Triangle {
         std::int32_t object{};
@@ -304,6 +371,8 @@ private:
     std::int32_t hull_at(const std::vector<std::int32_t> &objects, Vec3 centre, Vec3 half,
                          GeometryQueryStats *stats) const;
     bool better(std::int32_t object, std::int32_t best) const;
+    void build_hull_features(Hull &hull);
+    bool hull_rest(const Hull &hull, Vec3 centre, Vec3 half, double margin, double &depth, Vec3 &axis) const;
     std::int64_t cell_key(std::int64_t ix, std::int64_t iz) const;
     std::int64_t cell_of(double value) const;
 
@@ -312,6 +381,9 @@ private:
     std::vector<Object> objects_;
     std::vector<Hull> hulls_;
     std::vector<Vec3> points_;
+    std::vector<Vec3> hull_normals_;
+    std::vector<std::pair<std::size_t, std::size_t>> hull_edges_;
+    std::vector<std::size_t> hull_vertices_;
     std::vector<Triangle> triangles_;
     std::unordered_map<std::int64_t, std::vector<std::int32_t>> cells_;
 };

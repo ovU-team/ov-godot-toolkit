@@ -190,11 +190,12 @@ struct BoxFaceSeparator {
     const Vec3 *vertex;
     double best_depth = 1e15;
     Vec3 best_axis;
+    double margin = 0.0;  ///< margin_A of the withMargin variant: widens the box's range on every axis
     bool test(Vec3 axis) {
         if (std::abs(axis.x) < 1e-5 && std::abs(axis.y) < 1e-5 && std::abs(axis.z) < 1e-5) axis = {0.0, 1.0, 0.0};
         const double box_centre = dot(centre, axis);
         const double box_reach = std::abs(axis.x) * half.x + std::abs(axis.y) * half.y + std::abs(axis.z) * half.z;
-        const double min_a = box_centre - box_reach, max_a = box_centre + box_reach;
+        const double min_a = box_centre - box_reach - margin, max_a = box_centre + box_reach + margin;
         double min_b = std::min({dot(vertex[0], axis), dot(vertex[1], axis), dot(vertex[2], axis)});
         double max_b = std::max({dot(vertex[0], axis), dot(vertex[1], axis), dot(vertex[2], axis)});
         min_b -= (max_a - min_a) * 0.5;
@@ -235,6 +236,111 @@ bool box_overlaps_face(const Vec3 &centre, const Vec3 &half, const Vec3 &a, cons
     if (!backface_collision && dot(separator.best_axis, normal) < StaticGeometry::backface_normal_threshold) return false;
     return !(separator.best_axis == Vec3{});
 }
+
+/** Godot 4.7.2 _collision_box_face<true> as get_rest_info runs it (margin
+ * @p margin on the box, none on the face, face not inverted): false when they
+ * do not collide; else the least depth and its axis, which points from the
+ * face toward the box. */
+bool box_face_rest(const Vec3 &centre, const Vec3 &half, const Vec3 &a, const Vec3 &b, const Vec3 &c, bool backface_collision, double margin,
+                   double &depth, Vec3 &axis_out) {
+    const Vec3 vertex[3] = {a, b, c};
+    BoxFaceSeparator separator{centre, half, vertex, 1e15, Vec3{}, margin};
+    const Vec3 normal = normalized(cross(vertex[0] - vertex[2], vertex[0] - vertex[1]));
+    const auto toward = [&](Vec3 axis) { return dot(axis, normal) < 0.0 ? neg(axis) : axis; };
+    if (!separator.test(normal)) return false;
+    const Vec3 units[3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+    for (const Vec3 &unit : units)
+        if (!separator.test(toward(unit))) return false;
+    for (int i = 0; i < 3; ++i) {
+        const Vec3 e = vertex[i] - vertex[(i + 1) % 3];
+        for (const Vec3 &unit : units)
+            if (!separator.test(toward(normalized(cross(e, unit))))) return false;
+    }
+    for (int v = 0; v < 3; ++v) {  // vertices against the box's closest corner, and the box edges as cylinders
+        const Vec3 ab = vertex[v] - centre;
+        const Vec3 support_a = centre + Vec3{ab.x < 0.0 ? -half.x : half.x, ab.y < 0.0 ? -half.y : half.y, ab.z < 0.0 ? -half.z : half.z};
+        const Vec3 axis_ab = toward(support_a - vertex[v]);
+        if (!separator.test(normalized(axis_ab))) return false;
+        for (const Vec3 &unit : units)
+            if (!separator.test(toward(normalized(cross(cross(axis_ab, unit), unit))))) return false;
+    }
+    for (int i = 0; i < 2; ++i)  // box corners against the face edges
+        for (int j = 0; j < 2; ++j)
+            for (int k = 0; k < 2; ++k) {
+                const Vec3 point = centre + Vec3{half.x * (i * 2 - 1), half.y * (j * 2 - 1), half.z * (k * 2 - 1)};
+                for (int e = 0; e < 3; ++e) {
+                    const Vec3 p2 = vertex[(e + 1) % 3];
+                    const Vec3 n = p2 - vertex[e];
+                    if (!separator.test(toward(normalized(cross(cross(point - p2, n), n))))) return false;
+                }
+            }
+    if (!backface_collision && dot(separator.best_axis, normal) < StaticGeometry::backface_normal_threshold) return false;
+    if (separator.best_axis == Vec3{}) return false;
+    depth = separator.best_depth;
+    axis_out = separator.best_axis;
+    return true;
+}
+
+/** SA triangle_overlaps_box (static_authority.cpp): separating-axis test of
+ * triangle a, b, c against the box at @p centre with half extents @p half over
+ * the box axes, the nine edge cross products and the normal; touching counts
+ * as overlap and there is no backface rule. */
+bool sa_triangle_overlaps_box(Vec3 a, Vec3 b, Vec3 c, const Vec3 &centre, const Vec3 &half) {
+    a = a - centre; b = b - centre; c = c - centre;
+    const double av[3] = {a.x, a.y, a.z}, bv[3] = {b.x, b.y, b.z}, cv[3] = {c.x, c.y, c.z}, hv[3] = {half.x, half.y, half.z};
+    for (int axis = 0; axis < 3; ++axis)
+        if (std::min({av[axis], bv[axis], cv[axis]}) > hv[axis] || std::max({av[axis], bv[axis], cv[axis]}) < -hv[axis]) return false;
+    const Vec3 edges[3] = {b - a, c - b, a - c};
+    const Vec3 units[3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+    for (const Vec3 &edge : edges) {
+        for (const Vec3 &unit : units) {
+            const Vec3 test = cross(unit, edge);
+            if (dot(test, test) < 1e-18) continue;
+            const double pa = dot(a, test), pb = dot(b, test), pc = dot(c, test);
+            const double radius = half.x * std::abs(test.x) + half.y * std::abs(test.y) + half.z * std::abs(test.z);
+            if (std::min({pa, pb, pc}) > radius || std::max({pa, pb, pc}) < -radius) return false;
+        }
+    }
+    const Vec3 normal = cross(b - a, c - a);
+    const double radius = half.x * std::abs(normal.x) + half.y * std::abs(normal.y) + half.z * std::abs(normal.z);
+    return std::abs(dot(normal, a)) <= radius;
+}
+
+/** Godot 4.7.2 SeparatorAxisTest::test_axis for the axis-aligned box (centre,
+ * half, margin) against a hull's corners, no margin on the hull. */
+struct BoxHullSeparator {
+    Vec3 centre, half;
+    const Vec3 *points;
+    const std::size_t *corners;
+    std::size_t corner_count;
+    double margin;
+    double best_depth = 1e15;
+    Vec3 best_axis;
+    bool test(Vec3 axis) {
+        if (std::abs(axis.x) < 1e-5 && std::abs(axis.y) < 1e-5 && std::abs(axis.z) < 1e-5) axis = {0.0, 1.0, 0.0};
+        const double box_centre = dot(centre, axis);
+        const double box_reach = std::abs(axis.x) * half.x + std::abs(axis.y) * half.y + std::abs(axis.z) * half.z;
+        const double min_a = box_centre - box_reach - margin, max_a = box_centre + box_reach + margin;
+        double min_b = std::numeric_limits<double>::infinity(), max_b = -std::numeric_limits<double>::infinity();
+        for (std::size_t i = 0; i < corner_count; ++i) {
+            const double d = dot(points[corners[i]], axis);
+            min_b = std::min(min_b, d);
+            max_b = std::max(max_b, d);
+        }
+        min_b -= (max_a - min_a) * 0.5;
+        max_b += (max_a - min_a) * 0.5;
+        min_b -= (min_a + max_a) * 0.5;
+        max_b -= (min_a + max_a) * 0.5;
+        if (min_b > 0.0 || max_b < 0.0) return false;
+        if (min_b < 0.0) min_b = -min_b;
+        if (max_b < min_b) {
+            if (max_b < best_depth) { best_depth = max_b; best_axis = axis; }
+        } else if (min_b < best_depth) {
+            best_depth = min_b; best_axis = neg(axis);
+        }
+        return true;
+    }
+};
 
 /** SA first_overlap_time: first time t in [0, 1] at which the box (half
  * extents @p half, centred on the origin at t = 0) moving by @p path overlaps
@@ -350,6 +456,138 @@ bool StaticGeometry::add_triangle(std::int32_t object, Vec3 a, Vec3 b, Vec3 c, b
     return true;
 }
 
+void StaticGeometry::build_hull_features(Hull &hull) {
+    const Vec3 *p = points_.data() + hull.first;
+    const std::size_t n = hull.count;
+    const Vec3 extent = hull.max - hull.min;
+    const double scale = std::max({1.0, extent.x, extent.y, extent.z});
+    const double tol = 1e-7 * scale;
+    struct Plane { Vec3 normal; double offset; };
+    std::vector<Plane> planes;
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = i + 1; j < n; ++j)
+            for (std::size_t k = j + 1; k < n; ++k) {
+                Vec3 normal = cross(p[j] - p[i], p[k] - p[i]);
+                const double len = length(normal);
+                if (!(len > 1e-12 * scale * scale)) continue;
+                normal = normal / len;
+                const double offset = dot(normal, p[i]);
+                bool above = false, below = false;
+                for (std::size_t m = 0; m < n && !(above && below); ++m) {
+                    const double s = dot(normal, p[m]) - offset;
+                    if (s > tol) above = true;
+                    else if (s < -tol) below = true;
+                }
+                if (above && below) continue;
+                const auto keep = [&](Vec3 outward, double d) {
+                    for (const Plane &plane : planes)
+                        if (dot(plane.normal, outward) > 1.0 - 1e-12 && std::abs(plane.offset - d) <= tol) return;
+                    planes.push_back({outward, d});
+                };
+                if (!above) keep(normal, offset);
+                if (!below) keep(neg(normal), -offset);
+            }
+    hull.first_normal = hull_normals_.size();
+    hull.first_edge = hull_edges_.size();
+    hull.first_vertex = hull_vertices_.size();
+    std::vector<std::pair<std::size_t, std::size_t>> edges;
+    std::vector<std::size_t> corners;
+    for (const Plane &plane : planes) {
+        hull_normals_.push_back(plane.normal);
+        // The face polygon: the 2D convex hull (monotone chain) of the points on the plane.
+        const Vec3 helper = std::abs(plane.normal.x) < 0.9 ? Vec3{1.0, 0.0, 0.0} : Vec3{0.0, 1.0, 0.0};
+        const Vec3 u = normalized(cross(plane.normal, helper)), w = cross(plane.normal, u);
+        std::vector<std::size_t> on;
+        for (std::size_t m = 0; m < n; ++m)
+            if (std::abs(dot(plane.normal, p[m]) - plane.offset) <= tol) on.push_back(m);
+        std::sort(on.begin(), on.end(), [&](std::size_t l, std::size_t r) {
+            const double lu = dot(p[l], u), ru = dot(p[r], u);
+            return lu < ru || (lu == ru && dot(p[l], w) < dot(p[r], w));
+        });
+        const auto turn = [&](std::size_t o, std::size_t a, std::size_t b) {
+            const double au = dot(p[a] - p[o], u), aw = dot(p[a] - p[o], w), bu = dot(p[b] - p[o], u), bw = dot(p[b] - p[o], w);
+            return au * bw - aw * bu;
+        };
+        std::vector<std::size_t> ring(2 * on.size());
+        std::size_t count = 0;
+        for (std::size_t m = 0; m < on.size(); ++m) {
+            while (count >= 2 && turn(ring[count - 2], ring[count - 1], on[m]) <= tol * tol) --count;
+            ring[count++] = on[m];
+        }
+        for (std::size_t m = on.size() - 1, lower = count + 1; m-- > 0;) {
+            while (count >= lower && turn(ring[count - 2], ring[count - 1], on[m]) <= tol * tol) --count;
+            ring[count++] = on[m];
+        }
+        if (count > 1) --count;  // the last point repeats the first
+        for (std::size_t m = 0; m < count; ++m) {
+            const std::size_t a = ring[m], b = ring[(m + 1) % count];
+            if (a == b || p[a] == p[b]) continue;
+            edges.emplace_back(std::min(a, b), std::max(a, b));
+            corners.push_back(a);
+        }
+    }
+    if (planes.empty() && n > 0) {
+        // No face: a segment or a point. Keep the two points farthest apart.
+        std::size_t a = 0, b = 0;
+        double best = -1.0;
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = i + 1; j < n; ++j) {
+                const Vec3 d = p[j] - p[i];
+                if (dot(d, d) > best) { best = dot(d, d); a = i; b = j; }
+            }
+        corners.push_back(a);
+        if (best > 0.0) { corners.push_back(b); edges.emplace_back(a, b); }
+    }
+    std::sort(edges.begin(), edges.end());
+    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+    std::sort(corners.begin(), corners.end());
+    corners.erase(std::unique(corners.begin(), corners.end()), corners.end());
+    for (const auto &edge : edges) hull_edges_.emplace_back(hull.first + edge.first, hull.first + edge.second);
+    for (const std::size_t corner : corners) hull_vertices_.push_back(hull.first + corner);
+    hull.normal_count = hull_normals_.size() - hull.first_normal;
+    hull.edge_count = hull_edges_.size() - hull.first_edge;
+    hull.vertex_count = hull_vertices_.size() - hull.first_vertex;
+}
+
+bool StaticGeometry::hull_rest(const Hull &hull, Vec3 centre, Vec3 half, double margin, double &depth, Vec3 &axis) const {
+    // Godot 4.7.2 _collision_box_convex_polygon<true>: box faces, hull faces, box edges x hull edges, then the margin axes.
+    BoxHullSeparator separator{centre, half, points_.data(), hull_vertices_.data() + hull.first_vertex, hull.vertex_count, margin, 1e15, Vec3{}};
+    const Vec3 units[3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+    for (const Vec3 &unit : units)
+        if (!separator.test(unit)) return false;
+    for (std::size_t i = 0; i < hull.normal_count; ++i)
+        if (!separator.test(hull_normals_[hull.first_normal + i])) return false;
+    for (const Vec3 &unit : units)
+        for (std::size_t e = 0; e < hull.edge_count; ++e) {
+            const auto &edge = hull_edges_[hull.first_edge + e];
+            if (!separator.test(normalized(cross(unit, points_[edge.first] - points_[edge.second])))) return false;
+        }
+    for (std::size_t v = 0; v < hull.vertex_count; ++v) {
+        const Vec3 vertex = points_[hull_vertices_[hull.first_vertex + v]];
+        const Vec3 ab = vertex - centre;
+        const Vec3 support_a = centre + Vec3{ab.x < 0.0 ? -half.x : half.x, ab.y < 0.0 ? -half.y : half.y, ab.z < 0.0 ? -half.z : half.z};
+        const Vec3 axis_ab = support_a - vertex;
+        if (!separator.test(normalized(axis_ab))) return false;
+        for (const Vec3 &unit : units)
+            if (!separator.test(normalized(cross(cross(axis_ab, unit), unit)))) return false;
+    }
+    for (int i = 0; i < 2; ++i)
+        for (int j = 0; j < 2; ++j)
+            for (int k = 0; k < 2; ++k) {
+                const Vec3 point = centre + Vec3{half.x * (i * 2 - 1), half.y * (j * 2 - 1), half.z * (k * 2 - 1)};
+                for (std::size_t e = 0; e < hull.edge_count; ++e) {
+                    const auto &edge = hull_edges_[hull.first_edge + e];
+                    const Vec3 p2 = points_[edge.second];
+                    const Vec3 n = p2 - points_[edge.first];
+                    if (!separator.test(normalized(cross(cross(point - p2, n), n)))) return false;
+                }
+            }
+    if (separator.best_axis == Vec3{}) return false;
+    depth = separator.best_depth;
+    axis = separator.best_axis;
+    return true;
+}
+
 std::int64_t StaticGeometry::cell_of(double value) const {
     return static_cast<std::int64_t>(std::floor(value / cell_size_));
 }
@@ -365,6 +603,7 @@ void StaticGeometry::build() {
     for (std::size_t i = 0; i < order.size(); ++i) order[i] = static_cast<std::int32_t>(i);
     std::stable_sort(order.begin(), order.end(), [this](std::int32_t l, std::int32_t r) { return objects_[l].id < objects_[r].id; });
     for (std::size_t i = 0; i < order.size(); ++i) objects_[order[i]].rank = static_cast<std::int32_t>(i);
+    for (Hull &hull : hulls_) build_hull_features(hull);
     for (std::size_t index = 0; index < objects_.size(); ++index) {
         Object &object = objects_[index];
         if (object.items.empty()) continue;
@@ -529,6 +768,90 @@ SurfaceHit StaticGeometry::top_below(double x, double z, double from_y, Geometry
         }
         start = best_y - floor_ray_recast_step;
     }
+    return result;
+}
+
+ContactSurface StaticGeometry::find_contact(const ActorBox &shape, Vec3 origin, GeometryQueryStats *stats) const {
+    ContactSurface result;
+    // SA find_contact: the body box extended down by CONTACT_DISTANCE, its top kept.
+    const double bottom = origin.y + shape.centre_height - shape.half_extents.y - contact_distance;
+    const double top = origin.y + shape.centre_height + shape.half_extents.y;
+    const Vec3 centre{origin.x, (bottom + top) * 0.5, origin.z};
+    const Vec3 half{shape.half_extents.x, (top - bottom) * 0.5, shape.half_extents.z};
+    const Vec3 low = centre - half, high = centre + half;
+    const Vec3 grow{rest_margin, rest_margin, rest_margin};
+    const Vec3 rest_low = low - grow, rest_high = high + grow;
+    const std::vector<std::int32_t> objects = candidates(rest_low, rest_high, stats);  // id order
+
+    // SA better_contact: the largest normal y, then the smaller object id, then the earlier offer.
+    const auto offer = [&](const Vec3 &normal, std::int32_t object) {
+        if (!result.found || normal.y > result.normal.y || (normal.y == result.normal.y && better(object, result.object))) {
+            result.found = true;
+            result.object = object;
+            result.normal = normal;
+        }
+    };
+
+    bool convex = false;
+    for (const std::int32_t index : objects) {
+        const Object &object = objects_[index];
+        if (!bounds_meet(object.min, object.max, low, high)) continue;
+        if (object.kind == Kind::Hulls) {
+            for (std::size_t i = 0; !convex && i < object.items.size(); ++i) {
+                if (stats) ++stats->primitives;
+                const Hull &hull = hulls_[object.items[i]];
+                convex = bounds_meet(hull.min, hull.max, low, high) && hull_overlaps(hull, centre, half);
+            }
+            continue;
+        }
+        // Listed by intersect_shape: one triangle overlaps by Godot's box-face test, backface rule included.
+        bool listed = false;
+        for (std::size_t i = 0; !listed && i < object.items.size(); ++i) {
+            if (stats) ++stats->primitives;
+            const Triangle &tri = triangles_[object.items[i]];
+            listed = bounds_meet(tri.min, tri.max, low, high) && box_overlaps_face(centre, half, tri.a, tri.b, tri.c, tri.backface_collision);
+        }
+        if (!listed) continue;
+        for (const std::int32_t item : object.items) {
+            const Triangle &tri = triangles_[item];
+            if (!sa_triangle_overlaps_box(tri.a, tri.b, tri.c, centre, half)) continue;
+            Vec3 face = cross(tri.b - tri.a, tri.c - tri.a);
+            if (dot(face, face) < degenerate_triangle_squared) continue;
+            face = normalized(face);
+            if (dot(face, centre - tri.a) < 0.0) face = neg(face);
+            offer(face, index);
+        }
+    }
+    if (!convex) return result;
+
+    // Godot get_rest_info over every shape in reach: the deepest contact, strict >, in id order.
+    double best_depth = 0.0;
+    std::int32_t best_object = no_object;
+    bool best_is_hull = false;
+    Vec3 best_axis;
+    for (const std::int32_t index : objects) {
+        const Object &object = objects_[index];
+        for (const std::int32_t item : object.items) {
+            if (stats) ++stats->primitives;
+            double depth = 0.0;
+            Vec3 axis;
+            if (object.kind == Kind::Hulls) {
+                const Hull &hull = hulls_[item];
+                if (!bounds_meet(hull.min, hull.max, rest_low, rest_high) || !hull_rest(hull, centre, half, rest_margin, depth, axis)) continue;
+            } else {
+                const Triangle &tri = triangles_[item];
+                if (!bounds_meet(tri.min, tri.max, rest_low, rest_high) ||
+                    !box_face_rest(centre, half, tri.a, tri.b, tri.c, tri.backface_collision, rest_margin, depth, axis)) continue;
+            }
+            if (depth > best_depth) {
+                best_depth = depth;
+                best_object = index;
+                best_is_hull = object.kind == Kind::Hulls;
+                best_axis = axis;
+            }
+        }
+    }
+    if (best_object != no_object && best_is_hull && dot(best_axis, best_axis) > 1e-12) offer(normalized(best_axis), best_object);
     return result;
 }
 
