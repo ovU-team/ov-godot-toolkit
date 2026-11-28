@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 using namespace native_core;
 
@@ -162,6 +163,100 @@ static void body_box() {
           "body box half (%g %g %g) centre %g", body.half_extents.x, body.half_extents.y, body.half_extents.z, body.centre_height);
 }
 
+// An up-facing triangle at height y covering x + z <= 20 on [-10, 30]^2: (a - c) x (a - b) = (0, 0, -40) x (-40, 0, 0) = (0, 1600, 0), front normal +y.
+// down = true swaps b and c, giving front normal -y.
+static void add_floor_triangle(StaticGeometry &g, std::int32_t object, double y, bool down, bool backface) {
+    const Vec3 a{-10, y, -10}, b{30, y, -10}, c{-10, y, 30};
+    CHECK(down ? g.add_triangle(object, a, c, b, backface) : g.add_triangle(object, a, b, c, backface), "floor triangle must be accepted");
+}
+
+// Protects: top_below hits a hull at its top and a triangle by its front side, and a ray that starts inside a hull ignores it (SA top_below,
+//           intersect_ray with hit_from_inside false); a down-facing triangle is hit only with backface collision.
+// Truth:    hand derivation. Slab [-5, 5] x [-.2, 0] x [-5, 5]: the ray from from_y + .1 meets its top y = 0. From_y = -.05: the first ray starts at .05 and
+//           meets the top at 0 > -.05, so the next starts at -.0005, inside the slab, which it ignores; nothing else lies below, so there is no floor.
+//           GodotFaceShape3D::intersect_segment drops a face whose Plane normal has a positive dot with the ray direction unless backface collision is on.
+static void top_below_floor_slab() {
+    StaticGeometry slab_only;
+    const std::int32_t s = slab_only.add_object("slab");
+    CHECK(slab_only.add_hull(s, cube({-5, -0.2, -5}, {5, 0, 5})), "slab hull");
+    slab_only.build();
+    const SurfaceHit on = slab_only.top_below(0.3, 0.7, 1.0);
+    CHECK(on.found && on.object == s && std::fabs(on.y) < 1e-9, "slab only: found %d object %d y %.12f", on.found, on.object, on.y);
+    CHECK(!slab_only.top_below(0.3, 0.7, -0.05).found, "a ray that recasts from inside the slab must ignore it");
+    CHECK(!slab_only.top_below(6.0, 0.7, 1.0).found, "outside the slab there is no floor");
+
+    StaticGeometry tris;
+    const std::int32_t t_up = tris.add_object("up");
+    add_floor_triangle(tris, t_up, 0.5, false, false);
+    const std::int32_t t_down = tris.add_object("down");
+    add_floor_triangle(tris, t_down, 0.25, true, false);
+    const std::int32_t t_both = tris.add_object("both");
+    add_floor_triangle(tris, t_both, 0.0, true, true);
+    tris.build();
+    // From 1: the up-facing triangle at .5. From .4: the down-facing one at .25 is skipped, the back-faced one at 0 is hit.
+    const SurfaceHit hi = tris.top_below(1.0, 1.0, 1.0);
+    CHECK(hi.found && hi.object == t_up && hi.y == 0.5, "up triangle: found %d object %d y %.12f", hi.found, hi.object, hi.y);
+    const SurfaceHit lo = tris.top_below(1.0, 1.0, 0.4);
+    CHECK(lo.found && lo.object == t_both && lo.y == 0.0, "down-facing triangle needs backface collision: found %d object %d y %.12f", lo.found, lo.object, lo.y);
+}
+
+// Protects: top_below returns the highest surface at or below from_y, recasting past a surface that lies in (from_y, from_y + lift] (SA top_below).
+// Truth:    hand derivation. Slabs: floor [-.2, 0], B [.9, 1.05], C [1.8, 2]. From 1: the ray starts at 1.1 (C is above it), meets B at 1.05 > 1, recasts
+//           from 1.0495 inside B, ignores B and meets the floor at 0. From 1.06: B at 1.05. From 2.5: C at 2. From 1.95: C at 2 > 1.95, recast from 1.9995
+//           inside C, B at 1.05.
+static void top_below_stacked_slabs() {
+    StaticGeometry g;
+    const std::int32_t floor = g.add_object("floor");
+    CHECK(g.add_hull(floor, cube({-5, -0.2, -5}, {5, 0, 5})), "floor hull");
+    const std::int32_t b = g.add_object("slab_b");
+    CHECK(g.add_hull(b, cube({-5, 0.9, -5}, {5, 1.05, 5})), "B hull");
+    const std::int32_t c = g.add_object("slab_c");
+    CHECK(g.add_hull(c, cube({-5, 1.8, -5}, {5, 2.0, 5})), "C hull");
+    g.build();
+    const SurfaceHit h1 = g.top_below(0.5, 0.5, 1.0);
+    CHECK(h1.found && h1.object == floor && std::fabs(h1.y) < 1e-9, "from 1: object %d y %.12f", h1.object, h1.y);
+    const SurfaceHit h2 = g.top_below(0.5, 0.5, 1.06);
+    CHECK(h2.found && h2.object == b && std::fabs(h2.y - 1.05) < 1e-9, "from 1.06: object %d y %.12f", h2.object, h2.y);
+    const SurfaceHit h3 = g.top_below(0.5, 0.5, 2.5);
+    CHECK(h3.found && h3.object == c && std::fabs(h3.y - 2.0) < 1e-9, "from 2.5: object %d y %.12f", h3.object, h3.y);
+    const SurfaceHit h4 = g.top_below(0.5, 0.5, 1.95);
+    CHECK(h4.found && h4.object == b && std::fabs(h4.y - 1.05) < 1e-9, "from 1.95: object %d y %.12f", h4.object, h4.y);
+}
+
+// Protects: a hull and a triangle at the same height on the line tie to the smaller object id, whichever kind it is and whichever was added first.
+// Truth:    SA top_below keeps Godot intersect_ray's answer, which keeps the first of equal distances (strict <) in broadphase order; the store breaks
+//           ties between objects by smallest id (class contract). Both surfaces are at y = 1 exactly: the slab [0, 1] and an up-facing triangle at 1.
+static void top_below_hull_triangle_tie() {
+    for (int swap = 0; swap < 2; ++swap) {
+        StaticGeometry g;
+        const std::int32_t hull = g.add_object(swap ? "a_hull" : "b_hull");
+        CHECK(g.add_hull(hull, cube({-5, 0, -5}, {5, 1, 5})), "tie hull");
+        const std::int32_t tri = g.add_object(swap ? "b_tri" : "a_tri");
+        add_floor_triangle(g, tri, 1.0, false, false);
+        g.build();
+        const SurfaceHit hit = g.top_below(0.5, 0.5, 1.5);
+        const std::int32_t want = swap ? hull : tri;
+        CHECK(hit.found && hit.object == want && std::fabs(hit.y - 1.0) < 1e-9, "tie %d: object %d (want %d) y %.12f", swap, hit.object, want, hit.y);
+    }
+}
+
+// Protects: top_below gives up after floor_ray_max_recasts rays (SA FLOOR_RAY_MAX_RECASTS = 8), even with a floor below.
+// Truth:    hand derivation. From 1, up-facing triangles at 1.01, 1.02, ... each lie above from_y and below the previous ray's start, so each ray meets the
+//           next one down. With 7 of them (1.01 .. 1.07) rays 1 to 7 meet them and ray 8, from 1.0095, meets the floor slab top at 0. With 8 (1.01 .. 1.08)
+//           all eight rays meet triangles above from_y and there is no answer.
+static void top_below_recast_limit() {
+    for (int count = 7; count <= 8; ++count) {
+        StaticGeometry g;
+        const std::int32_t floor = g.add_object("floor");
+        CHECK(g.add_hull(floor, cube({-5, -0.2, -5}, {5, 0, 5})), "floor hull");
+        for (int i = 1; i <= count; ++i) add_floor_triangle(g, g.add_object("step" + std::to_string(i)), 1.0 + 0.01 * i, false, false);
+        g.build();
+        const SurfaceHit hit = g.top_below(0.5, 0.5, 1.0);
+        if (count == 7) CHECK(hit.found && hit.object == floor && std::fabs(hit.y) < 1e-9, "7 above: found %d object %d y %.12f", hit.found, hit.object, hit.y);
+        else CHECK(!hit.found && hit.object == StaticGeometry::no_object, "8 above: found %d object %d y %.12f", hit.found, hit.object, hit.y);
+    }
+}
+
 int main() {
     hull_sweep_into_cube();
     one_sided_triangle();
@@ -171,6 +266,10 @@ int main() {
     ties_to_smallest_id();
     grid_skips_far_cells();
     body_box();
+    top_below_floor_slab();
+    top_below_stacked_slabs();
+    top_below_hull_triangle_tie();
+    top_below_recast_limit();
     if (failures == 0) std::printf("static_geometry_test: all passed\n");
     return failures == 0 ? 0 : 1;
 }
