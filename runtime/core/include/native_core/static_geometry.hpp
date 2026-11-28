@@ -60,6 +60,20 @@ struct SweepContact {
 };
 
 /**
+ * @brief Outcome of StaticGeometry::top_below().
+ *
+ * Found: object is the index of the object whose surface the ray hit and y is
+ * the hit height, metres. Not found: found is false, object is
+ * StaticGeometry::no_object and y is 0 (SA OVStaticHullQueries::top_below
+ * returns an empty Dictionary).
+ */
+struct SurfaceHit {
+    bool found{};
+    std::int32_t object{-1};
+    double y{};
+};
+
+/**
  * @brief Immutable store of the world's static collision geometry, queried with
  * an ActorBox the way OVStaticHullQueries queries its Godot physics space
  * (runtime/godot/content/static_authority.cpp, "SA" below).
@@ -122,6 +136,17 @@ public:
     static constexpr double default_cell_size = 16.0;
     /// Object index meaning "no object".
     static constexpr std::int32_t no_object = -1;
+    /// SA static_authority.cpp FLOOR_RAY_LIFT (metres): the first floor ray starts this far above from_y.
+    static constexpr double floor_ray_lift = 0.1;
+    /// SA static_authority.cpp FLOOR_RAY_MAX_RECASTS: rays top_below() casts at most.
+    static constexpr int floor_ray_max_recasts = 8;
+    /// SA top_below (metres): a recast starts this far below the previous hit.
+    static constexpr double floor_ray_recast_step = 0.0005;
+    /// SA top_below (metres): every floor ray ends at FLOOR_MIN_Y - 1.0.
+    static constexpr double floor_ray_end_y = -1.0;
+    /// Godot 4.7.2 Geometry3D::segment_intersects_triangle: a hit needs a segment fraction above
+    /// CMP_EPSILON, and a triangle whose e1 . (d x e2) has magnitude below it (m^3) counts as parallel.
+    static constexpr double ray_epsilon = 0.00001;
 
     /** @brief Empty store with square grid cells of edge @p cell_size metres
      * (non-finite or non-positive values use default_cell_size). */
@@ -212,6 +237,40 @@ public:
      */
     SweepContact sweep_to_contact(const ActorBox &shape, Vec3 origin, Vec3 displacement,
                                   GeometryQueryStats *stats = nullptr) const;
+
+    /**
+     * @brief Highest static surface at or below @p from_y on the vertical line
+     * through (@p x, @p z), found the way SA OVStaticHullQueries::top_below
+     * finds it.
+     *
+     * Casts a ray straight down from from_y + floor_ray_lift to
+     * floor_ray_end_y; a hit at or below from_y is the answer, a hit above it
+     * starts the next ray floor_ray_recast_step below that hit, and after
+     * floor_ray_max_recasts rays without an answer (or a ray that hits
+     * nothing) there is none. Each ray follows Godot 4.7.2
+     * GodotPhysicsDirectSpaceState3D::intersect_ray with SA's parameters
+     * (hit_from_inside false, hit_back_faces true):
+     * - A hull is hit at its top y_top on the line, when the ray starts at or
+     *   above it with segment fraction (start - y_top) / (start - end) above
+     *   ray_epsilon (GodotConvexPolygonShape3D::intersect_segment tests only the
+     *   faces that do not face away from the ray, through
+     *   segment_intersects_triangle). A ray that starts inside a hull ignores
+     *   it, and so does one that starts below it.
+     * - A triangle is hit by Geometry3D::segment_intersects_triangle (inclusive
+     *   barycentric bounds, parallel below ray_epsilon, fraction above
+     *   ray_epsilon); one whose front normal faces down is hit only with
+     *   backface collision (GodotFaceShape3D::intersect_segment).
+     * - The highest hit wins (smallest distance along the ray, strict <); hits
+     *   at the same height go to the smallest object id where Godot keeps the
+     *   first shape its broadphase lists.
+     *
+     * A hull's y_top comes from a GJK ray cast of a point against its point
+     * set, which stops within 1 nm of the surface from above.
+     *
+     * Cost: O(c + k log k + H_k p̄ I + floor_ray_max_recasts (H_k + T_k)) for
+     * the c cells and k objects of the line's bounds.
+     */
+    SurfaceHit top_below(double x, double z, double from_y, GeometryQueryStats *stats = nullptr) const;
 
     /** @brief Id of object @p object; empty for an unknown index. */
     const std::string &object_id(std::int32_t object) const;

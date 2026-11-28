@@ -451,6 +451,87 @@ std::int32_t StaticGeometry::penetration(const ActorBox &shape, Vec3 origin, Geo
     return no_object;
 }
 
+SurfaceHit StaticGeometry::top_below(double x, double z, double from_y, GeometryQueryStats *stats) const {
+    SurfaceHit result;
+    if (!std::isfinite(x) || !std::isfinite(z) || !std::isfinite(from_y)) return result;
+    double start = from_y + floor_ray_lift;
+    const Vec3 low{x, floor_ray_end_y, z}, high{x, std::max(start, floor_ray_end_y), z};
+    const std::vector<std::int32_t> objects = candidates(low, high, stats);  // id order
+
+    // Hull tops on the line: they do not depend on where a ray starts.
+    struct Top { std::int32_t object; double y; };
+    std::vector<Top> tops;
+    std::vector<std::int32_t> triangles;
+    for (const std::int32_t index : objects) {
+        const Object &object = objects_[index];
+        for (const std::int32_t item : object.items) {
+            if (stats) ++stats->primitives;
+            if (object.kind == Kind::Hulls) {
+                const Hull &hull = hulls_[item];
+                if (x < hull.min.x || x > hull.max.x || z < hull.min.z || z > hull.max.z) continue;
+                const Vec3 from{x, hull.max.y + 1.0, z};
+                const Vec3 motion{0.0, hull.min.y - 1.0 - from.y, 0.0};
+                double lambda = 0.0;
+                if (box_cast(points_.data() + hull.first, hull.count, from, Vec3{}, motion, lambda))
+                    tops.push_back({index, from.y + motion.y * lambda});
+            } else {
+                const Triangle &tri = triangles_[item];
+                if (x < tri.min.x || x > tri.max.x || z < tri.min.z || z > tri.max.z) continue;
+                triangles.push_back(item);
+            }
+        }
+    }
+
+    for (int cast = 0; cast < floor_ray_max_recasts; ++cast) {
+        const double span = start - floor_ray_end_y;
+        if (!(span > 0.0)) return result;
+        bool hit = false;
+        double best_y = 0.0;
+        std::int32_t best_object = no_object;
+        const auto offer = [&](double y, std::int32_t object) {
+            // Godot keeps the smallest distance along the ray with a strict <; ties go to the smallest id here.
+            if (!hit || y > best_y || (y == best_y && better(object, best_object))) { hit = true; best_y = y; best_object = object; }
+        };
+        for (const Top &top : tops) {
+            // At or above the top, with the hit past ray_epsilon of the segment; inside or below the hull, ignored.
+            if (top.y > start) continue;
+            const double t = (start - top.y) / span;
+            if (t > ray_epsilon && t <= 1.0) offer(top.y, top.object);
+        }
+        const Vec3 from{x, start, z};
+        const Vec3 rel{0.0, -span, 0.0};
+        for (const std::int32_t item : triangles) {
+            const Triangle &tri = triangles_[item];
+            // Geometry3D::segment_intersects_triangle (Godot 4.7.2 core/math/geometry_3d.h).
+            const Vec3 e1 = tri.b - tri.a, e2 = tri.c - tri.a;
+            const Vec3 h = cross(rel, e2);
+            const double a = dot(e1, h);
+            if (std::abs(a) < ray_epsilon) continue;
+            const double f = 1.0 / a;
+            const Vec3 s = from - tri.a;
+            const double u = f * dot(s, h);
+            if (u < 0.0 || u > 1.0) continue;
+            const Vec3 q = cross(s, e1);
+            const double v = f * dot(rel, q);
+            if (v < 0.0 || u + v > 1.0) continue;
+            const double t = f * dot(e2, q);
+            if (!(t > ray_epsilon && t <= 1.0)) continue;
+            // GodotFaceShape3D::intersect_segment: a face turned away from the ray needs backface collision.
+            if (dot(tri.normal, rel) > 0.0 && !tri.backface_collision) continue;
+            offer(start + rel.y * t, tri.object);
+        }
+        if (!hit) return result;
+        if (best_y <= from_y) {
+            result.found = true;
+            result.object = best_object;
+            result.y = best_y;
+            return result;
+        }
+        start = best_y - floor_ray_recast_step;
+    }
+    return result;
+}
+
 SweepContact StaticGeometry::sweep_to_contact(const ActorBox &shape, Vec3 origin, Vec3 displacement, GeometryQueryStats *stats) const {
     SweepContact result;
     result.contact = origin;
