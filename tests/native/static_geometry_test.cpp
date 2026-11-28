@@ -257,6 +257,113 @@ static void top_below_recast_limit() {
     }
 }
 
+// A box of edge 1 whose origin is its bottom centre: the contact box spans y in [origin.y - .03, origin.y + 1].
+static const ActorBox stand_box{{0.5, 0.5, 0.5}, 0.5};
+
+static bool near3(Vec3 v, Vec3 w, double eps) { return std::fabs(v.x - w.x) < eps && std::fabs(v.y - w.y) < eps && std::fabs(v.z - w.z) < eps; }
+
+// Protects: find_contact extends the box down by contact_distance (SA CONTACT_DISTANCE .03, 0x7e8b78) and, for a hull, offers Godot get_rest_info's
+//           least-depth separating axis, pointing out of the hull (SA find_contact's convex branch).
+// Truth:    hand derivation. Box bottom at .02 over a mesh floor at 0: the contact box reaches -.01, so it touches; at .04 it stops at .01 and touches
+//           nothing. Slab [-5, 5] x [-.2, 0] x [-5, 5] with the box bottom at .02: overlap .01 on y, far more on x and z, so the normal is (0, 1, 0). Wedge
+//           x, z in [-5, 5], y from -3 up to .25 x + .25 z, box bottom at 0: along the top face normal n = (-.25, 1, -.25) / sqrt(1.125), which no box
+//           axis crossed with a hull edge gives, the deepest box corner (.5, -.03, .5) lies (.25 + .03) / 1.0607 = .2640 below the face; along y the
+//           box must rise .28, so n wins and is the normal.
+static void find_contact_reach_and_hull_normal() {
+    StaticGeometry mesh;
+    const std::int32_t floor = mesh.add_object("floor");
+    add_floor_triangle(mesh, floor, 0.0, false, false);
+    mesh.build();
+    const ContactSurface near_floor = mesh.find_contact(stand_box, {0, 0.02, 0});
+    CHECK(near_floor.found && near_floor.object == floor && near3(near_floor.normal, {0, 1, 0}, 1e-12), "floor .02 below: found %d object %d n (%g %g %g)",
+          near_floor.found, near_floor.object, near_floor.normal.x, near_floor.normal.y, near_floor.normal.z);
+    CHECK(!mesh.find_contact(stand_box, {0, 0.04, 0}).found, "floor .04 below must be out of reach");
+
+    StaticGeometry slab;
+    const std::int32_t s = slab.add_object("slab");
+    CHECK(slab.add_hull(s, cube({-5, -0.2, -5}, {5, 0, 5})), "slab hull");
+    slab.build();
+    const ContactSurface on_slab = slab.find_contact(stand_box, {0, 0.02, 0});
+    CHECK(on_slab.found && on_slab.object == s && near3(on_slab.normal, {0, 1, 0}, 1e-12), "slab: found %d object %d n (%g %g %g)",
+          on_slab.found, on_slab.object, on_slab.normal.x, on_slab.normal.y, on_slab.normal.z);
+    CHECK(!slab.find_contact(stand_box, {0, 0.04, 0}).found, "slab .04 below must be out of reach");
+
+    StaticGeometry wedge;
+    const std::int32_t w = wedge.add_object("wedge");
+    CHECK(wedge.add_hull(w, {{-5, -3, -5}, {5, -3, -5}, {-5, -3, 5}, {5, -3, 5}, {-5, -2.5, -5}, {5, 0, -5}, {-5, 0, 5}, {5, 2.5, 5}}), "wedge hull");
+    wedge.build();
+    const ContactSurface on_wedge = wedge.find_contact(stand_box, {0, 0, 0});
+    const double k = 1.0 / std::sqrt(1.125);
+    CHECK(on_wedge.found && on_wedge.object == w && near3(on_wedge.normal, {-0.25 * k, k, -0.25 * k}, 1e-9), "wedge: found %d n (%.12f %.12f %.12f)",
+          on_wedge.found, on_wedge.normal.x, on_wedge.normal.y, on_wedge.normal.z);
+}
+
+// Protects: of the offered normals the one with the largest y wins (SA better_contact, Player::findContact 0x492540), and a hull's normal is offered
+//           only when get_rest_info's deepest shape is that hull, not a triangle.
+// Truth:    hand derivation. Mesh floor at 0 (normal (0, 1, 0)) and a two-sided slope y + z = .3, its normal turned toward the box centre (0, .485, 0):
+//           (0, 1, 1) / sqrt 2; y 1 beats .7071 although "a_slope" has the smaller id. Slab top 0 with the box bottom at 0: rest depth .03 + .0001. A wall
+//           at x = .4 overlaps the box (x in [-.5, .5]) by .1, depth .1001 > .0301: the rest shape is the wall, no hull normal is offered, and the wall's
+//           own normal (-1, 0, 0) is the answer. At x = .49 the wall's depth is .0101 < .0301: the slab's (0, 1, 0) is offered and wins.
+static void find_contact_highest_normal() {
+    {
+        StaticGeometry g;
+        const std::int32_t slope = g.add_object("a_slope");
+        CHECK(g.add_triangle(slope, {-10, 10.3, -10}, {10, 10.3, -10}, {0, -9.7, 10}, true), "slope triangle");
+        const std::int32_t floor = g.add_object("z_floor");
+        add_floor_triangle(g, floor, 0.0, false, false);
+        g.build();
+        const ContactSurface c = g.find_contact(stand_box, {0, 0, 0});
+        CHECK(c.found && c.object == floor && near3(c.normal, {0, 1, 0}, 1e-12), "floor and slope: object %d n (%g %g %g)", c.object, c.normal.x, c.normal.y, c.normal.z);
+        StaticGeometry only;
+        const std::int32_t s = only.add_object("a_slope");
+        CHECK(only.add_triangle(s, {-10, 10.3, -10}, {10, 10.3, -10}, {0, -9.7, 10}, true), "slope triangle");
+        only.build();
+        const ContactSurface sc = only.find_contact(stand_box, {0, 0, 0});
+        const double r = std::sqrt(0.5);
+        CHECK(sc.found && sc.object == s && near3(sc.normal, {0, r, r}, 1e-12), "slope alone: n (%.12f %.12f %.12f)", sc.normal.x, sc.normal.y, sc.normal.z);
+    }
+    for (int deep = 0; deep < 2; ++deep) {
+        StaticGeometry g;
+        const std::int32_t wall = g.add_object("a_wall");
+        add_wall(g, wall, deep ? 0.4 : 0.49, true);
+        const std::int32_t slab = g.add_object("z_slab");
+        CHECK(g.add_hull(slab, cube({-5, -0.2, -5}, {5, 0, 5})), "slab hull");
+        g.build();
+        const ContactSurface c = g.find_contact(stand_box, {0, 0, 0});
+        if (deep) CHECK(c.found && c.object == wall && near3(c.normal, {-1, 0, 0}, 1e-12), "deep wall: object %d n (%g %g %g)", c.object, c.normal.x, c.normal.y, c.normal.z);
+        else CHECK(c.found && c.object == slab && near3(c.normal, {0, 1, 0}, 1e-12), "shallow wall: object %d n (%g %g %g)", c.object, c.normal.x, c.normal.y, c.normal.z);
+    }
+}
+
+// Protects: equal contact normals tie to the smaller object id (SA better_contact compares ids), and equal rest depths keep the first shape in id order.
+// Truth:    hand derivation. Two slabs with tops at 0 side by side under the box (bottom at 0): each rest depth is .03 + .0001 along y, so get_rest_info's
+//           strict > keeps the first, "a_slab", though "b_slab" was added first. A slab "a_slab" and a mesh floor "b_floor", both at 0: equal rest depths,
+//           the slab (first in id order) is the rest shape; the floor offers (0, 1, 0) before it and the slab's equal normal wins by its smaller id.
+//           With the ids swapped the floor is first, so it is the rest shape, no hull normal is offered and "a_floor" is the answer.
+static void find_contact_tie_by_id() {
+    {
+        StaticGeometry g;
+        const std::int32_t b = g.add_object("b_slab");
+        CHECK(g.add_hull(b, cube({-5, -0.2, -5}, {0, 0, 5})), "b slab");
+        const std::int32_t a = g.add_object("a_slab");
+        CHECK(g.add_hull(a, cube({0, -0.2, -5}, {5, 0, 5})), "a slab");
+        g.build();
+        const ContactSurface c = g.find_contact(stand_box, {0, 0, 0});
+        CHECK(c.found && c.object == a && near3(c.normal, {0, 1, 0}, 1e-12), "two slabs: object %d (a %d, b %d)", c.object, a, b);
+    }
+    for (int swap = 0; swap < 2; ++swap) {
+        StaticGeometry g;
+        const std::int32_t slab = g.add_object(swap ? "b_slab" : "a_slab");
+        CHECK(g.add_hull(slab, cube({-5, -0.2, -5}, {5, 0, 5})), "slab hull");
+        const std::int32_t floor = g.add_object(swap ? "a_floor" : "b_floor");
+        add_floor_triangle(g, floor, 0.0, false, false);
+        g.build();
+        const ContactSurface c = g.find_contact(stand_box, {0, 0, 0});
+        const std::int32_t want = swap ? floor : slab;
+        CHECK(c.found && c.object == want && near3(c.normal, {0, 1, 0}, 1e-12), "slab and floor %d: object %d (want %d)", swap, c.object, want);
+    }
+}
+
 int main() {
     hull_sweep_into_cube();
     one_sided_triangle();
@@ -270,6 +377,9 @@ int main() {
     top_below_stacked_slabs();
     top_below_hull_triangle_tie();
     top_below_recast_limit();
+    find_contact_reach_and_hull_normal();
+    find_contact_highest_normal();
+    find_contact_tie_by_id();
     if (failures == 0) std::printf("static_geometry_test: all passed\n");
     return failures == 0 ? 0 : 1;
 }
